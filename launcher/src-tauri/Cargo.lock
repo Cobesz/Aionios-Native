@@ -19,7 +19,7 @@ dependencies = [
 
 [[package]]
 name = "aionios"
-version = "0.1.135"
+version = "0.1.136"
 dependencies = [
  "serde",
  "serde_json",
