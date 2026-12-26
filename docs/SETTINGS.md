@@ -209,7 +209,8 @@ standing in the field.
 The keyboard and a controller work too; the small window lists their keys. Changes show in the game at once and are saved as you make
 them. **Undo changes** goes back to how it was when you opened the editor.
 
-The parts: the party's HP bars, the enemy's HP bar, Tactics with the left Arts, the Arts, the Sheathe prompt, the enemy counter, the
+The parts: the party's HP bars, the enemy's HP bar, Tactics with the left Arts, the Arts, the Sheathe prompt, the enemy counter,
+the orange light in the lower left and lower right corner during a battle, the
 minimap with the place and time, the gauge beside it, the objective with its button hints, the list of picked-up items, the
 Auto-Sold notice, the shortcuts that show while ZL is held and the line of button hints under them, and under **System** the subtitles: those of scenes and films and of the party's talk in the field. While the
 subtitles are selected the editor shows two sample lines in their place. In a film they stay on the film's picture. A part shows only

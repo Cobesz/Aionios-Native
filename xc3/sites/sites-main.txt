@@ -122,3 +122,6 @@ entryhook 7100364e10   # Affinity Points for a colony (w1 = colony, w2 = how man
 entryhook 7100c5a480   # what a fall costs whoever fell (x0 = who; gives back the HP to lose)
 entryhook 71001b1870   # an Art's gauge recharges (x0 = its slot, s0 = how much)
 entryhook 71001b9d20   # the Chain Attack gauge changes (x0 = battle, s0 = how much, w1 bit 0 = a step of a Chain Attack itself)
+
+# The glow in the lower corners during a fight, as parts of the HUD editor (xc3_hud.cpp). Called straight from the group's own drawing.
+entryhook 7101155cc0   # one shape of the UI is worked out (x0 = its group, x1 + 0x10 = its placement record)

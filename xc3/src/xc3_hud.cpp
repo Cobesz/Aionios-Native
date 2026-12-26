@@ -33,6 +33,7 @@
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/gfx_tuning.h"
+#include "nxrt/hooks.h"
 #include "nxrt/hud_parts.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
@@ -51,7 +52,7 @@ constexpr uint8_t kPickState = 51;                    // the Chain Orders are on
 
 // The parts, in the order the editor walks them. The boxes were measured in pictures at 16:9, each at its largest (seven in the party, both
 // sets of Arts, a two-line place name).
-enum { kParty, kEnemy, kTactics, kArts, kSheathe, kCounter, kMap, kGauge, kGoal, kItems, kSold, kShortcuts, kHints, kSubtitles,
+enum { kParty, kEnemy, kTactics, kArts, kSheathe, kCounter, kGlowLeft, kGlowRight, kMap, kGauge, kGoal, kItems, kSold, kShortcuts, kHints, kSubtitles,
        kQuestMarker, kPeople, kSpeech,
        kChainGauge, kOrders, kOrder, kMembers, kChainArts, kDamage, kPoints, kBonuses, kNotice, kEndChain, kPartCount };
 constexpr hud::Part kParts[kPartCount] = {
@@ -61,6 +62,8 @@ constexpr hud::Part kParts[kPartCount] = {
     {"arts", "战技", "Arts", false, true, 1030, 715, 740, 330, 1920, 1080},
     {"sheathe", "收刀提示", "Sheathe prompt", false, true, 1600, 520, 155, 170, 1920, 540},
     {"enemy_count", "敌人计数", "Enemy counter", false, true, 1700, 70, 130, 70, 1920, 0},
+    {"glow_left", "左下角橙色光", "Corner glow, left", false, true, 0, 950, 320, 130, 0, 1080},
+    {"glow_right", "右下角橙色光", "Corner glow, right", false, true, 1600, 950, 320, 130, 1920, 1080},
     {"minimap", "小地图", "Minimap", true, false, 1600, 8, 305, 435, 1920, 0},
     {"gauge", "小地图旁的槽", "Gauge", true, false, 1455, 165, 152, 155, 1920, 0},
     {"objective", "目标", "Objective", true, false, 1275, 705, 645, 365, 1920, 1080},
@@ -111,6 +114,15 @@ constexpr ChainGroup kChainGroups[] = {
     {kChainScreen, "mc_GroupTp/mc_GroupTpPool", kPoints}, {kChainScreen, "mc_GroupTp/mc_GroupTpCount", kBonuses}, {kChainScreen, "mc_GroupTp/mc_GroupTpRole", kBonuses},
     {kChainScreen, "mc_GroupRoleSel", kMembers}, {kChainScreen, "mc_Guide", kEndChain},
 };
+// The orange glow in the two lower corners during a fight. It belongs to the game's "CAUTION" screen, which has one group for a fight and one it
+// calls Survival, laid out alike: the placement records 1 to 3 of either are the right corner, 5 to 7 the left one, the rest the word that
+// flashes in the middle. The glow is made of plain shapes, not of nodes, so there is nothing to give a place to: each shape's record goes
+// through glow_shape() on its way to the picture.
+constexpr const char* kCautionScreen = "mnu406_cont01";
+constexpr std::string_view kCautionGroups[] = {"mc_GroupCaution", "mc_GroupCautionSurvival"};
+constexpr uint32_t kShapeDrawn = 0x1155cc0;            // (group, x1 = what to draw): works out the matrix and colour of one shape from its record
+constexpr uint64_t kRecordAt = 0x10, kRecordsOwnerAt = 0x5a8, kRecordsAt = 0x30;   // of what to draw; of a group; of that owner
+constexpr uint64_t kRecordSize = 0xd0, kRecordPositionAt = 0x30, kRecordAlphaAt = 0x8c;   // a record: a matrix first, in HUD widths, both ways
 struct Screen { const char* name; int part; };
 constexpr Screen kScreens[] = {
     {"mnu402_cont01", kParty},   {"mnu401_cont01", kEnemy}, {"mnu426_cont01", kCounter}, {"mnu302_cont01", kMap}, {"mnu609_cont02", kGauge},
@@ -125,6 +137,8 @@ std::mutex g_mu;            // layouts are made on the game's loading threads to
 std::vector<Live> g_live;
 nxrt::GuestFn g_made = nullptr, g_gone = nullptr, g_window_bounds = nullptr, g_draw_list = nullptr;
 std::atomic<bool> g_moved{false};   // some part stands elsewhere than the game puts it
+std::atomic<uint64_t> g_caution[std::size(kCautionGroups)]{};   // those groups, while their screen lives and a glow is not the game's own
+struct Glow { std::atomic<float> scale{1.0f}, x{0.0f}, y{0.0f}, opacity{1.0f}; } g_glow[2];   // left, right; x and y in HUD widths
 
 void made(Ctx* c) {
     const uint64_t layout = c->x[1];
@@ -148,6 +162,8 @@ void gone(Ctx* c) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         const uint64_t layout = c->x[0];
+        if (std::any_of(g_live.begin(), g_live.end(), [layout](const Live& v) { return v.layout == layout && v.name == kCautionScreen; }))
+            for (auto& g : g_caution) g = 0;
         std::erase_if(g_live, [layout](const Live& v) { return v.layout == layout; });
     }
     g_gone(c);
@@ -224,6 +240,52 @@ void place_chain(Ctx* c, Live& v, const hud::Root (&roots)[kPartCount], bool run
     walk(walk, root, "");
 }
 
+void place_glow(Live& v, const hud::Root (&roots)[kPartCount]) {
+    bool own = true;
+    for (int i = 0; i < 2; ++i) {
+        const hud::Root& r = roots[i ? kGlowRight : kGlowLeft];
+        g_glow[i].scale = r.scale;
+        g_glow[i].x = r.x / hud::kWidth;
+        g_glow[i].y = r.y / hud::kWidth;
+        g_glow[i].opacity = r.hidden ? 0.0f : r.opacity;
+        own &= r.scale == 1.0f && r.x == 0.0f && r.y == 0.0f && r.opacity == 1.0f && !r.hidden;
+    }
+    uint64_t groups[std::size(kCautionGroups)] = {};
+    const uint64_t root = at<uint64_t>(v.layout + kRootAt);
+    if (!own && root && nxrt::mem::is_mapped(root, kUserTransformAt + 8))
+        xc3_hud_each_group(root, [&](uint64_t group, std::string_view name) {
+            for (size_t i = 0; i < std::size(kCautionGroups); ++i)
+                if (name == kCautionGroups[i]) groups[i] = group;
+        });
+    for (size_t i = 0; i < std::size(kCautionGroups); ++i) g_caution[i] = groups[i];
+}
+
+// Before each shape of the game's UI is worked out. The record is read by this function and what it calls only; the game writes the next
+// shape's over it afterwards.
+int glow_shape(Ctx* c, uint64_t, void*) {
+    const uint64_t group = c->x[0];
+    if (std::none_of(std::begin(g_caution), std::end(g_caution), [group](const auto& g) { return g.load(std::memory_order_relaxed) == group; })) return 0;
+    const uint64_t owner = at<uint64_t>(group + kRecordsOwnerAt), record = at<uint64_t>(c->x[1] + kRecordAt);
+    const uint64_t first = owner ? at<uint64_t>(owner + kRecordsAt) : 0;
+    if (!first || record < first) return 0;
+    const uint64_t number = (record - first) / kRecordSize;
+    if (number < 1 || number > 7 || number == 4) return 0;
+    const Glow& g = g_glow[number < 4 ? 1 : 0];
+    alignas(16) static thread_local uint8_t copy[kRecordSize];
+    std::memcpy(copy, reinterpret_cast<const void*>(static_cast<uintptr_t>(record)), sizeof copy);
+    const uint64_t to = static_cast<uint64_t>(reinterpret_cast<uintptr_t>(copy));
+    const float scale = g.scale.load(std::memory_order_relaxed);
+    for (uint64_t row = 0; row < kRecordPositionAt; row += 0x10)
+        for (uint64_t i = 0; i < 2; ++i) at<float>(to + row + 4 * i) *= scale;
+    float& x = at<float>(to + kRecordPositionAt);
+    float& y = at<float>(to + kRecordPositionAt + 4);
+    x = g.x.load(std::memory_order_relaxed) + scale * x;
+    y = g.y.load(std::memory_order_relaxed) + scale * y;
+    at<float>(to + kRecordAlphaAt) *= g.opacity.load(std::memory_order_relaxed);
+    at<uint64_t>(c->x[1] + kRecordAt) = to;
+    return 0;
+}
+
 // The game does not draw what is wholly outside the HUD's own area: neither a window (portraits, bars and the map are drawn in windows of their
 // own) nor a node of a list (the map's sheets, the markers on it and at its rim, the names and levels over people and enemies). It tests
 // their bounds, 0 to 1 across that area. Beside a centred HUD the screen goes on, so the bounds it looks at reach further out by the empty
@@ -293,6 +355,8 @@ void read_settings() {
     hud::set_base(kTactics, {s, -side(l), hud::kHeight * (1.0f - s)});
     hud::set_base(kArts, {s, hud::kWidth * (1.0f - s) + side(r), hud::kHeight * (1.0f - s)});
     for (int p : {kCounter, kMap, kGauge, kGoal}) hud::set_base(p, {1.0f, right, 0.0f});   // the others have no plain setting
+    hud::set_base(kGlowLeft, {1.0f, -empty * hud::kWidth, 0.0f});   // a corner of the screen, not of the HUD's own area
+    hud::set_base(kGlowRight, {1.0f, empty * hud::kWidth, 0.0f});
 
     if (!hud::editing()) {
         hud::load(nxrt::config_get_str("xc3", "hud_layout", ""));
@@ -358,6 +422,7 @@ void xc3_hud_install(uint64_t main_base) {
     wrap(kLayoutMade, g_made, made);
     wrap(kWindowBounds, g_window_bounds, window_bounds);
     wrap(kDrawList, g_draw_list, draw_list);
+    nxrt::hook_add_entry(main_base + kShapeDrawn, glow_shape);
 }
 
 void xc3_hud_title_logo(const hud::Root& r) {
@@ -412,6 +477,7 @@ void xc3_hud_tick(Ctx* c, bool quarter) {
         else if (pin != std::end(kPinned)) place_pinned(c, v, *pin, roots[v.part]);
         else if (v.part >= 0) place(c, v, roots[v.part]);
         else if (v.name == kGaugeScreen || v.name == kChainScreen) place_chain(c, v, roots, chain);
+        else if (v.name == kCautionScreen) place_glow(v, roots);
         else if (v.name.starts_with("mnu001_cont01")) place_logo(c, v);   // one file for each language
         else if (v.changed) place(c, v, hud::Root{});   // was a part a moment ago (sort_shortcuts)
     }
