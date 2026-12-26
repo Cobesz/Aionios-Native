@@ -76,7 +76,8 @@
       "--play",
       "--data",
       "{data}"
-    ]
+    ],
+    "opens": "game"
   },
   "saves": [
     "{data}/save",
