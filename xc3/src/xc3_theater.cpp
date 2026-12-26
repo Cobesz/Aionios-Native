@@ -27,6 +27,10 @@
 // follows is the next scene in the menu's order that the save has unlocked, up to the end of the chapter or of the list.
 // Holding X skips a scene as before and goes to the next one; B held in the last three seconds of a scene or while it is
 // skipped leads back to the menu.
+// Some scenes leave a job in the game's queue of script jobs when they end (0x71003abc00: the music that follows). It waits
+// until no event has played for 60 steps, and the next event's own script is loaded by a later job of the same queue. A
+// scene that follows by itself is there sooner than that: each would wait for the other for good ("We're Outta Here!" and
+// the scene after it). So its event is started (0x7100e22d60) only when the queue is empty; the loading screen is still up.
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -55,6 +59,10 @@ constexpr uint64_t kOutfits = 0xb6;                 // six u16 in the scene task
 constexpr uint32_t kNewRowsFrom = 28, kNewRows = 4, kOldLastRow = 35;   // the game's own renumbering (0x7100370d20)
 
 constexpr uint64_t kSceneFile  = 0x7100e22390ull;   // theater scene: ask for the scene's file, the first step
+constexpr uint64_t kSceneEvent = 0x7100e22d60ull;   // theater scene: start the event, once its map is there
+constexpr uint64_t kJobsOf     = 0x710040ab80ull;   // (save) -> the queue of script jobs
+constexpr uint64_t kJobCount   = 0x830;             // u64 in the queue: jobs waiting or at work
+constexpr int64_t  kJobsMs     = 15000;             // the longest wait for them
 constexpr uint64_t kSceneEnd   = 0x7100e22590ull;   // theater scene: wait for the event's end, then leave
 constexpr uint64_t kMenuStart  = 0x7100a92950ull;   // (+8 the menu): make the scene task
 constexpr uint64_t kEventsOf   = 0x7100f93220ull;   // (&save) -> +0xe9: bits 0, 2, 3 while an event plays
@@ -70,7 +78,9 @@ constexpr uint64_t kNumbers = 0xac, kNumbersSize = 0x30;                     // 
 
 uint64_t g_base = 0, g_menu = 0;
 int64_t g_back_ms = INT64_MIN / 2;             // when B was last seen held in a scene
-nxrt::GuestFn g_orig = nullptr, g_end = nullptr, g_start = nullptr;
+int64_t g_jobs_ms = 0;                          // since when the next scene waits for the last one's jobs; 0: not waiting
+bool g_follows = false;                         // the scene being loaded came by itself
+nxrt::GuestFn g_orig = nullptr, g_end = nullptr, g_start = nullptr, g_event = nullptr;
 bool g_on = true;
 
 uint64_t gcall(Ctx* c, uint64_t fn, uint64_t a0, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
@@ -183,8 +193,23 @@ int64_t ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std:
 
 void menu_start(Ctx* c) {
     g_back_ms = INT64_MIN / 2;
+    g_follows = false;
     g_menu = rd<uint64_t>(c->x[0] + 8);
     g_start(c);
+}
+
+void scene_event(Ctx* c) {
+    if (g_follows) {
+        const uint64_t jobs = gcall(c, kJobsOf, gcall(c, kSaveOf, c->x[0]));
+        const int64_t now = ms();
+        if (!g_jobs_ms) g_jobs_ms = now;
+        const uint64_t left = jobs ? rd<uint64_t>(jobs + kJobCount) : 0;
+        if (left && now - g_jobs_ms < kJobsMs) { c->x[0] = 0; return; }   // stay in this step
+        if (left) NXLOG_W(kTag, "theater: the last scene's %llu jobs are still not done", static_cast<unsigned long long>(left));
+        else if (now - g_jobs_ms > 100) NXLOG_I(kTag, "theater: waited %lld ms for the last scene's jobs", static_cast<long long>(now - g_jobs_ms));
+        g_follows = false;
+    }
+    g_event(c);
 }
 
 void scene_end(Ctx* c) {
@@ -201,6 +226,8 @@ void scene_end(Ctx* c) {
                 NXLOG_I(kTag, "theater: scene %u is over, %u follows ([xc3] theater_sequence = %s)", row, next.row, how.c_str());
                 gcall(c, kPartyReset, save);
                 choose(c, task, next);
+                g_follows = true;
+                g_jobs_ms = 0;
                 nxrt::dispatch_call(c, g_base + (kSceneFile - 0x7100000000ull));
                 return;
             }
@@ -220,7 +247,7 @@ bool wrap(uint64_t guest, nxrt::GuestFn& orig, nxrt::GuestFn with) {
 
 void xc3_theater_install(uint64_t main_base) {
     g_base = main_base;
-    if (wrap(kMenuStart, g_start, menu_start)) wrap(kSceneEnd, g_end, scene_end);
+    if (wrap(kMenuStart, g_start, menu_start) && wrap(kSceneEvent, g_event, scene_event)) wrap(kSceneEnd, g_end, scene_end);
     g_on = nxrt::config_get_bool("xc3", "theater_outfits", true);
     if (!g_on) { NXLOG_I(kTag, "theater: the kept outfit choice is used as it is ([xc3] theater_outfits = false)"); return; }
     wrap(kSceneStart, g_orig, scene_start);
