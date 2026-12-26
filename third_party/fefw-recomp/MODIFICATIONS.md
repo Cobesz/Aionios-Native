@@ -965,3 +965,7 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   the system allows the game, and when the game holds more (runtime/src/gfx/nvn/nvn_gpu_pool.cpp, runtime/include/nxrt/nvn_backend.h). New runtime/tests/gfx/test_ffx_memory.cpp.
   Regenerated runtime/docs/CONFIG.md.
 - 2026-12-26: F1 menu, Cheats: a card for who can be picked as the hero (runtime/src/gfx/play/play_ui.cpp; the work is done in xc3/src). Regenerated runtime/docs/CONFIG.md.
+- 2026-12-26: the threads that decode a film stay off the cores kept for the render thread and for `[sched] solo_core`, below the game's threads in
+  priority and without Windows' wake-up boost (`sched_helper_mask` in runtime/include/nxrt/kernel.h and runtime/src/kernel/host_place.cpp; `vpx_thread_reset`
+  in runtime/src/media/video_codec.cpp, `[media] decoder_placement`). The decoder's own thread lowers its priority only while it decodes, no longer while it
+  holds the lock that guest calls take. Regenerated runtime/docs/CONFIG.md.

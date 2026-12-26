@@ -77,6 +77,28 @@ void movie_adec_video_advanced(); // movie_adec.cpp: wake any decoder waiting on
 #if NXRT_HAVE_LIBVPX
 #include <vpx/vp8dx.h>
 #include <vpx/vpx_decoder.h>
+// libvpx's thread functions, as in vpx_util/vpx_thread.h of 1.16 and 1.17 (not among the installed headers; see vpx_threads_install).
+extern "C" {
+struct VpxWorker {
+    void* impl;
+    int status;          // 0: no thread yet
+    const char* thread_name;
+    int (*hook)(void*, void*);
+    void* data1;
+    void* data2;
+    int had_error;
+};
+struct VpxWorkerInterface {
+    void (*init)(VpxWorker*);
+    int (*reset)(VpxWorker*);
+    int (*sync)(VpxWorker*);
+    void (*launch)(VpxWorker*);
+    void (*execute)(VpxWorker*);
+    void (*end)(VpxWorker*);
+};
+int vpx_set_worker_interface(const VpxWorkerInterface*);
+const VpxWorkerInterface* vpx_get_worker_interface(void);
+}
 #endif
 
 #if NXRT_HAVE_DAV1D
@@ -119,6 +141,16 @@ constexpr size_t kBacklog = 1;   // decoded pictures waiting for a buffer before
 
 bool g_log = false;
 int g_threads = 4;
+
+// Keeps the calling decoder thread off the cores that belong to the render thread and the game's own render thread alone.
+void decoder_thread_place() {
+    static const bool on = config_get_bool("media", "decoder_placement", true);
+    const uint64_t mask = on ? nxrt::kernel::sched_helper_mask() : 0;
+    if (!mask) return;
+    SetThreadAffinityMask(GetCurrentThread(), static_cast<DWORD_PTR>(mask));
+    static std::once_flag once;
+    std::call_once(once, [mask] { NXLOG_I("vcodec", "the decoder's threads run on processors %llx", static_cast<unsigned long long>(mask)); });
+}
 thread_local bool t_on_worker = false;   // the decode worker: the only thread allowed to take a hardware decoder
 bool g_hwdec = false;   // [media] hwdec: hardware decoding through FFmpeg's hwaccel (video_ffmpeg.cpp)
 // [media] hwdec_nvdec (off by default): our own nvcuvid backend (video_nvdec.cpp). The driver's parser rejects one temporal
@@ -415,7 +447,58 @@ bool fence_done(uint64_t w0, uint64_t seq) {
 }
 
 #if NXRT_HAVE_LIBVPX
+// The decoder's own thread decodes at below-normal priority once its film has a picture, and only while it decodes: with d.mu held it copies a
+// 12 MB picture, and every guest call can want that lock (media_drain_signals). Pushed aside by busier threads in the middle of that copy, it
+// held the game up for 20 to 40 ms.
+thread_local bool t_decode_low = false;
+struct DecodePriority {
+    const bool low = t_decode_low;
+    DecodePriority() { if (low) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL); }
+    ~DecodePriority() { if (low) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL); }
+};
+
+// Where libvpx's own threads run. Windows starts them at normal priority on any processor, the cores kept for the render thread and the game's
+// own render thread among them: on a six-core processor a 4K film inside a story scene then held one of the two up again and again (GitHub issue
+// #33: 88 times in 55 minutes of films, never in eight hours without). libvpx has no setting for it, but takes a replacement for its thread
+// functions: a thread is told where it belongs by its first job, right after it was started.
+VpxWorkerInterface g_vpx_threads{};
+
+int vpx_place_self(void*, void*) {
+    decoder_thread_place();
+    // Below the game's threads, and without Windows' boost at each wake-up, which would undo it: these threads wake for every row of blocks.
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    SetThreadPriorityBoost(GetCurrentThread(), TRUE);
+    return 1;
+}
+int vpx_thread_reset(VpxWorker* w) {
+    const bool fresh = w->status == 0;
+    const int ok = g_vpx_threads.reset(w);
+    if (!ok || !fresh) return ok;
+    const auto hook = w->hook;
+    void* const data1 = w->data1;
+    void* const data2 = w->data2;
+    w->hook = vpx_place_self;
+    g_vpx_threads.launch(w);
+    g_vpx_threads.sync(w);
+    w->hook = hook;
+    w->data1 = data1;
+    w->data2 = data2;
+    return ok;
+}
+void vpx_threads_install() {
+    static std::once_flag once;
+    std::call_once(once, [] {
+        const int v = vpx_codec_version();
+        if ((v >> 16) != 1 || (v >> 8 & 0xff) < 16 || (v >> 8 & 0xff) > 17) return;   // the declarations above were checked against these
+        g_vpx_threads = *vpx_get_worker_interface();
+        VpxWorkerInterface mine = g_vpx_threads;
+        mine.reset = vpx_thread_reset;
+        vpx_set_worker_interface(&mine);
+    });
+}
+
 bool vpx_open(Decoder& d) {
+    if (config_get_bool("media", "decoder_placement", true)) vpx_threads_install();
     vpx_codec_dec_cfg_t cfg{};
     cfg.threads = static_cast<unsigned>(g_threads);
     const vpx_codec_err_t e = vpx_codec_dec_init(&d.vpx, d.codec == 8 ? vpx_codec_vp8_dx() : vpx_codec_vp9_dx(), &cfg, 0);
@@ -1358,7 +1441,10 @@ void decode_one(Decoder& d) {
             d.pending.pop_front();
         }
         is_eos = p.eos;
-        if (!p.data.empty()) decode_into(d, p.data.data(), p.data.size(), p.pts, out);
+        if (!p.data.empty()) {
+            const DecodePriority low;
+            decode_into(d, p.data.data(), p.data.size(), p.pts, out);
+        }
         if (p.eos) {
             d.film_end_signaled = true;
             player_trace_eos();   // from here no new picture is expected: the dump that follows is the hand-back, or its absence
@@ -1400,6 +1486,7 @@ void worker_loop(Decoder& d) {
     // picture: below normal during loading, the frame arrived 1089 ms after the acquire, the player counted it as late and
     // jumped the film forward (measured 2026-11-21). So: normal priority until a picture exists, below normal after.
     SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+    decoder_thread_place();
     if (g_hwdec) ffdec_prewarm();
     bool lowered = false;
     std::unique_lock<std::mutex> lk(d.mu);
@@ -1434,7 +1521,7 @@ void worker_loop(Decoder& d) {
         lk.lock();
         if (!lowered && !d.ready.empty()) {
             lowered = true;   // the first picture exists: from here on the worker stays out of the player's way
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            t_decode_low = true;   // while it decodes (DecodePriority)
         }
         // Pictures go into the buffers waiting in "pend" at once: the client polls those sync handles, so a picture that
         // only moved on the next guest call would look like a stalled film.

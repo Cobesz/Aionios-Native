@@ -25,6 +25,7 @@
 // not ask first: with a window the start takes longer than 2 s, and the placer then fixed the model without the title's render_place.
 #include <windows.h>
 
+#include <bit>
 #include <cctype>
 #include <cstdlib>
 #include <string>
@@ -94,6 +95,15 @@ int ideal_of(HANDLE h) {
     return GetThreadIdealProcessorEx(h, &pn) ? pn.Number : -1;
 }
 
+// The fast cores no console core stands on, where `spare` puts the render thread when no core is kept for it; *n: how many cores.
+uint64_t free_fast_cores(const SchedInfo& si, int* n) {
+    uint64_t spare = fast_cores();
+    for (int i = 0; i < si.cores; ++i) spare &= ~phys_core_of(low_bit(si.host_masks[i]));
+    *n = 0;
+    for (uint64_t m = spare; m; m &= ~phys_core_of(low_bit(m))) ++*n;
+    return spare;
+}
+
 void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
     HANDLE h = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, r.host_tid);
     if (!h) {
@@ -122,10 +132,8 @@ void place(const ThreadRecord& r, const std::string& how, const SchedInfo& si) {
         ideal = low_bit(si.render_core);
         dedicated = true;
     } else if (how == "spare") {
-        uint64_t spare = fast_cores();
         int n = 0;
-        for (int i = 0; i < si.cores; ++i) spare &= ~phys_core_of(low_bit(si.host_masks[i]));
-        for (uint64_t m = spare; m; m &= ~phys_core_of(low_bit(m))) ++n;
+        const uint64_t spare = free_fast_cores(si, &n);
         if (n < 2) {
             NXLOG_I("sched", "render_place = spare: %d fast core(s) hold no console core, %s is left to Windows", n, r.name.c_str());
             CloseHandle(h);
@@ -191,6 +199,26 @@ std::string read_how() {
     return how;
 }
 
+uint64_t helper_mask_now() {
+    const SchedInfo si = sched_info();
+    if (!si.active) return 0;
+    DWORD_PTR proc = 0, sys = 0;
+    if (!GetProcessAffinityMask(GetCurrentProcess(), &proc, &sys)) return 0;
+    uint64_t kept = si.render_core | solo_core_of(si);
+    if (!si.render_core && read_how() == "spare") {
+        int n = 0;
+        const uint64_t spare = free_fast_cores(si, &n);
+        if (n >= 2) kept |= spare;
+    } else if (!si.render_core) {
+        const std::string how = read_how();   // a mask given by hand, or one of the other words
+        char* end = nullptr;
+        const uint64_t m = _strtoui64(how.c_str(), &end, 16);
+        if (end && !*end) kept |= m;
+    }
+    const uint64_t left = static_cast<uint64_t>(proc) & ~kept;
+    return kept && std::popcount(left) >= 4 ? left : 0;
+}
+
 void placer(bool log) {
     std::unordered_set<uint32_t> done;
     bool cmd_done = false;
@@ -234,6 +262,12 @@ void placer(bool log) {
 
 void install_host_placement() {
     std::thread(placer, config_get_bool("sched", "place_log", false)).detach();
+}
+
+uint64_t sched_helper_mask() {
+    if (!sched_decided()) return 0;
+    static const uint64_t mask = helper_mask_now();
+    return mask;
 }
 
 }  // namespace nxrt::kernel
