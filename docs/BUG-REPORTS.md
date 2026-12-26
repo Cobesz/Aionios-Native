@@ -24,6 +24,7 @@ The zip appears in `recompdata\reports`. It holds:
 | `settings\` | `nxrt.ini`, `controls.ini`: the same resolution, upscaler, frame rate |
 | `logs\` | the last three play logs and the setup log |
 | `reports\` | crash, freeze and device-lost reports the game wrote |
+| `device-lost\` | when the graphics driver gave up on the game (the picture freezes or goes black): that session's log, settings and the driver's own data, for the last three times |
 | `marks\` | the F8 screenshots and thread states |
 | `shaders\` | shader combinations your game met that the shipped list lacks (see below) |
 

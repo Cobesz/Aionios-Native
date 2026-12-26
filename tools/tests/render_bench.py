@@ -72,7 +72,7 @@ def one_run(a, n):
             continue
         vals = dict((k.strip(), float(v)) for k, v in (p.rsplit(" ", 1) for p in body.split(", ")))
         rows.append((float(t), vals, body))
-    print("run %d: log %s%s" % (n, m.group(1).strip(), "" if smoke_ok else "   (GUEST TRAP or HOST EXCEPTION in the log!)"))
+    print("run %d: log %s%s" % (n, m.group(1).strip(), "" if smoke_ok else "   (GUEST TRAP, HOST EXCEPTION or a lost graphics device in the log!)"))
     for t, vals, body in rows:
         near = min(fps, key=lambda k: abs(float(k) - t)) if fps else None
         print("  [%6.1f s] hitch: per frame: %s ms   (%s fps)" % (t, body, fps.get(near, "?")))

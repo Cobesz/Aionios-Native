@@ -10,7 +10,8 @@ settings files (nxrt.ini, controls.ini, launcher.ini) are put back afterwards, w
 
     --set id=value      a launcher setting (launcher/settings.json ids); repeatable
     --expect REGEX      a line the play log must have; repeatable
-    --reject REGEX      a line the play log must not have; repeatable (GUEST TRAP and HOST EXCEPTION always are)
+    --reject REGEX      a line the play log must not have; repeatable (GUEST TRAP, HOST EXCEPTION and a lost
+                        graphics device always are)
     --seconds N         how long the game runs (default 40)
     --headless          no window (the runtime renders off screen; window settings then do nothing)
     --press SPEC        XC2_PRESS for the run, e.g. A@40,A@45
@@ -32,7 +33,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-ALWAYS_REJECT = [r"GUEST TRAP", r"HOST EXCEPTION"]
+ALWAYS_REJECT = [r"GUEST TRAP", r"HOST EXCEPTION", r"VK_ERROR_DEVICE_LOST observed at.*"]
 FILES = ("nxrt.ini", "controls.ini", "launcher.ini")
 
 
@@ -124,6 +125,8 @@ def main(argv=None):
             return 2
         text = log.read_text(encoding="utf-8", errors="replace")
         print("log: %s" % log)
+        for line in re.findall(r"^the graphics device was lost.*$", r.stdout, re.M):
+            print(line)
         ok = True
         for rx in a.expect:
             hit = re.search(rx, text, re.M)

@@ -1757,6 +1757,35 @@ def cmd_play(a):
         print("restarting the game", flush=True)
 
 
+# The graphics driver gave up on the game ("device lost"): the picture is gone while the game may run on, so nothing but the log says it.
+# The runtime writes what the card was doing beside its program; the next loss would write over it and the logs go after 20 runs, so what is
+# known about a loss is kept in a folder of its own, for a bug report and for whoever looks for the cause.
+DEVICE_LOST = "VK_ERROR_DEVICE_LOST observed at"
+LOSSES_KEPT = 10
+
+
+def keep_device_loss(L, log, since):
+    """When `log` tells of a lost device: the folder its log, settings and the card's own data were copied to, else None."""
+    try:
+        with open(log, encoding="utf-8", errors="replace") as f:
+            if not any(DEVICE_LOST in line for line in f):
+                return None
+        to = L.data / "device-lost" / log.stem.replace("play-", "")
+        to.mkdir(parents=True, exist_ok=True)
+        found = [log, L.ini, L.data / "controls.ini"]
+        found += [f for f in L.bin.glob("xc3_boot_devicelost.*") if f.stat().st_mtime >= since - 2]    # not an older loss's
+        for f in found:
+            if f.is_file():
+                shutil.copy2(f, to / f.name)
+        for old in sorted(d for d in to.parent.iterdir() if d.is_dir())[:-LOSSES_KEPT]:
+            shutil.rmtree(old, ignore_errors=True)
+    except OSError as e:
+        print("the graphics device was lost, but keeping what is known about it failed: %s" % e.__class__.__name__, flush=True)
+        return None
+    print("the graphics device was lost: log, settings and the card's data are kept in %s" % to, flush=True)
+    return to
+
+
 def play_once(a, seconds):
     """One start of the game: its exit code (or the setup's, when it could not start) and when it began."""
     L = Layout(a)
@@ -1815,7 +1844,7 @@ def play_once(a, seconds):
         env["NXRT_XC3_VAULT"] = "1"
         env["NXRT_XC3_IRIS"] = "0"  # Vault has no combat package. Leave the main game preference intact.
     print("starting %s%s (log %s)" % (L.exe.name, " as the standalone Heroes' Vault" if a.vault else "", log), flush=True)
-    started = time.monotonic()
+    started, wall = time.monotonic(), time.time()
     p = subprocess.Popen(argv, cwd=str(L.data), env=env)
     try:
         rc = p.wait(timeout=seconds if seconds > 0 else None)
@@ -1823,6 +1852,7 @@ def play_once(a, seconds):
         p.kill()
         p.wait()
         rc = 0
+    keep_device_loss(L, log, wall)
     # Logs are kept for the last 20 runs.
     runs = sorted(L.logs.glob("play-*.log"))
     for old in runs[:-20]:
@@ -1937,6 +1967,10 @@ def cmd_report(a):
     for d in (L.data, L.bin):                       # crash, freeze and device-lost reports the runtime wrote
         for f in sorted(d.glob("xc3_boot_*.txt")):
             files.append((f, "reports/" + f.name))
+    losses = L.data / "device-lost"
+    if losses.is_dir():                             # the last lost graphics devices, each with its own log
+        for d in sorted(x for x in losses.iterdir() if x.is_dir())[-3:]:
+            files += [(f, "device-lost/%s/%s" % (d.name, f.name)) for f in sorted(d.iterdir()) if f.is_file()]
     for name in ("nxrt.ini", "controls.ini"):
         if (L.data / name).is_file():
             files.append((L.data / name, "settings/" + name))

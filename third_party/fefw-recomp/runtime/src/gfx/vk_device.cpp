@@ -15,6 +15,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <tuple>
 #include <unordered_map>
 
@@ -28,6 +29,9 @@
 #include "nxrt/platform.h"
 #include "vk_gauges.h"
 #include "extras/framegen.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "extras/framegen_ffx.h"
 #include "extras/temporal.h"
 
@@ -543,6 +547,46 @@ void use_own_driver_store() {
 #endif
 }
 
+// The path of a file about a lost device, beside the crash report ("..._crash.txt" -> "..._devicelost<ending>"); empty when no report is kept.
+std::string device_lost_path(const char* ending) {
+    std::string path = crash_report_path();
+    const std::string suf = "_crash.txt";
+    if (path.size() < suf.size() || path.compare(path.size() - suf.size(), suf.size(), suf) != 0) return {};
+    return path.replace(path.size() - suf.size(), suf.size(), std::string("_devicelost") + ending);
+}
+
+void write_device_lost(const char* ending, const void* data, size_t size) {
+    const std::string path = device_lost_path(ending);
+    if (path.empty()) return;
+    if (FILE* fp = std::fopen(path.c_str(), "wb")) {
+        std::fwrite(data, 1, size, fp);
+        std::fclose(fp);
+    }
+}
+
+// [gfx] crash_recorder: NVIDIA's Nsight Aftermath, for tests only. The DLL is not part of the port and is loaded from the path given; the
+// driver then hands over a dump that names the faulting work. It has to be on before the instance is made. True: the recorder runs.
+bool start_crash_recorder() {
+#ifdef _WIN32
+    const std::string dll = config_get_str("gfx", "crash_recorder", "");
+    if (dll.empty()) return false;
+    static bool on = false;     // once a process: a second device uses the same one
+    if (on) return true;
+    using Enable = uint32_t(__cdecl*)(uint32_t version, uint32_t apis, uint32_t flags, void* dump, void* shader, void* describe, void* marker, void* user);
+    const HMODULE h = LoadLibraryW(std::filesystem::u8path(dll).c_str());
+    const auto enable = h ? reinterpret_cast<Enable>(reinterpret_cast<void*>(GetProcAddress(h, "GFSDK_Aftermath_EnableGpuCrashDumps"))) : nullptr;
+    void(__cdecl * got_dump)(const void*, uint32_t, void*) = [](const void* p, uint32_t n, void*) { write_device_lost(".nv-gpudmp", p, n); };
+    constexpr uint32_t kVersion = 0x21B, kVulkan = 2, kSuccess = 1;     // the values of the SDK's 2.27 headers
+    const uint32_t rc = enable ? enable(kVersion, kVulkan, 0, reinterpret_cast<void*>(got_dump), nullptr, nullptr, nullptr, nullptr) : 0;
+    on = rc == kSuccess;
+    if (on) NXLOG_I(kTag, "NVIDIA's crash recorder is on ([gfx] crash_recorder)");
+    else NXLOG_W(kTag, "[gfx] crash_recorder: %s (code 0x%x)", !h ? "the DLL could not be loaded" : "the recorder did not start", rc);
+    return on;
+#else
+    return false;
+#endif
+}
+
 std::unique_ptr<Device> Device::create(const DeviceDesc& desc, std::string* error) {
     std::unique_ptr<Device> d(new Device());
     d->impl_ = new Impl();
@@ -658,6 +702,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     ici.enabledExtensionCount = static_cast<uint32_t>(inst_exts.size());
     ici.ppEnabledExtensionNames = inst_exts.data();
     ici.pNext = vfeat_ok ? static_cast<void*>(&vfeat) : (debug_utils_ ? static_cast<void*>(&dbg) : nullptr);
+    const bool recorder = start_crash_recorder();
     VkResult r = vkCreateInstance(&ici, nullptr, &instance_);
     if (r != VK_SUCCESS) {
         std::string why = "vkCreateInstance failed (" + std::string(vk_result_text(r)) + ", " +
@@ -1074,6 +1119,15 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     dci.pQueueCreateInfos = &qci;
     dci.enabledExtensionCount = static_cast<uint32_t>(dev_exts.size());
     dci.ppEnabledExtensionNames = dev_exts.data();
+    VkDeviceDiagnosticsConfigCreateInfoNV recorder_info = {VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV};
+    if (recorder && has_dext(VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME)) {
+        dev_exts.push_back(VK_NV_DEVICE_DIAGNOSTICS_CONFIG_EXTENSION_NAME);
+        dci.enabledExtensionCount = static_cast<uint32_t>(dev_exts.size());
+        dci.ppEnabledExtensionNames = dev_exts.data();
+        recorder_info.flags = VK_DEVICE_DIAGNOSTICS_CONFIG_ENABLE_RESOURCE_TRACKING_BIT_NV;   // names the resource at a faulting address
+        recorder_info.pNext = dci.pNext;
+        dci.pNext = &recorder_info;
+    }
     r = vkCreateDevice(physical_, &dci, nullptr, &device_);
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed (" + std::to_string(r) + ")");
     if (sl_gipa) {
@@ -1520,15 +1574,7 @@ bool Device::note_device_lost(VkResult r, const char* where) {
         }
         log_flush();
 
-        std::string path = crash_report_path();
-        const std::string suf = "_crash.txt";
-        if (path.size() >= suf.size() && path.compare(path.size() - suf.size(), suf.size(), suf) == 0) {
-            path.replace(path.size() - suf.size(), suf.size(), "_devicelost.txt");
-            if (FILE* fp = std::fopen(path.c_str(), "wb")) {
-                std::fwrite(snap.data(), 1, snap.size(), fp);
-                std::fclose(fp);
-            }
-        }
+        write_device_lost(".txt", snap.data(), snap.size());
     }
     return true;
 }
@@ -1544,7 +1590,14 @@ std::string Device::query_device_fault() const {
         return {};
     }
     VkDeviceFaultCountsEXT counts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
-    const VkResult cr = pfn(device_, &counts, nullptr);
+    VkResult cr = pfn(device_, &counts, nullptr);
+    // The driver has its account ready a moment after the loss: asked at once, NVIDIA's had none in about half of the losses. The picture is
+    // gone for good by now, so waiting costs nothing. (The freeze report asks too, of a device that is still fine: no waiting then.)
+    for (int i = 0; i < 20 && device_lost() && (cr != VK_SUCCESS || !(counts.addressInfoCount || counts.vendorInfoCount || counts.vendorBinarySize)); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        counts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
+        cr = pfn(device_, &counts, nullptr);
+    }
     if (cr != VK_SUCCESS && cr != VK_INCOMPLETE) return {};
     constexpr VkDeviceSize kMaxVendorBinary = 16ull << 20;
     std::vector<VkDeviceFaultAddressInfoEXT> addrs(counts.addressInfoCount);
@@ -1583,6 +1636,7 @@ std::string Device::query_device_fault() const {
     if (!vendor_bin.empty() && counts.vendorBinarySize > 0) {
         std::snprintf(buf, sizeof buf, "; vendorBinary %llu bytes", static_cast<unsigned long long>(counts.vendorBinarySize));
         out += buf;
+        write_device_lost(".bin", vendor_bin.data(), static_cast<size_t>(counts.vendorBinarySize));
     }
     impl_->fault_text = std::move(out);
     return impl_->fault_text;
