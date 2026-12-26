@@ -969,4 +969,7 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   priority and without Windows' wake-up boost (`sched_helper_mask` in runtime/include/nxrt/kernel.h and runtime/src/kernel/host_place.cpp; `vpx_thread_reset`
   in runtime/src/media/video_codec.cpp, `[media] decoder_placement`). The decoder's own thread lowers its priority only while it decodes, no longer while it
   holds the lock that guest calls take. Regenerated runtime/docs/CONFIG.md.
+- 2026-12-26: `[nvn] trim_idle_copies`: when the card's memory is nearly full, or the pool copies reach their own limit, the parts of them that no draw has bound for 10 s are given back
+  and made again when a draw wants them (new runtime/src/gfx/nvn/nvn_idle_copies.h, used in nvn_gpu_pool.cpp). The warning about full video memory now also comes where the driver reports
+  exactly what is held as the limit (AMD). Regenerated runtime/docs/CONFIG.md.
 - 2026-12-26: Regenerated runtime/docs/CONFIG.md for `[xc3] steady_nav_line` (the work is done in xc3/src).
