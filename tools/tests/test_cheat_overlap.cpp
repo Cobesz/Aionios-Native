@@ -36,6 +36,8 @@ int main() {
     assert(keys("Max damage to enemies") == "");
     assert(keys("Fall Damage -1 (No Fall Damage)") == "no_fall_damage");
     assert(keys("Zero falling damage to party") == "no_fall_damage");
+    assert(keys("Unlock All Heroes") == "any_hero");
+    assert(keys("Any hero in party") == "any_hero");
     assert(keys("Damage x10") == "");
     assert(keys("Max Talent Arts Gauges") == "talent_arts_ready");
     assert(keys("No Arts cooldown") == "arts_ready");
@@ -55,7 +57,7 @@ int main() {
     assert(keys("Chain Attack gauge fills 2x") == "chain_gauge_fill");
     assert(keys("Instant Arts recharge x10") == "arts_ready");
     // other things
-    for (const char* t : {"60 FPS", "Unlock all Arts", "Unlock Talent Arts", "Max Arts level", "Draw distance 2x", "Run speed x2", "Item list opens faster", "Max level", "Expert mode", "Arts damage 2x", "Chain Attack damage x3", "Fallen enemies stay", "", "x", "="})
+    for (const char* t : {"60 FPS", "Unlock all Arts", "Unlock Talent Arts", "Max Arts level", "Draw distance 2x", "Run speed x2", "Item list opens faster", "Max level", "Expert mode", "Arts damage 2x", "Chain Attack damage x3", "Fallen enemies stay", "Unlock all hero classes", "Hero max level", "Hero as leader", "", "x", "="})
         assert(keys(t).empty());
 
     // where the code cheats known so far change the game
@@ -66,6 +68,7 @@ int main() {
     assert(at(0x1b1870) == "arts_fill talent_arts_fill");
     assert(at(0xbfda6c) == "pickup_reach");
     assert(at(0xc5a6a0) == "no_fall_damage");
+    assert(at(0x72c300) == "any_hero");
     assert(at(0x32f87c) == "reward_gold item_amount");
     assert(at(0x364e34) == "affinity_points");
     // the distance at which an item shows its model is another thing; ends count as outside, a long change counts wherever it reaches

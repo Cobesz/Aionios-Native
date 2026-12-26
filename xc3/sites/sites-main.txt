@@ -125,3 +125,8 @@ entryhook 71001b9d20   # the Chain Attack gauge changes (x0 = battle, s0 = how m
 
 # The glow in the lower corners during a fight, as parts of the HUD editor (xc3_hud.cpp). Called straight from the group's own drawing.
 entryhook 7101155cc0   # one shape of the UI is worked out (x0 = its group, x1 + 0x10 = its placement record)
+
+# Any hero in the party ([xc3] cheats with any_hero, xc3_cheats.cpp).
+entryhook 710072c240   # may this hero not be picked (x0 = world, w1 = character)
+entryhook 7100370c70   # does the story hold the hero's place (x0 = world)
+entryhook 710072bfe0   # the list of the Heroes page (x0 = &world, w3 = with those not met)

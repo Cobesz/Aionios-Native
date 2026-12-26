@@ -2309,7 +2309,14 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
     static constexpr const char* kMoreNames[] = {"1x", "2x", "3x", "4x", "5x", "8x", "10x"};
     static constexpr const char* kReach[] = {"1", "3", "5", "10", "25", "50", "100"};
     static constexpr const char* kReachNames[] = {"1x", "3x", "5x", "10x", "25x", "50x", "100x"};
+    static constexpr const char* kWho[] = {"off", "met", "all"};
+    static constexpr const char* kWhoZh[] = {"关闭", "已登场的英雄", "全部英雄"};
+    static constexpr const char* kWhoEn[] = {"Off", "Heroes met", "All heroes"};
     card_group("探索", "Exploration");
+    own_cheat(p, "any_hero", "自选英雄", "Pick any hero", "在主菜单的英雄页面可选择的英雄。已登场的英雄：剧情中暂时离开的也可选择。全部英雄：尚未登场的也可选择，加入过队伍后存档会记为已登场，请先保留一份存档。仅限本篇。",
+              "Who the Heroes page lets you pick. Heroes met: also while the story has them away. All heroes: also those you have not met; once one has joined, "
+              "your save counts them as met, so keep an earlier save. Main game only.",
+              "any_hero", "off", kWho, kWhoZh, kWhoEn, 3);
     own_cheat(p, "no_fall_damage", "无坠落伤害", "No fall damage", "我方全员从任何高度落下都不会受伤，敌人不变。掉出地图时仍会回到之前的地点。立即生效。",
               "Your party lands from any height unhurt. Enemies still get hurt, and falling out of the map still puts you back. Applies at once.",
               "no_fall_damage", "false", kSwitch, kSwitchZh, kSwitchEn, 2);

@@ -85,6 +85,9 @@ inline const std::vector<Own>& list() {
                     any(w, {"invincible", "invincibility", "invulnerable", "godmode"}) || (any(w, {"god"}) && any(w, {"mode"})); }},
         {"no_fall_damage", {{0xbe5910, 0xbe5954}, {0xc5a480, 0xc5a6a8}, {0xc5ab00, 0xc5ae34}}, [](const W& w) {
              return of_a_fall(w) && any(w, {"damage", "no", "zero", "death", "safe"}); }},
+        {"any_hero", {{0x72bfe0, 0x72c188}, {0x72c240, 0x72c3c0}, {0x370c70, 0x370ca0}}, [](const W& w) {
+             return any(w, {"hero", "heroes"}) && any(w, {"all", "any", "every", "unlock", "unlocked", "unlocks", "pick", "select", "recruit", "available"}) &&
+                    !any(w, {"class", "classes", "quest", "quests", "level", "levels", "rank", "ranks", "costume", "costumes", "outfit", "outfits"}); }},
         {"arts_ready", {kGaugeSet, {0x1b1a50, 0x1b1b18}}, [](const W& w) {
              return any(w, {"art", "arts"}) && !any(w, {"talent", "chain", "level", "levels", "unlock"}) && always_full(w) && !fills_faster(w); }},
         {"talent_arts_ready", {kGaugeSet, {0x262bcc, 0x262c30}}, [](const W& w) { return any(w, {"talent"}) && !any(w, {"level", "levels", "unlock"}) && always_full(w) && !fills_faster(w); }},

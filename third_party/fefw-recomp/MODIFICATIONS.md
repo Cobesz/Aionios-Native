@@ -964,3 +964,4 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   (new runtime/src/gfx/extras/ffx_memory.h, used in temporal_ffx.cpp and framegen_ffx.cpp; runtime/src/gfx/vk_device.cpp, runtime/include/nxrt/gfx.h). The log says how much video memory
   the system allows the game, and when the game holds more (runtime/src/gfx/nvn/nvn_gpu_pool.cpp, runtime/include/nxrt/nvn_backend.h). New runtime/tests/gfx/test_ffx_memory.cpp.
   Regenerated runtime/docs/CONFIG.md.
+- 2026-12-26: F1 menu, Cheats: a card for who can be picked as the hero (runtime/src/gfx/play/play_ui.cpp; the work is done in xc3/src). Regenerated runtime/docs/CONFIG.md.

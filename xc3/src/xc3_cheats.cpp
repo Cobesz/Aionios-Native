@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include "nxrt/abi.h"
 #include "nxrt/cheats.h"
@@ -38,6 +39,19 @@ constexpr uint32_t kChainRules = 0x1b27f28;  // -> +0x120 (s32): the full Chain 
 constexpr uint32_t kPartyActor = 0x1a2a890;  // function table of a party member's actor (an enemy's: 0x1a2b420)
 constexpr uint32_t kChainAttack = 0x1acc910;  // -> -> the Chain Attack; +0x127 its state, 0 = none is running
 
+// Who can be picked as the party's hero. The game keeps three marks for each character (bit = number - 1): has turned up or travels along as
+// a guest, has joined for good, and one more that counts like joined.
+constexpr uint32_t kHeroAway   = 0x72c240;   // (world, character) -> bit 0: greyed out on the Heroes page
+constexpr uint32_t kHeroList   = 0x72bfe0;   // (&world, rows, characters, w3 = everyone): fills the Heroes page; its one caller leaves w3 at 0
+constexpr uint32_t kHeroesLocked = 0x370c70; // (world) -> bit 0: the story lets nobody change the hero at the moment
+constexpr uint32_t kIsHero     = 0x370120;   // (character) -> bit 0
+constexpr uint32_t kPartyState = 0x356c70;   // (world) -> the party; the marks are at +0x40, +0x48 and +0x50
+constexpr uint32_t kCharacter  = 0x356ca0;   // (world, character) -> its record; +0x3018 the level
+constexpr uint32_t kFirstLevel = 0x341b40;   // (record, world): the level and statistics the game gives someone who turns up for the first time
+constexpr uint32_t kRedeemed   = 0xe71140;   // (world) -> bit 0: Future Redeemed
+constexpr uint32_t kLastCharacter = 44;
+enum { kOwnRule = 0, kMetHeroes = 1, kAllHeroes = 2 };
+
 // An Art's slot: +0x25 its place on the palette, 0 to 5 the Arts and Master Arts, 15 the Talent Art; others are not on it.
 constexpr uint64_t kPlace = 0x25;
 constexpr uint8_t kLastArt = 5, kTalentArt = 15;
@@ -46,6 +60,7 @@ uint64_t g_main = 0;
 std::atomic<float> g_damage{1.0f}, g_reach{1.0f}, g_items{1.0f}, g_affinity{1.0f};
 std::atomic<float> g_arts_fill{1.0f}, g_talent_fill{1.0f}, g_chain_fill{1.0f};
 std::atomic<bool> g_arts{false}, g_talent{false}, g_chain{false}, g_no_fall{false};
+std::atomic<int> g_heroes{kOwnRule};
 
 template <class T> T rd(uint64_t a) {
     T v;
@@ -108,6 +123,20 @@ uint32_t more(uint32_t n, float m, uint32_t most) {
     return static_cast<uint32_t>((std::min)(static_cast<double>(most), std::round(static_cast<double>(n) * m)));
 }
 
+// Left out: Future Redeemed's own people (34 to 43) and two who only travel along in a story chapter (14 and 28). The game has no picture of
+// them for the page, and the two have no class name.
+constexpr bool can_be_picked(uint32_t n) { return n && n <= kLastCharacter && n != 14 && n != 28 && (n < 34 || n > 43); }
+
+// The Heroes page is the main game's alone: Future Redeemed's party is its story's.
+bool pick_anyone(Ctx* c, uint64_t world) {
+    return world && g_heroes.load(std::memory_order_relaxed) != kOwnRule && !(gcall(c, kRedeemed, world, 0) & 1);
+}
+
+bool has_turned_up(Ctx* c, uint64_t world, uint32_t character) {
+    const uint64_t party = gcall(c, kPartyState, world, 0);
+    return party && ((rd<uint64_t>(party + 0x40) | rd<uint64_t>(party + 0x48) | rd<uint64_t>(party + 0x50)) >> (character - 1) & 1);
+}
+
 void fight_tick(Ctx* c) {
     const uint64_t battle = rd<uint64_t>(g_main + kBattle);
     if (!battle || !(rd<uint8_t>(battle + 0x53c) & 1)) return;
@@ -162,6 +191,9 @@ void xc3_cheats_tick(Ctx* c) {
         g_chain = flag("chain_gauge_full");
         g_no_fall = flag("no_fall_damage");
         any = g_arts || g_talent || g_chain;
+        const std::string heroes = on && !nxrt::cheats::taken_by_mod("any_hero") ? nxrt::config_get_str("xc3", "any_hero", "off") : "off";
+        const int who = heroes == "all" ? kAllHeroes : heroes == "met" ? kMetHeroes : kOwnRule;
+        if (g_heroes.exchange(who) != who) NXLOG_I(kTag, "cheats: heroes to pick from: %s", who == kAllHeroes ? "all" : who == kMetHeroes ? "all who have turned up" : "the game's own");
         static float logged[7] = {1, 1, 1, 1, 1, 1, 1};
         static bool lf[4] = {};
         const float v[7] = {g_damage, g_reach, g_items, g_affinity, g_arts_fill, g_talent_fill, g_chain_fill};
@@ -201,6 +233,50 @@ void xc3_cheats_install(uint64_t main_base) {
         const uint64_t who = rd<uint64_t>(c->x[0] + 0x38);
         if (!who || !in_party(fighter_by_id(rd<uint32_t>(who + 0x34)))) return 0;   // an enemy thrown off a cliff still gets hurt
         c->x[0] = 0;
+        return 1;
+    });
+    // The Heroes page. Greyed out: x0 = world, w1 = the character. The story may still put its own guest in the hero's place, and after it the
+    // party is what the story makes of it. A challenge battle's own choice of who may take part (return address in 0x71002e5a00) stays.
+    nxrt::hook_add_entry(main_base + kHeroAway, [](Ctx* c, uint64_t, void*) -> int {
+        const uint32_t n = static_cast<uint32_t>(c->x[1]);
+        if (!can_be_picked(n) || c->x[30] == g_main + 0x2e5b18) return 0;
+        if (!pick_anyone(c, c->x[0]) || !(gcall(c, kIsHero, n, 0) & 1)) return 0;
+        if (g_heroes.load(std::memory_order_relaxed) == kMetHeroes && !has_turned_up(c, c->x[0], n)) return 0;
+        c->x[0] = 0;
+        return 1;
+    });
+    nxrt::hook_add_entry(main_base + kHeroesLocked, [](Ctx* c, uint64_t, void*) -> int {
+        if (!pick_anyone(c, c->x[0])) return 0;
+        c->x[0] = 0;
+        return 1;
+    });
+    // Everyone, also those the player has not met: they get the level the game would give them now, or they would stand there at level 1.
+    // Their marks are not touched, so the story still brings them in its own way later. The game itself leaves out who belongs to an
+    // add-on that is not installed.
+    nxrt::hook_add_entry(main_base + kHeroList, [](Ctx* c, uint64_t, void*) -> int {
+        static bool own_call = false;  // the page is filled on the game's main thread alone
+        if (own_call || g_heroes.load(std::memory_order_relaxed) != kAllHeroes) return 0;
+        const uint64_t world = rd<uint64_t>(c->x[0]), rows = c->x[1], people = c->x[2];
+        if (!people || !pick_anyone(c, world)) return 0;
+        for (uint32_t n = 1; n <= kLastCharacter; ++n) {
+            if (!can_be_picked(n) || !(gcall(c, kIsHero, n, 0) & 1) || has_turned_up(c, world, n)) continue;
+            const uint64_t record = gcall(c, kCharacter, world, 0, n);
+            if (record && rd<uint32_t>(record) == n && rd<uint32_t>(record + 0x3018) <= 1) gcall(c, kFirstLevel, record, 0, world);
+        }
+        c->x[3] = 1;
+        own_call = true;
+        gcall(c, kHeroList, c->x[0], 0, rows, people);
+        own_call = false;
+        uint64_t kept = 0;
+        const uint64_t count = (std::min)(rd<uint64_t>(people + 0xb0), uint64_t{kLastCharacter});
+        for (uint64_t i = 0; i < count; ++i) {
+            const uint32_t n = rd<uint32_t>(people + i * 4);
+            if (!can_be_picked(n) && !has_turned_up(c, world, n)) continue;
+            if (rows) wr<uint32_t>(rows + kept * 4, rd<uint32_t>(rows + i * 4));
+            wr<uint32_t>(people + kept++ * 4, n);
+        }
+        if (rows) wr<uint64_t>(rows + 0xb0, kept);
+        wr<uint64_t>(people + 0xb0, kept);
         return 1;
     });
     // An Art's gauge recharges: x0 = its slot, s0 = how much, as a share of the full gauge or in the Art's own units. Less than 0 drains it. Reached by every
