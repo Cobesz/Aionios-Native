@@ -78,6 +78,7 @@ void xc3_chain_speed_tick();
 float xc3_chain_speed_gate();                       // seconds a frame while it needs more frames than the limit gives, else 0
 bool xc3_chain_speed_stretch(float spent);          // the wait ends: true while the game is being sped up
 void xc3_camera_install(uint64_t main_base);   // xc3_camera.cpp
+void xc3_nav_line_install(uint64_t main_base); // xc3_nav_line.cpp
 void xc3_hud_install(uint64_t main_base);   // xc3_hud.cpp
 void xc3_hud_tick(Ctx* c, bool quarter);
 void xc3_hud_title_logo(const nxrt::hud::Root& r);
@@ -1780,6 +1781,7 @@ int main(int argc, char **argv) {
     xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: the Arts of a Chain Attack at 2x or 4x while X is held, or always as fast as it goes (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
+    xc3_nav_line_install(main_base); // [xc3] steady_nav_line: the line to an objective is not blended with other points (xc3_nav_line.cpp)
     xc3_release_delay_install(main_base); // [xc3] release_by_time: files given back by the clock, not by frames, above 60 fps (xc3_release_delay.cpp)
     xc3_ether_install(main_base);   // Ether Channels: never more orbs in the air than the game has room for (xc3_ether.cpp)
     xc3_music_install(main_base);   // [xc3] chain_attack_music, menu_music: play on instead of changing to that music; battle_music_*: other battle music (xc3_music.cpp)
