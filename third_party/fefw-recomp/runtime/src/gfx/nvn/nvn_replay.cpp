@@ -1766,7 +1766,7 @@ float ui_squeeze_now() {
     const float k = gfx::tuning().ui_squeeze.load(std::memory_order_relaxed);
     const float va = gfx::tuning().ui_view_aspect.load(std::memory_order_relaxed);
     const bool squeezing = k > 0.0f && std::abs(k - 1.0f) > 0.01f, view_wide = va > 0.0f && std::abs(va - 1.0f) > 0.01f;
-    const bool film = nxrt::media::media_film_active();
+    const bool film = hudless_film_drawn();
     if (k < 1.0f && film) return 1.0f;   // the present pass fits movie and subtitles together
     if (!squeezing && !view_wide) {   // the HUD is the game's own; only the battle palette may have a size and a place of its own
         if (gfx::tuning().ui_tilted_placed() && !film && on_window_texture() && ui_perspective_layer_at(1.0f))
@@ -1872,7 +1872,7 @@ void set_viewports_and_scissors() {
         NXLOG_I(kTag, "ultrawide: centering window-target 2D UI to 16:9 (x=%.0f y=%.0f w=%.0f h=%.0f inside %ux%u)",
                 uw_pad_x, uw_pad_y, uw_ui_w, uw_ui_h, gvi.base_w, gvi.base_h);
     }
-    if (is_uw_window && (nxrt::media::media_film_active() || !hudless_scene_drawn_this_frame()) && !hudless_pillarbox_cleared()) {
+    if (is_uw_window && (hudless_film_drawn() || !hudless_scene_drawn_this_frame()) && !hudless_pillarbox_cleared()) {
         const int32_t ext_w = static_cast<int32_t>(P.extent.width);
         const int32_t ext_h = static_cast<int32_t>(P.extent.height);
         VkClearRect rects[2] = {};
@@ -5644,6 +5644,26 @@ const ShaderInfo* passthrough_tcs_for(const ShaderInfo* vs, const ShaderInfo* te
 }
 const ShaderInfo* tcs_now() { return S.stage[kTessCtl] ? S.stage[kTessCtl] : g_gen_tcs; }
 
+// XC3 can prepare a film's first picture 15 seconds before it appears. Mark the NV12 conversion's target, then
+// fit the film and its overlays only from the draw that actually puts that texture on the screen. A subtitle
+// over the live scene during that wait must leave the sides of the scene intact.
+void note_film_draw(const ProgLayout& pl) {
+    if (!P.ncolor || !S.stage[kFragment]) return;
+    if (S.stage[kFragment]->hash == "2041ee5cf3bf7920") {
+        if (Texture* t = P.color[0].tex) t->film_picture = true;
+    } else if (on_window_texture() && !hudless_film_drawn()) {
+        for (uint32_t bi : pl.sampler_binding_idx) {
+            TexResolved tmp;
+            const Texture* t = resolve_texture_ref(pl.bindings[bi], tmp).tex;
+            if (t && t->film_picture) {
+                hudless_note_film_drawn();
+                g_dirty |= kDynVp;
+                break;
+            }
+        }
+    }
+}
+
 bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* topo_out) {
     rs_start();
     const ShaderInfo* vs = S.stage[kVertex];
@@ -6131,6 +6151,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
         }
     }
     rs_mark(kRsPipe);
+    if (nxrt::media::media_film_active()) note_film_draw(*pl);
     if (want_ultrawide_center_ui() != g_vp_centered) g_dirty |= kDynVp;
     if (ui_squeeze_now() != g_vp_squeeze || g_cur_widen != g_vp_widen || g_cur_shift != g_vp_shift || g_cur_shift_y != g_vp_shift_y || !(g_cur_piece == g_vp_piece)) g_dirty |= kDynVp;
     if (g_cur_layer != g_set_layer) {   // the layer matrix is bound from a narrowed copy, or no longer (build_set)

@@ -31,8 +31,6 @@
 #include "nxrt/nvn_backend.h"
 #include "nvn_gpu_internal.h"
 
-namespace nxrt::media { bool media_film_active(); }
-
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -293,7 +291,7 @@ void present_on_render_thread(Window* w, int index, bool again) {
     // XC3 normally expands the adjusted 3D camera to the tall display. Its decoded
     // 16:9 video has no camera correction and must be fitted once at presentation.
     static const bool tall = nxrt::config_get_str("xc3", "aspect", "16:9") == "16:10";
-    const bool fit_picture = keep_aspect() || (tall && nxrt::media::media_film_active());
+    const bool fit_picture = keep_aspect() || (tall && hudless_film_drawn(again));
     {   // where the picture is in the window, for the HUD editor's frames: the fit PresentPass::record() makes
         const double pw = crop[2] > 0 ? crop[2] : static_cast<double>(e.width), ph = crop[3] > 0 ? crop[3] : static_cast<double>(e.height);
         double w = 1.0, h = 1.0;

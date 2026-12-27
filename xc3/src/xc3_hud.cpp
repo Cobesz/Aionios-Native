@@ -39,8 +39,6 @@
 #include "nxrt/memory.h"
 #include "xc3_ui_nodes.h"
 
-namespace nxrt::media { bool media_film_active(); }   // video_codec.cpp: a film is playing
-
 namespace {
 namespace hud = nxrt::hud;
 constexpr const char* kTag = "xc3";
@@ -330,7 +328,7 @@ float setting(const char* key, double def, double lo, double hi) {
 // A film fills the HUD's own 16:9 area and nothing is drawn beside it, so while one plays its subtitles stay inside that area.
 void keep_on_film(hud::Root& r) {
     const hud::Part& p = kParts[kSubtitles];
-    if (r.hidden || !nxrt::media::media_film_active()) return;
+    if (r.hidden || !nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed)) return;
     const float w = r.scale * p.w, h = r.scale * p.h, left = r.x + r.scale * p.x, top = r.y + r.scale * p.y;
     r.x += (w >= hud::kWidth ? 0.5f * (hud::kWidth - w) : std::clamp(left, 0.0f, hud::kWidth - w)) - left;
     r.y += std::clamp(top, 0.0f, std::max(0.0f, hud::kHeight - h)) - top;

@@ -29,6 +29,8 @@ bool hudless_candidate(Texture* t, bool blended);
 bool hudless_is_window_texture(Texture* t);
 void hudless_note_scene_drawn();
 bool hudless_scene_drawn_this_frame();
+void hudless_note_film_drawn();
+bool hudless_film_drawn(bool again = false);   // repeated presents use the last completed frame
 bool hudless_pillarbox_cleared();
 void hudless_mark_pillarbox_cleared();
 bool hudless_ui_started();        // gfx::tuning().ui_squeeze: the frame's UI draws have begun

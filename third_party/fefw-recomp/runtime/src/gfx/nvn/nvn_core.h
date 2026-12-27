@@ -153,6 +153,7 @@ struct Texture : Obj {
     // uploaded from or read back into the game's memory, and the image starts cleared. Texture objects over the same storage (same pool and
     // offset, the same shape) share one image, as objects over the same bytes of a pool do; offset -1 names no storage and shares nothing.
     bool overflow = false;
+    bool film_picture = false;            // render thread only: the game's NV12 conversion wrote this texture
     const MemoryPool* overflow_pool = nullptr;   // identity of the storage only (never dereferenced)
     int64_t overflow_offset = -1;
     uint64_t storage_size = 0;

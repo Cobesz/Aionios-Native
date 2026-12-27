@@ -1438,6 +1438,24 @@ NXTEST(scale_viewport_info_for_overlay) {
 }
 
 // Regression guard for #53: HUD-less copy format must track present's UNORM (SDR) vs sRGB (HDR) view selection.
+NXTEST(film_fit_stays_with_the_presented_frame) {
+    gpu::hudless_end_present(nullptr, false);
+    gpu::hudless_note_scene_drawn();
+    gpu::hudless_mark_ui_started();  // subtitles over the live scene
+    CHECK(!gpu::hudless_film_drawn());
+    gpu::hudless_note_film_drawn();
+    CHECK(gpu::hudless_film_drawn());
+    gpu::hudless_end_present(nullptr, false);
+    CHECK(!gpu::hudless_film_drawn());
+    CHECK(gpu::hudless_film_drawn(true));
+    gpu::hudless_end_present(nullptr, true);
+    CHECK(gpu::hudless_film_drawn(true));
+    gpu::hudless_note_scene_drawn();
+    CHECK(!gpu::hudless_film_drawn());
+    gpu::hudless_end_present(nullptr, false);
+    CHECK(!gpu::hudless_film_drawn(true));
+}
+
 NXTEST(hudless_copy_format_matches_hdr_and_sdr) {
     CHECK_EQ(gpu::hudless_copy_format(VK_FORMAT_R8G8B8A8_UNORM, false), VK_FORMAT_R8G8B8A8_UNORM);
     CHECK_EQ(gpu::hudless_copy_format(VK_FORMAT_R8G8B8A8_SRGB, false), VK_FORMAT_R8G8B8A8_UNORM);

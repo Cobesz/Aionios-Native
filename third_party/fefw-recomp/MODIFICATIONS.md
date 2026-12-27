@@ -990,3 +990,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-27: `[nvn] split_depth`: with `exact_depth`, a vertex shader writes (w - z) / 2 as its z and the draw has a depth range from 1 to 0 in a 0..1 clip space: the same
   depth without the rounding step of a z next to a large w (nvn_spirv_exact_depth.h, nvn_shaders.cpp/.h, nvn_replay.cpp, nvn_gpl.cpp, nvn_pipeline.cpp; on NVIDIA's and Intel's cards).
   A case for it in runtime/tests/gfx/test_exact_depth.cpp. Regenerated runtime/docs/CONFIG.md.
+- 2026-12-27: A film gets its 16:9 fit when the game draws the converted picture to the window. The decoder can open while a live
+  scene still fills the screen. Track the picture texture, its draw and the last presentation for repeats and subtitle placement
+  (nvn_core.h, nvn_replay.cpp, nvn_hudless.cpp/.h, nvn_present.cpp, gfx_tuning.h). Frame transitions tested in test_nvn_texgpu.cpp.

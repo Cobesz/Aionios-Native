@@ -26,6 +26,8 @@ struct Tuning {
     // > 1: the game module presents an anamorphic picture (a wider view squeezed into the 16:9 window texture and stretched at present).
     // The UI drawn into the window texture is then narrowed by this factor about the centre, so the stretch leaves it undistorted.
     std::atomic<float> ui_squeeze{1.0f};
+    // Written at present for the game's subtitle layout and for repeated presents of the same picture.
+    std::atomic<bool> film_shown{false};
     // != 1: the game module raised the 3D view's aspect by this factor (display aspect / 16:9). A UI layer drawn through a perspective
     // projection of its own follows that aspect and comes out narrowed (wide displays) or widened (tall ones) about the centre; its draws
     // are widened back by this factor, and are not narrowed again by ui_squeeze, so they line up with the rest of the UI in both modes.

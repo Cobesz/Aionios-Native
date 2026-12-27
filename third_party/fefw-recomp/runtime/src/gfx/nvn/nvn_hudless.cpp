@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "nxrt/extras.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 
 namespace nxrt::nvn::be::gpu {
@@ -23,6 +24,7 @@ struct State {
     bool frame_failed = false;         // a capture failed this frame: no other draw of it is copied
     bool failed = false;               // the copy image could not be made: no more captures for want_always
     bool scene_drawn = false;          // true once the 3D scene upscaler wrote the window target this frame
+    bool film_drawn = false;           // the window now contains a film, including any subtitles drawn over it
     bool ui_started = false;           // a blended draw into the window texture was seen this frame (the UI has begun)
     bool pillarbox_cleared = false;    // true once left/right ultrawide strips were cleared this frame
     uint64_t captures = 0;
@@ -107,6 +109,8 @@ bool hudless_candidate(Texture* t, bool blended) {
 bool hudless_is_window_texture(Texture* t) { return is_window_texture(st(), t); }
 void hudless_note_scene_drawn() { st().scene_drawn = true; }
 bool hudless_scene_drawn_this_frame() { return st().scene_drawn; }
+void hudless_note_film_drawn() { st().film_drawn = true; }
+bool hudless_film_drawn(bool again) { return again ? gfx::tuning().film_shown.load(std::memory_order_relaxed) : st().film_drawn; }
 bool hudless_pillarbox_cleared() { return st().pillarbox_cleared; }
 void hudless_mark_pillarbox_cleared() { st().pillarbox_cleared = true; }
 bool hudless_ui_started() { return st().ui_started; }
@@ -158,6 +162,8 @@ void hudless_end_present(Window* w, bool again) {
     }
     if (s.captured && !again) s.cur ^= 1u;   // keep the copy just presented while the next frame fills the other one
     if (!again) {
+        gfx::tuning().film_shown.store(s.film_drawn, std::memory_order_relaxed);
+        s.film_drawn = false;
         s.scene_drawn = false;
         s.pillarbox_cleared = false;
         s.ui_started = false;
@@ -172,6 +178,7 @@ void hudless_shutdown() {
     for (TrackedImage& c : s.copy)
         if (c.img.image) device().destroy_image(c.img);
     s = State();
+    gfx::tuning().film_shown.store(false, std::memory_order_relaxed);
 }
 
 }  // namespace nxrt::nvn::be::gpu
