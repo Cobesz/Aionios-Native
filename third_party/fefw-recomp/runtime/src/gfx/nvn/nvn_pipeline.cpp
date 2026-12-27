@@ -1171,13 +1171,20 @@ const VkPipelineDynamicStateCreateInfo* pipeline_dynamic_state() {
     return &dy;
 }
 
+// [nvn] robust_storage: the translated shaders' storage buffers too.
+bool robust_storage() {
+    static const bool on = nxrt::config_get_bool("nvn", "robust_storage", true);
+    return on;
+}
+
 // A constant bank read past its bound size gives zero on the console; translated shaders index banks with values read from them (the
 // light loops of the game's lighting compute shaders run past their 896-byte block), and without robust access those reads go anywhere.
-const void* ubo_robustness() {
+const void* ubo_robustness() {      // and [nvn] robust_storage
     auto make = [](VkPipelineRobustnessBufferBehaviorEXT ubo) {
         VkPipelineRobustnessCreateInfoEXT r = {VK_STRUCTURE_TYPE_PIPELINE_ROBUSTNESS_CREATE_INFO_EXT};
         r.storageBuffers = r.vertexInputs = VK_PIPELINE_ROBUSTNESS_BUFFER_BEHAVIOR_DEVICE_DEFAULT_EXT;
         r.uniformBuffers = ubo;
+        if (robust_storage()) r.storageBuffers = ubo;
         r.images = VK_PIPELINE_ROBUSTNESS_IMAGE_BEHAVIOR_DEVICE_DEFAULT_EXT;
         return r;
     };

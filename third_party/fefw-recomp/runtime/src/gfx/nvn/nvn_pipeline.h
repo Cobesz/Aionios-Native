@@ -149,6 +149,7 @@ uint32_t components32(VkFormat f);
 const VkPipelineDynamicStateCreateInfo* pipeline_dynamic_state();
 // The pNext of every translated shader stage: robust uniform buffer access ([nvn] robust_ubo), or null when off or not supported.
 const void* ubo_robustness();
+bool robust_storage();
 VkPipelineCache pipeline_cache_handle();
 VkPipelineCache pipeline_library_cache_handle();
 void note_pipeline_created(double ms, const char* what, bool persisted = true);   // counters and the dirty flag of the cache file

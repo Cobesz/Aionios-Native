@@ -982,3 +982,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   virtual test pad has paddles and extra buttons too.
 - 2026-12-27: `[sched] priority_class = auto` is above normal, no longer high, and the threads that build pipelines in the background run in the lowest band
   (`[nvn] compile_priority = lowest`): other programs, a voice chat for one, get processor time beside them (sched.cpp, nvn_gpl.cpp, kernel.h). Regenerated runtime/docs/CONFIG.md.
+- 2026-12-27: `[gfx] robust_device`: where the driver cannot guard buffer accesses for single pipelines (VK_EXT_pipeline_robustness; AMD's drivers in players' logs), the
+  whole device gets robust buffer access, which every driver has; `[nvn] robust_storage` (on) adds the storage buffers to the guard for single pipelines
+  (vk_device.cpp, nvn_pipeline.cpp, nvn_gpl.cpp, gfx.h). Regenerated runtime/docs/CONFIG.md.

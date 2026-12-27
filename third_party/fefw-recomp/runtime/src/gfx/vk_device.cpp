@@ -963,14 +963,26 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     // robust access per pipeline, for the translated shaders' uniform buffers only (nvn_pipeline.cpp ubo_robustness); robustness2 is
     // enabled for its pipeline behaviour, not its device-wide features (left off: they cost speed)
     const bool x_prb = add_ext(VK_EXT_PIPELINE_ROBUSTNESS_EXTENSION_NAME, &aprb);
-    bool rba2 = false;
-    if (x_prb && has_dext(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
+    bool prb = false, rba2 = false;
+    if (x_prb) {
+        VkPhysicalDevicePipelineRobustnessFeaturesEXT q = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PIPELINE_ROBUSTNESS_FEATURES_EXT};
+        VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &q};
+        vkGetPhysicalDeviceFeatures2(physical_, &f2);
+        prb = q.pipelineRobustness == VK_TRUE;
+    }
+    if (has_dext(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME)) {
         VkPhysicalDeviceRobustness2FeaturesEXT r2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
         VkPhysicalDeviceFeatures2 f2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &r2};
         vkGetPhysicalDeviceFeatures2(physical_, &f2);
         rba2 = r2.robustBufferAccess2 == VK_TRUE;
         if (rba2) dev_exts.push_back(VK_EXT_ROBUSTNESS_2_EXTENSION_NAME);
     }
+    // [gfx] robust_device: the whole device with robust access, which every driver has. auto: where it cannot be asked for per pipeline (the
+    // AMD drivers in the logs of issues #51, #52 and #60).
+    const std::string rdev = lower(config_get_str("gfx", "robust_device", "auto"));
+    const bool robust_all = rdev == "auto" ? !prb : config_get_bool("gfx", "robust_device", false);
+    VkPhysicalDeviceRobustness2FeaturesEXT all2 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ROBUSTNESS_2_FEATURES_EXT};
+    if (robust_all && rba2) { all2.pNext = chain; chain = &all2; }
     // availability query: one chain holding all the structs
     a11.pNext = &a12; a12.pNext = &a13; a13.pNext = chain;
     VkPhysicalDeviceFeatures2 avail = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &a11};
@@ -982,7 +994,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     acm.cooperativeMatrixRobustBufferAccess = VK_FALSE;
     if (x_f8)
         NXLOG_I(kTag, "8-bit floats in cooperative matrices, for FSR 4: %d, %d", acm.cooperativeMatrix, af8.shaderFloat8 && af8.shaderFloat8CooperativeMatrix);
-    avail.features.robustBufferAccess = VK_FALSE;
+    avail.features.robustBufferAccess = robust_all ? VK_TRUE : VK_FALSE;
+    all2.robustImageAccess2 = all2.nullDescriptor = VK_FALSE;        // buffers only
     // XC3's stream-out geometry shaders emit points without writing PointSize. On pre-maintenance5
     // devices enabling programmable GS sizes would require that write even under discard (08776).
     if (!maintenance5.maintenance5) avail.features.shaderTessellationAndGeometryPointSize = VK_FALSE;
@@ -1063,7 +1076,10 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     features_.anti_lag = x_aal && aal.antiLag;
     features_.memory_priority = x_mp && amp.memoryPriority;
     features_.device_fault = adf.deviceFault == VK_TRUE;
-    features_.ubo_robustness = (x_prb && aprb.pipelineRobustness) ? (rba2 ? 2 : 1) : 0;   // robustBufferAccess itself is a required feature
+    features_.ubo_robustness = prb && !robust_all ? (rba2 ? 2 : 1) : 0;   // robustBufferAccess itself is a required feature
+    features_.robust_device = robust_all;
+    if (robust_all)
+        NXLOG_I(kTag, "robust buffer access for the whole device (robustBufferAccess2 %d; per pipeline: extension %d, feature %d)", rba2, x_prb, prb);
     NXLOG_I(kTag, "texture compression on this GPU: BC %s, ASTC-LDR %s, ETC2 %s", features_.bc ? "yes" : "no",
             features_.astc_ldr ? "yes" : "no", features_.etc2 ? "yes" : "no");
     NXLOG_I(kTag, "features: geometry %d float64 %d int64 %d dualSrc %d logicOp %d multiViewport %d drawParams %d descIndexing %d interlock %d depthClipControl %d depthBiasForceUnorm %d customBorder %d hostMemImport %d pushDesc %d uboRobustness %d deviceFault %d diagCheckpoints %d",
