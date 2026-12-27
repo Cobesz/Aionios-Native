@@ -34,6 +34,9 @@ bool on_render_thread();
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
 VkDevice vkdev();
+// The two internal timelines start at zero and never signal UINT64_MAX.
+enum class Timeline { Render, Present };
+uint64_t checked_completion(gfx::Device& dev, Timeline which, VkResult result, uint64_t value, uint64_t previous);
 
 struct Counters {
     std::atomic<uint64_t> submits{0}, lists_replayed{0}, draws{0}, draws_skipped{0}, dispatches{0}, clears{0}, copies{0}, presents{0};

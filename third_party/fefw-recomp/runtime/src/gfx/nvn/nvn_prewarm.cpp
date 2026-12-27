@@ -49,6 +49,17 @@
 #include "nvn_pipeline.h"
 
 namespace nxrt::nvn::be::gpu {
+
+bool PrewarmDepthFormats::adapt(GraphicsKey& key) const {
+    auto adapt_one = [&](uint32_t& format) {
+        if (format == VK_FORMAT_X8_D24_UNORM_PACK32) format = depth24;
+        else if (format == VK_FORMAT_D24_UNORM_S8_UINT) format = depth24_stencil8;
+        else return true;  // includes unused attachment slots
+        return format != VK_FORMAT_UNDEFINED;
+    };
+    return adapt_one(key.depth_format) && adapt_one(key.stencil_format);
+}
+
 namespace {
 
 constexpr const char* kTag = "nvn.prewarm";
@@ -82,6 +93,9 @@ struct Job {
 std::mutex g_mu;
 std::condition_variable g_cv;
 bool g_inited = false, g_enabled = true, g_stop = false;
+// Called under g_mu. A lost device can leave the game running for minutes. Let an in-flight
+// build settle its waiters, but leave the remaining jobs for normal shutdown to discard.
+bool stopping() { return g_stop || device().device_lost(); }
 std::string g_path;
 std::vector<Rec> g_recs;
 std::vector<std::shared_ptr<Job>> g_rec_jobs;                // by index in g_recs (null: recorded this session, built at its draw)
@@ -236,8 +250,33 @@ void load_file() {
         std::filesystem::remove(g_path, ec);                 // so the next record writes a fresh header
         return;
     }
+    // The shipped list includes D24 keys from other cards. Match the texture's D32 fallback
+    // before hashing, so both whole pipelines and their libraries see the same supported key.
+    const auto choose = [](VkFormat original, VkFormat fallback) {
+        for (VkFormat format : {original, fallback}) {
+            VkFormatProperties props{};
+            vkGetPhysicalDeviceFormatProperties(device().physical(), format, &props);
+            if (props.optimalTilingFeatures & VK_FORMAT_FEATURE_DEPTH_STENCIL_ATTACHMENT_BIT) return format;
+        }
+        return VK_FORMAT_UNDEFINED;
+    };
+    const PrewarmDepthFormats formats{choose(VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D32_SFLOAT),
+                                      choose(VK_FORMAT_D24_UNORM_S8_UINT, VK_FORMAT_D32_SFLOAT_S8_UINT)};
+    size_t changed = 0, skipped = 0;
     Rec r;
     while (g_recs.size() < kMaxRecords && f.read(reinterpret_cast<char*>(&r), sizeof r)) {
+        GraphicsKey key{};
+        auto* state = reinterpret_cast<uint8_t*>(&key) + kStageBytes;
+        std::memcpy(state, r.rest, kRestBytes);
+        const auto depth = key.depth_format, stencil = key.stencil_format;
+        if (!formats.adapt(key)) {
+            ++skipped;
+            continue;
+        }
+        if (depth != key.depth_format || stencil != key.stencil_format) {
+            ++changed;
+            std::memcpy(r.rest, state, kRestBytes);
+        }
         if (!g_digests.insert(digest_of(r)).second) continue;
         for (uint64_t h : r.h)
             if (h) g_by_any.emplace(h, g_recs.size());
@@ -245,6 +284,8 @@ void load_file() {
         note_xfb_shape_locked(r);
     }
     g_stats.loaded = g_recs.size();
+    if (changed || skipped)
+        NXLOG_I(kTag, "recorded depth formats: %zu keys using the device fallback, %zu unsupported keys skipped", changed, skipped);
 }
 
 // <key file>.built: the digests of the recorded keys this driver has compiled. Building 17,000 known pipelines at every start took two threads 9 s
@@ -269,6 +310,7 @@ void load_built() {
 
 // Written beside and renamed, so a process that ends in the middle of it leaves the old one.
 void save_built(const std::vector<uint64_t>& digests, uint64_t made_for) {
+    if (device().device_lost()) return;
     const std::string path = built_path(), tmp = path + ".tmp";
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
@@ -278,7 +320,8 @@ void save_built(const std::vector<uint64_t>& digests, uint64_t made_for) {
         if (!f) return;
     }
     std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
+    if (device().device_lost()) std::filesystem::remove(tmp, ec);
+    else std::filesystem::rename(tmp, path, ec);
 }
 
 // The driver's files can be deleted behind our back, and then a pipeline costs what it did the first time, or 18 ms and more when only our own
@@ -292,7 +335,7 @@ void check_built(const std::vector<std::shared_ptr<Job>>& sample) {
     for (const auto& j : sample) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (g_stop) return;
+            if (stopping()) return;
         }
         if (slow * 2 > sample.size() || (made - slow) * 2 > sample.size()) break;      // decided
         GraphicsKey k;
@@ -310,7 +353,7 @@ void check_built(const std::vector<std::shared_ptr<Job>>& sample) {
     }
     const bool lost = slow * 2 > made;
     NXLOG_I(kTag, "%zu of %zu sampled pipelines were not ready in the driver (%.1f ms in all)%s", slow, made, total, lost ? ": all are built again" : "");
-    if (!lost) return;
+    if (!lost || device().device_lost()) return;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_built.clear();
@@ -350,8 +393,8 @@ void worker_main() {
         std::shared_ptr<Job> j;
         {
             std::unique_lock<std::mutex> lk(g_mu);
-            g_cv.wait(lk, [] { return g_stop || !g_queue.empty() || !g_async.empty(); });
-            if (g_stop) return;
+            g_cv.wait(lk, [] { return stopping() || !g_queue.empty() || !g_async.empty(); });
+            if (stopping()) return;
             if (!g_async.empty()) {
                 std::function<void()> fn = std::move(g_async.front());
                 g_async.pop_front();
@@ -431,9 +474,9 @@ void saver_main() {
     auto next_summary = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     auto next_cache_save = std::chrono::steady_clock::now() + std::chrono::seconds(30);
     auto next_built_save = std::chrono::steady_clock::now();
-    while (!g_stop) {
-        g_cv.wait_for(lk, std::chrono::seconds(2), [] { return g_stop; });
-        if (g_stop) break;
+    while (!stopping()) {
+        g_cv.wait_for(lk, std::chrono::seconds(2), stopping);
+        if (stopping()) break;
         const auto now_tp = std::chrono::steady_clock::now();
         const uint64_t sig = g_stats.recorded + g_stats.queued * 3 + g_stats.built * 5 + g_stats.taken * 7 + g_stats.waited * 11 + g_stats.claimed * 13 +
                              g_stats.linked_meanwhile * 17 + g_stats.promoted * 19 + g_stats.rebuilt * 23;
@@ -456,7 +499,7 @@ void saver_main() {
             lk.unlock();
             gfx::prewarm_hwdec_async();
             lk.lock();
-            if (g_stop) break;
+            if (stopping()) break;
         }
         gpl_progress_log();
         if (now_tp >= next_summary) {
@@ -471,7 +514,7 @@ void saver_main() {
             lk.unlock();
             save_built(digests, made_for);
             lk.lock();
-            if (g_stop) break;
+            if (stopping()) break;
         }
         // Save the pipeline cache periodically (every 30 s when dirty) rather than on every 2 s tick so the exclusive
         // vkGetPipelineCacheData lock does not stall in-flight shader compiles on the render thread during boot/area loads.
@@ -487,6 +530,7 @@ void saver_main() {
 }  // namespace
 
 void prewarm_init() {
+    if (device().device_lost()) return;
     // Read [nvn] gpl before anything is queued. It used to be consulted lazily by the first draw, which is after the prewarm has
     // already queued every recorded key: on a machine that dies during the first-frame pipeline batch, the "pipeline libraries off"
     // line never appeared and the switch looked ignored (#154). One call here, and the choice is in the log at boot.
@@ -548,7 +592,7 @@ void prewarm_record(const GraphicsKey& key) {
     Rec r;
     if (!rec_of(key, &r)) return;                               // the record has no room for tessellation stages
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_enabled) return;
+    if (!g_enabled || stopping()) return;
     if (g_recs.size() >= kMaxRecords || !g_digests.insert(digest_of(r)).second) return;
     g_recs.push_back(r);
     g_rec_jobs.push_back(nullptr);                              // built or linked at its draw this session
@@ -568,7 +612,7 @@ void guess_xfb(const ShaderInfo* vs, const ShaderInfo* gs) {
     std::vector<XfbShape> shapes;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_enabled || g_stop || !vh || g_xfb_shapes.empty() || g_workers.empty() ||
+        if (!g_enabled || stopping() || !vh || g_xfb_shapes.empty() || g_workers.empty() ||
             !g_guess_tried.insert(vh ^ (gh * 0x9E3779B97F4A7C15ull)).second) return;
         shapes = g_xfb_shapes;
     }
@@ -595,6 +639,7 @@ void guess_xfb(const ShaderInfo* vs, const ShaderInfo* gs) {
     size_t queued = 0;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        if (stopping()) return;
         for (size_t i = 0; i < shapes.size() && i < g_xfb_shapes.size(); ++i)
             if (g_xfb_shapes[i].io.empty()) {
                 g_xfb_shapes[i].io = shapes[i].io;
@@ -620,24 +665,28 @@ void guess_xfb(const ShaderInfo* vs, const ShaderInfo* gs) {
 }
 }  // namespace
 
-std::shared_ptr<PipeUpgrade> prewarm_build_async(const GraphicsKey& key, const ProgLayout& layout) {
+bool prewarm_enqueue(std::function<void()> job) {
     prewarm_init();
-    std::shared_ptr<PipeUpgrade> up;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (g_stop || g_workers.empty()) return nullptr;
-        up = std::make_shared<PipeUpgrade>();
-        g_async.push_back([key, pl = &layout, up] {
-            const auto t0 = std::chrono::steady_clock::now();
-            up->pipe = build_graphics_pipeline(key, *pl);
-            NXLOG_I("nvn.pipe", "built in the background in %.1f ms for a skipped draw: vs %s fs %s gs %s%s%s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
-                    key.stage[0] ? key.stage[0]->hash.c_str() : "-", key.stage[1] ? key.stage[1]->hash.c_str() : "-", key.stage[2] ? key.stage[2]->hash.c_str() : "-",
-                    (key.patch_control_points || key.tess[0] || key.tess[1]) ? ", tessellated" : "", up->pipe ? "" : " (FAILED)");
-            up->state.store(1, std::memory_order_release);
-        });
+        if (stopping() || g_workers.empty()) return false;
+        g_async.push_back(std::move(job));
     }
     g_cv.notify_all();
-    return up;
+    return true;
+}
+
+std::shared_ptr<PipeUpgrade> prewarm_build_async(const GraphicsKey& key, const ProgLayout& layout) {
+    auto up = std::make_shared<PipeUpgrade>();
+    const bool queued = prewarm_enqueue([key, pl = &layout, up] {
+        const auto t0 = std::chrono::steady_clock::now();
+        up->pipe = build_graphics_pipeline(key, *pl);
+        NXLOG_I("nvn.pipe", "built in the background in %.1f ms for a skipped draw: vs %s fs %s gs %s%s%s", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                key.stage[0] ? key.stage[0]->hash.c_str() : "-", key.stage[1] ? key.stage[1]->hash.c_str() : "-", key.stage[2] ? key.stage[2]->hash.c_str() : "-",
+                (key.patch_control_points || key.tess[0] || key.tess[1]) ? ", tessellated" : "", up->pipe ? "" : " (FAILED)");
+        up->state.store(1, std::memory_order_release);
+    });
+    return queued ? up : nullptr;
 }
 
 size_t prewarm_program(const ShaderInfo* const stages[6]) {
@@ -647,7 +696,7 @@ size_t prewarm_program(const ShaderInfo* const stages[6]) {
     std::vector<Rec> ahead;
     {
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_enabled || g_stop) return 0;
+        if (!g_enabled || stopping()) return 0;
         // The game is about to draw with these shaders: every recorded key whose shaders it has all set now goes first in line, and stays.
         uint64_t fresh[3] = {};
         for (int i = 0; i < 3; ++i) {
@@ -683,7 +732,7 @@ bool prewarm_take(const GraphicsKey& key, VkPipeline* out, const std::function<b
     if (!rec_of(key, &want)) return false;
     const uint64_t digest = digest_of(want);
     std::unique_lock<std::mutex> lk(g_mu);
-    if (!g_enabled) return false;
+    if (!g_enabled || stopping()) return false;
     std::shared_ptr<Job> j;
     {
         auto it = g_jobs.find(digest);
@@ -741,7 +790,8 @@ bool prewarm_take(const GraphicsKey& key, VkPipeline* out, const std::function<b
         const auto t0 = std::chrono::steady_clock::now();        // being built: wait for it
         {
             NXFT("prewarm.wait");
-            g_cv.wait(lk, [&] { return j->state == 2 || g_stop; });
+            // Device loss is latched by another thread, without taking this lock or signalling g_cv.
+            while (j->state != 2 && !stopping()) g_cv.wait_for(lk, std::chrono::milliseconds(100));
         }
         g_stats.wait_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         ++g_stats.waited;

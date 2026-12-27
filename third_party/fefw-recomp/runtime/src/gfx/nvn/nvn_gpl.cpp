@@ -82,6 +82,8 @@ struct Entry {
 std::mutex g_mu;
 std::condition_variable g_cv;
 bool g_inited = false, g_enabled = false, g_stop = false, g_lto = false, g_cold = true;
+// Test the device flag under g_mu without joining a worker from a fault reporting thread.
+bool stopping() { return g_stop || device().device_lost(); }
 std::atomic<bool> g_on{false};
 std::atomic<bool> g_discard{false};
 std::atomic<bool> g_prepare_cache{false};      // shader preparation keeps what it compiled in the pipeline cache file ([nvn] prepare_cache)
@@ -370,6 +372,7 @@ void* self_handle() { return nullptr; }
 // the workers' builds). A part that failed to build is cached as null so it is not retried at every draw.
 VkPipeline get_part(const std::string& key, bool render, const std::function<VkPipeline()>& build) {
     std::unique_lock<std::mutex> lk(g_mu);
+    if (stopping()) return VK_NULL_HANDLE;
     auto it = g_libs.find(key);
     if (it != g_libs.end()) {
         Entry& e = it->second;
@@ -378,7 +381,8 @@ VkPipeline get_part(const std::string& key, bool render, const std::function<VkP
             if (render && e.owner && !e.boosted.exchange(true)) boost_thread(e.owner);
             {
                 NXFT("pipe.libwait");
-                g_cv.wait(lk, [&] { return e.state == 2 || g_stop; });
+                // A loss on another thread need not wake a draw waiting for an in-flight compile.
+                while (e.state != 2 && !stopping()) g_cv.wait_for(lk, std::chrono::milliseconds(100));
             }
             if (render) {
                 ++g_stats.parts_waited;
@@ -498,11 +502,11 @@ void worker_main() {
         {
             std::unique_lock<std::mutex> lk(g_mu);
             if (!ab_pause_on()) {
-                g_cv.wait(lk, [] { return g_stop || !g_exact_q.empty() || !g_hot_q.empty() || !g_pre_q.empty() || (g_cold && !g_cold_q.empty()); });
-                if (g_stop) return;
+                g_cv.wait(lk, [] { return stopping() || !g_exact_q.empty() || !g_hot_q.empty() || !g_pre_q.empty() || (g_cold && !g_cold_q.empty()); });
+                if (stopping()) return;
             } else {
                 for (;;) {
-                    if (g_stop) return;
+                    if (stopping()) return;
                     if ((!g_exact_q.empty() || !g_hot_q.empty() || !g_pre_q.empty() || (g_cold && !g_cold_q.empty())) && !workers_paused()) break;
                     g_cv.wait_for(lk, std::chrono::milliseconds(20));
                 }
@@ -546,8 +550,8 @@ void upgrade_main() {
         UpJob j;
         {
             std::unique_lock<std::mutex> lk(g_mu);
-            g_up_cv.wait(lk, [] { return g_stop || !g_up_q.empty(); });
-            if (g_stop) return;
+            g_up_cv.wait(lk, [] { return stopping() || !g_up_q.empty(); });
+            if (stopping()) return;
             j = std::move(g_up_q.front());
             g_up_q.pop_front();
             ++g_up_running;
@@ -658,6 +662,7 @@ void set_compile_thread_priority(bool background) {
 }
 
 bool gpl_active() {
+    if (device().device_lost()) return false;
     if (!g_on.load(std::memory_order_acquire)) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
@@ -692,7 +697,7 @@ void gpl_program(const ShaderInfo* const stages[6], bool covered) {
     if (!stages || stages[3] || stages[4] || !gpl_active()) return;   // tessellated programs are built whole
     std::array<const ShaderInfo*, 3> prog = {stages[0], stages[1], stages[2]};
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_stop) return;
+    if (stopping()) return;
     ++g_stats.prog_set;
     // A program of one stage (Pokopia sets its vertex and fragment programs apart) says nothing about the pair a draw will use; the parts of
     // the pairs the key file knows are built from boot (gpl_prebuild), new pairs when a draw first needs them.
@@ -719,7 +724,7 @@ void gpl_program_bound(const ShaderInfo* const stages[6]) {
     std::array<const ShaderInfo*, 3> prog = {stages[0], stages[1], stages[2]};
     std::lock_guard<std::mutex> lk(g_mu);
     ++g_stats.prog_bound;
-    if (g_stop || g_covered.count(prog) || !g_hot.insert(prog).second) return;
+    if (stopping() || g_covered.count(prog) || !g_hot.insert(prog).second) return;
     ++g_stats.prog_bound_new;
     if (g_seen.insert(prog).second) {
         g_programs.push_back(prog);
@@ -783,7 +788,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     if (async && pending && frames_flowing()) {
         const uint64_t kh = key.hash();
         std::lock_guard<std::mutex> lk(g_mu);
-        if (!g_stop) {
+        if (!stopping()) {
             bool found_sm = false;
             bool sm_ok = false;
             if (auto it = g_resolved_sm.find(kh); it != g_resolved_sm.end()) {
@@ -817,7 +822,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
                             get_part(fk, false, [&] { return build_fs(resolved.m[1], *pl); });
                         }
                         std::lock_guard<std::mutex> lk2(g_mu);
-                        if (!g_stop) {
+                        if (!stopping()) {
                             g_resolved_sm[kh].push_back({kcopy, resolved, ok});
                         }
                         if (auto pit = g_resolve_pending.find(kh); pit != g_resolve_pending.end()) {
@@ -896,7 +901,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     ++g_stats.linked;
     g_stats.link_ms += ms;
     note_pipeline_created(ms, "linked pipeline", false);
-    if (up && g_up_mode != UpMode::Off && !g_stop) {
+    if (up && g_up_mode != UpMode::Off && !stopping()) {
         UpJob j;
         j.key = key;
         j.layout = &layout;
@@ -939,7 +944,7 @@ void prebuild_parts(const GraphicsKey& key, const ProgLayout& pl) {
     for (int i = 0; i < 4; ++i) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
-            if (g_stop) return;
+            if (stopping()) return;
             if (g_libs.count(keys[i]) || g_exact_pending.count(keys[i])) continue;
         }
         get_part(keys[i], false, builds[i]);
@@ -954,7 +959,7 @@ void prebuild_parts(const GraphicsKey& key, const ProgLayout& pl) {
 void gpl_prebuild(std::function<bool(GraphicsKey&, const ProgLayout*&)> resolve, bool front) {
     if (!gpl_active()) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    if (g_stop) return;
+    if (stopping()) return;
     if (!front) ++g_stats.prebuild_jobs;
     auto fn = [resolve = std::move(resolve)] {
         GraphicsKey k;
@@ -1323,6 +1328,7 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
             set_compile_thread_priority(false);
             std::vector<const ShaderInfo*> mine;
             for (;;) {
+                if (device().device_lost()) cancel.store(true);
                 if (cancel.load()) break;
                 const size_t i = next.fetch_add(1);
                 if (i >= end) break;
@@ -1375,6 +1381,7 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
         for (const ShaderInfo* si : used) shader_cache().release_stub_spirv(si);
     }
     g_discard.store(false);
+    if (device().device_lost()) cancel.store(true);
     if (g_prepare_cache.load() && !cancel.load()) pipeline_cache_save();
     if (o.progress) o.progress(done.load(), r.programs);
     r.fast_parts = g_prep_fast.load();

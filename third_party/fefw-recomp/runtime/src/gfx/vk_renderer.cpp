@@ -945,9 +945,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         if (!skip_submit) {
             std::lock_guard<std::mutex> lk(s.dev->queue_mutex());
-            submit_r = vkQueueSubmit2(s.dev->queue(), 1, &si, slot.fence);
+            skip_submit = s.dev->device_lost();
+            if (!skip_submit) submit_r = vkQueueSubmit2(s.dev->queue(), 1, &si, slot.fence);
         }
-        if (submit_r != VK_SUCCESS) {
+        if (!skip_submit && submit_r != VK_SUCCESS) {
             s.dev->note_device_lost(submit_r, "Renderer::end_frame(vkQueueSubmit2)");
             // once, for the same reason as the NVN submit path: one lost device produced 21,872 identical lines
             static std::atomic<bool> told{false};
@@ -955,7 +956,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 NXLOG_E(kTag, "vkQueueSubmit2 failed (%d) - further present-path submit failures are not logged",
                         static_cast<int>(submit_r));
         }
-        else if (probe_value) s.probe_published.store(probe_value);
+        else if (submit_r == VK_SUCCESS && probe_value) s.probe_published.store(probe_value);
         if (prefix) prefix->submitted = submit_r == VK_SUCCESS;
         if (submit_r == VK_SUCCESS && !s.headless) {
             VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};

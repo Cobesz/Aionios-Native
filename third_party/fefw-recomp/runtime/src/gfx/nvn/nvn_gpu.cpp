@@ -43,6 +43,22 @@
 #include "extras/output_pass.h"
 
 namespace nxrt::nvn::be::gpu {
+
+uint64_t checked_completion(gfx::Device& dev, Timeline which, VkResult result, uint64_t value, uint64_t previous) {
+    // Some drivers report success with an all-ones counter after a device loss. Publishing it would
+    // permanently suppress the waits protecting the next reuse of a presented image.
+    const bool present = which == Timeline::Present;
+    if (result == VK_ERROR_DEVICE_LOST) {
+        dev.note_device_lost(result, present ? "vkGetSemaphoreCounterValue(present timeline)" : "vkGetSemaphoreCounterValue(nvn timeline)");
+    } else if (result == VK_SUCCESS && value == UINT64_MAX) {
+        dev.note_device_lost(VK_ERROR_DEVICE_LOST, present ? "vkGetSemaphoreCounterValue(present timeline) returned UINT64_MAX"
+                                                          : "vkGetSemaphoreCounterValue returned UINT64_MAX");
+    } else if (result == VK_SUCCESS && value > previous) {
+        return value;
+    }
+    return previous;
+}
+
 namespace {
 
 constexpr const char* kTag = "nvn.gpu";
@@ -173,26 +189,19 @@ uint64_t read_completed() {
     uint64_t v = 0;
     if (g->timeline) {
         const VkResult r = vkGetSemaphoreCounterValue(g->dev->device(), g->timeline, &v);
-        if (r == VK_ERROR_DEVICE_LOST) {
-            g->dev->note_device_lost(r, "vkGetSemaphoreCounterValue(nvn timeline)");
-            return g->completed.load();
-        }
-        if (r != VK_SUCCESS) return g->completed.load();
-        // Drivers have been observed returning VK_SUCCESS with UINT64_MAX on a lost/poisoned timeline: never let that corrupt g->completed.
-        if (v == UINT64_MAX && g->last_submitted.load() < UINT64_MAX - 1024) {
-            g->dev->note_device_lost(VK_ERROR_DEVICE_LOST, "vkGetSemaphoreCounterValue returned UINT64_MAX");
-            return g->completed.load();
-        }
+        uint64_t prev = g->completed.load();
+        const uint64_t next = checked_completion(*g->dev, Timeline::Render, r, v, prev);
+        // A game thread may have observed a newer completion while this reader was polling.
+        while (next > prev && !g->completed.compare_exchange_weak(prev, next)) {}
     }
-    if (v > g->completed.load()) g->completed.store(v);
     return g->completed.load();
 }
 
 uint64_t read_present_completed() {
     if (!g || !g->present_timeline || g->dev->device_lost()) return g ? g->present_completed : 0;
     uint64_t v = 0;
-    if (vkGetSemaphoreCounterValue(g->dev->device(), g->present_timeline, &v) == VK_SUCCESS && v > g->present_completed)
-        g->present_completed = v;
+    const VkResult r = vkGetSemaphoreCounterValue(g->dev->device(), g->present_timeline, &v);
+    g->present_completed = checked_completion(*g->dev, Timeline::Present, r, v, g->present_completed);
     return g->present_completed;
 }
 
@@ -401,15 +410,19 @@ void flush_batch() {
     si.pWaitSemaphoreInfos = need_wait_p ? &wait_p : nullptr;
     si.signalSemaphoreInfoCount = 1;
     si.pSignalSemaphoreInfos = &sig;
-    VkResult r = g->dev->device_lost() ? VK_ERROR_DEVICE_LOST : VK_SUCCESS;
+    VkResult r = VK_ERROR_DEVICE_LOST;
+    bool submitted = false;
     if (!g->dev->device_lost()) {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         const uint64_t tl = nxrt::hitch_ticks();
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
-        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        if (!g->dev->device_lost()) {
+            submitted = true;
+            r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        }
     }
-    if (r != VK_SUCCESS) {
+    if (submitted && r != VK_SUCCESS) {
         g->dev->note_device_lost(r, "nvn flush_batch(vkQueueSubmit2)");
         // ONCE, not once per frame. A lost device makes every submit fail identically, and the retail log of one
         // session with a lost device held 21,872 copies of this line over 556 seconds - which buries the frames that
@@ -1126,6 +1139,7 @@ bool split_flush(Frame& f) {
     {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
+        if (g->dev->device_lost()) return false;
         r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
     }
     g->batch_wait_present = 0;

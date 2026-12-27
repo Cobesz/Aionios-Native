@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <memory>
 #include <random>
 #include <set>
@@ -26,6 +27,7 @@
 #include "nvn_gpu.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_hudless.h"
+#include "nvn_pipeline.h"
 #include "nvn_texdata.h"
 #include "nvn_texprep.h"
 #include "nvn_texture_layout.h"
@@ -1533,6 +1535,87 @@ NXTEST(hudless_copy_rules) {
         gpu::run_on_render_thread([] { gpu::hudless_shutdown(); });
     }
     teardown(r);
+}
+
+// Simulate the results from the Vulkan counter query. A bad sample must never release a wait.
+NXTEST(present_timeline_rejects_invalid_completion) {
+    DeviceDesc dd;
+    dd.validation = 0;
+    dd.headless = 1;
+    std::string err;
+    auto dev = Device::create(dd, &err);
+    REQUIRE(dev != nullptr);
+    for (auto which : {gpu::Timeline::Render, gpu::Timeline::Present}) {
+        CHECK_EQ(gpu::checked_completion(*dev, which, VK_SUCCESS, 11, 10), 11ull);
+        CHECK_EQ(gpu::checked_completion(*dev, which, VK_SUCCESS, 7, 10), 10ull);
+        CHECK_EQ(gpu::checked_completion(*dev, which, VK_ERROR_OUT_OF_HOST_MEMORY, UINT64_MAX, 10), 10ull);
+    }
+    CHECK(!dev->device_lost());
+    CHECK_EQ(gpu::checked_completion(*dev, gpu::Timeline::Present, VK_SUCCESS, UINT64_MAX, 10), 10ull);
+    CHECK(dev->device_lost());
+}
+
+NXTEST(present_timeline_reports_explicit_loss) {
+    DeviceDesc dd;
+    dd.validation = 0;
+    dd.headless = 1;
+    std::string err;
+    auto dev = Device::create(dd, &err);
+    REQUIRE(dev != nullptr);
+    CHECK_EQ(gpu::checked_completion(*dev, gpu::Timeline::Present, VK_ERROR_DEVICE_LOST, 999, 10), 10ull);
+    CHECK(dev->device_lost());
+}
+
+// Hold each pool's sole worker until a second request is pending. The first job may finish after
+// loss, but the queued callback must not run and a subsequent request must not be accepted.
+NXTEST(device_loss_stops_queued_pipeline_work) {
+    DeviceDesc dd;
+    dd.validation = 0;
+    dd.headless = 1;
+    std::string err;
+    auto dev = Device::create(dd, &err);
+    REQUIRE(dev != nullptr);
+    const std::string threads = config_get_str("nvn", "gpl_threads", "");
+    const std::string warm_threads = config_get_str("nvn", "prewarm_threads", "");
+    const std::string keys = config_get_str("nvn", "pipeline_keys", "pipeline_keys.bin");
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto path = std::filesystem::temp_directory_path() / ("loss-test-" + std::to_string(stamp) + ".bin");
+    config_set("nvn", "gpl_threads", "1");
+    config_set("nvn", "prewarm_threads", "1");
+    config_set("nvn", "pipeline_keys", path.string().c_str());
+    REQUIRE(gpu::init_for_test(*dev, nullptr));
+    std::promise<void> entered, warm_entered, release;
+    auto ready = release.get_future().share();
+    std::atomic<unsigned> ran{0};
+    CHECK(gpu::prewarm_enqueue([&] {
+        warm_entered.set_value();
+        ready.wait();
+    }));
+    CHECK(warm_entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+    CHECK(gpu::prewarm_enqueue([&] { ++ran; }));
+    auto job = [&](gpu::GraphicsKey&, const gpu::ProgLayout*&) { ++ran; return false; };
+    const bool libraries = gpu::gpl_active();
+    if (libraries) {
+        gpu::gpl_prebuild([&](gpu::GraphicsKey&, const gpu::ProgLayout*&) {
+            entered.set_value();
+            ready.wait();
+            return false;
+        }, false);
+        CHECK(entered.get_future().wait_for(std::chrono::seconds(5)) == std::future_status::ready);
+        gpu::gpl_prebuild(job, false);
+    }
+    const auto queued = gpu::gpl_stats().prebuild_jobs;
+    if (libraries) CHECK(queued >= 2);
+    dev->note_device_lost(VK_ERROR_DEVICE_LOST, "unit test with pending pipeline work");
+    CHECK(!gpu::prewarm_enqueue([&] { ++ran; }));
+    gpu::gpl_prebuild(job, false);
+    CHECK_EQ(gpu::gpl_stats().prebuild_jobs, queued);
+    release.set_value();
+    gpu::shutdown_for_test();
+    CHECK_EQ(ran.load(), 0u);
+    config_set("nvn", "gpl_threads", threads.c_str());
+    config_set("nvn", "prewarm_threads", warm_threads.c_str());
+    config_set("nvn", "pipeline_keys", keys.c_str());
 }
 
 // ---- device_lost: stop recording/capturing and drain defer_destroy closures (#81, #41) -----------------------------------------------
