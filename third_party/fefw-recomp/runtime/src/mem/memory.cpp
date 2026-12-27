@@ -976,6 +976,34 @@ void* heap_private_view(uint64_t offset, uint64_t size) {
 
 bool heap_private_view_unmap(void* view) { return view && UnmapViewOfFile(view) != 0; }
 
+bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd) {
+#ifndef _WIN32
+    if (!nxrt_host_dmabuf_bind(addr, size, fd)) return false;
+    return true;
+#else
+    (void)addr; (void)size; (void)fd;
+    return false;
+#endif
+}
+
+bool host_dmabuf_unbind(uint64_t addr, uint64_t size) {
+#ifndef _WIN32
+    return nxrt_host_dmabuf_unbind(addr, size) != 0;
+#else
+    (void)addr; (void)size;
+    return false;
+#endif
+}
+
+bool host_gpu_backed(uint64_t addr, uint64_t size) {
+#ifndef _WIN32
+    return nxrt_host_dmabuf_overlaps(addr, size) != 0;
+#else
+    (void)addr; (void)size;
+    return false;
+#endif
+}
+
 bool heap_alias_unmap(uint64_t view_addr) {
     std::lock_guard lk(g_heap_mu);
     auto it = g_aliases.find(view_addr);

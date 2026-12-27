@@ -934,6 +934,19 @@ void unmap_physical_memory(::Ctx* c) {
             continue;
         }
         const uint64_t bytes = rn->second.granules * kGranule;
+#ifndef _WIN32
+        // Linux: a GPU pool chunk imported through a Vulkan dma-buf BO (nvn_gpu_pool.cpp) has its guest pages
+        // remapped onto that BO; VirtualFree(MEM_RELEASE) munmaps the reservation, which would detach the guest
+        // windows from the BO while a recorded command still reads it. Keep the reservation and g_phys/g_runs while
+        // any active dma-buf mapping overlaps it: VirtualFree(MEM_DECOMMIT) zeroes the dma-buf pages and leaves the
+        // mapping in place, and a later MapPhysicalMemory at the same address commits the same pages again. Runs
+        // without GPU-backed pages take the normal release path (so host_range_is_free and the svc_memory tests
+        // still see the host reservation gone).
+        if (mem::host_gpu_backed(d.run, bytes)) {
+            VirtualFree(reinterpret_cast<void*>(d.lo), static_cast<SIZE_T>(d.hi - d.lo), MEM_DECOMMIT);
+            continue;
+        }
+#endif
         mem::ww::clear_reservation(d.run, bytes);
         g_phys.erase(g_phys.find(d.run), g_phys.lower_bound(d.run + bytes));
         g_runs.erase(rn);

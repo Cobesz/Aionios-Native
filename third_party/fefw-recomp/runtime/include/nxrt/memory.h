@@ -67,6 +67,12 @@ bool host_range_is_free(uint64_t addr, uint64_t size);                   // nobo
 // Reserves exactly [addr, addr + size), read-write once committed. False when a part of it is taken, or when it crosses an edge of the window.
 bool host_reserve_at(uint64_t addr, uint64_t size, bool write_watch);
 bool host_release_at(uint64_t addr, uint64_t size);                      // a whole reservation made by host_reserve_at
+// Linux/RADV GPU pool backing: remap reserved guest pages [addr, addr + size) onto a Vulkan-exported dma-buf fd (a
+// native amdgpu BO, not a userptr BO). Returns false on other platforms or when the range is not our private
+// reservation / overlaps another dma-buf range. host_gpu_backed reports whether any active dma-buf mapping overlaps.
+bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd);
+bool host_dmabuf_unbind(uint64_t addr, uint64_t size);
+bool host_gpu_backed(uint64_t addr, uint64_t size);
 
 // ---- heap section ---------------------------------------------------------------------------------------------------
 // One pagefile-backed section (SEC_RESERVE, nothing is charged until committed) with a primary view at kHeapBase. Under Wine

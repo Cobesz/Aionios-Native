@@ -43,7 +43,8 @@ __declspec(noinline) void access_byte(uint64_t addr, bool write) {
 }
 
 // 1 when one byte at addr can be read (write = false) or written (write = true), 0 when it raises an access violation.
-// Kept free of C++ objects so that the __try block is legal.
+// Kept free of C++ objects so that the __try block is legal (Windows); Linux uses the host fault guard.
+#ifdef _WIN32
 __declspec(noinline) int touch(uint64_t addr, bool write) {
     int ok = 1;
     __try {
@@ -53,6 +54,13 @@ __declspec(noinline) int touch(uint64_t addr, bool write) {
     }
     return ok;
 }
+#else
+namespace { struct TouchCtx { uint64_t addr; bool write; }; void touch_call(void* p) { auto* c = static_cast<TouchCtx*>(p); access_byte(c->addr, c->write); } }
+__declspec(noinline) int touch(uint64_t addr, bool write) {
+    TouchCtx c{addr, write};
+    return nxrt_fault_catch(touch_call, &c) ? 0 : 1;
+}
+#endif
 
 uint32_t* word_at(uint64_t addr) { return reinterpret_cast<uint32_t*>(addr); }
 

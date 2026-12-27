@@ -125,7 +125,11 @@ NXTEST(fabricated_map_counts_and_exact_lookups) {
         uint64_t addr;
         const char* needle;
     };
+#ifdef _WIN32
     const Want wants[] = {{f0, "symtest_f0"}, {f1, "nxtest::fail"}, {f2, "symtest_f2"}, {f3, "symtest_f3"}, {f4, "symtest_f4"}};
+#else
+    const Want wants[] = {{f0, "symtest_f0"}, {f1, "fail"}, {f2, "symtest_f2"}, {f3, "symtest_f3"}, {f4, "symtest_f4"}};
+#endif
     for (const auto& w : wants) {
         auto at = nxrt::symbols_lookup(w.addr);
         CHECK(at.symbol.find(w.needle) != std::string::npos);
@@ -144,10 +148,14 @@ NXTEST(fabricated_map_counts_and_exact_lookups) {
 }
 
 NXTEST(undecorates_msvc_names) {
+#ifdef _WIN32
     nxrt::symbols_load_map_text(make_map({{kFailMangled, fn_addr(&symtest_f0)}}));
     auto s = nxrt::symbols_lookup(fn_addr(&symtest_f0));
     CHECK(s.symbol.find("nxtest::fail") != std::string::npos);
     CHECK(s.symbol.find("?fail") == std::string::npos);
+#else
+    nxtest::skip("MSVC __unDName symbol decoration is Windows-only; Linux maps hold ELF names");
+#endif
 }
 
 NXTEST(real_map_resolves_marker) {
@@ -174,6 +182,7 @@ NXTEST(real_map_resolves_marker) {
 }
 
 NXTEST(kernel32_address_reports_module_without_symbol) {
+#ifdef _WIN32
     HMODULE k = GetModuleHandleA("kernel32.dll");
     REQUIRE(k != nullptr);
     FARPROC p = GetProcAddress(k, "Sleep");
@@ -183,6 +192,9 @@ NXTEST(kernel32_address_reports_module_without_symbol) {
     CHECK(m == "kernel32.dll" || m == "kernelbase.dll");
     CHECK(s.symbol.empty());
     CHECK(!s.from_map);
+#else
+    nxtest::skip("Windows module handles and /MAP files are Windows-only");
+#endif
 }
 
 NXTEST(null_and_top_addresses_report_unknown_module) {
@@ -280,6 +292,7 @@ NXTEST(guest_names_rename_the_maps_lifted_entries) {
 // a real module at a real address, with a map a test can fabricate.
 
 NXTEST(image_map_names_frames_in_another_module) {
+#ifdef _WIN32
     HMODULE k = GetModuleHandleA("kernel32.dll");
     REQUIRE(k != nullptr);
     FARPROC p = GetProcAddress(k, "Sleep");
@@ -308,9 +321,13 @@ NXTEST(image_map_names_frames_in_another_module) {
     auto gone = nxrt::symbols_lookup(addr);
     CHECK(gone.symbol.empty());
     CHECK(!gone.from_map);
+#else
+    nxtest::skip("Windows module handles and /MAP files are Windows-only");
+#endif
 }
 
 NXTEST(image_map_leaves_the_exe_table_alone) {
+#ifdef _WIN32
     const uint64_t a = fn_addr(&nxrt_symtest_marker);
     nxrt::symbols_load_map_text(make_map({{"nxrt_symtest_marker", a}}));
     HMODULE k = GetModuleHandleA("kernel32.dll");
@@ -330,9 +347,13 @@ NXTEST(image_map_leaves_the_exe_table_alone) {
 
     nxrt::symbols_load_image_map_text(k, std::string());
     CHECK_EQ(nxrt::symbols_image_count(), 0u);
+#else
+    nxtest::skip("Windows module handles and /MAP files are Windows-only");
+#endif
 }
 
 NXTEST(image_map_of_another_build_is_refused) {
+#ifdef _WIN32
     HMODULE k = GetModuleHandleA("kernel32.dll");
     REQUIRE(k != nullptr);
     if (GetFileAttributesA(map_path().c_str()) == INVALID_FILE_ATTRIBUTES) {
@@ -346,13 +367,20 @@ NXTEST(image_map_of_another_build_is_refused) {
     FARPROC p = GetProcAddress(k, "Sleep");
     REQUIRE(p != nullptr);
     CHECK(nxrt::symbols_lookup(fn_addr(p)).symbol.empty());
+#else
+    nxtest::skip("Windows module handles and /MAP files are Windows-only");
+#endif
 }
 
 NXTEST(image_map_missing_file_leaves_module_unnamed) {
+#ifdef _WIN32
     HMODULE k = GetModuleHandleA("kernel32.dll");
     REQUIRE(k != nullptr);
     CHECK_EQ(nxrt::symbols_load_image_map(k, "Z:\\nxrt-no-such-dir\\nope.map"), 0u);
     CHECK_EQ(nxrt::symbols_image_count(), 0u);
+#else
+    nxtest::skip("Windows module handles and /MAP files are Windows-only");
+#endif
 }
 
 NXTEST(self_check_names_a_function_of_this_module) {

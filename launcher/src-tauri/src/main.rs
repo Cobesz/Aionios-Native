@@ -46,19 +46,57 @@ struct Paths {
     data: PathBuf,
 }
 
+/// The folder that holds engine/, runtime/ and tools/. In a Windows package it is the launcher's own folder; in a
+/// Linux AppImage the launcher sits in usr/bin and the application tree in usr/share/aionios (AIONIOS_ROOT is set
+/// by AppRun; the relative lookup covers an extracted AppDir run without AppRun).
+fn find_app_root() -> PathBuf {
+    if let Some(r) = std::env::var_os("AIONIOS_ROOT") {
+        return PathBuf::from(r);
+    }
+    let here = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| PathBuf::from("."));
+    if here.join("engine").join("xc3_setup.py").is_file() {
+        return here;
+    }
+    if let Some(share) = here.parent().map(|p| p.join("share").join("aionios")) {
+        if share.join("engine").join("xc3_setup.py").is_file() {
+            return share;
+        }
+    }
+    here
+}
+
 impl Paths {
     fn new(data: Option<PathBuf>) -> Paths {
-        let app = std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf))
-            .unwrap_or_else(|| PathBuf::from("."));
+        let app = find_app_root();
         let data = data
             .or_else(|| std::env::var_os("RECOMPLAUNCHER_DATA").map(PathBuf::from))
-            .unwrap_or_else(|| app.join("recompdata"));
+            .unwrap_or_else(|| {
+                #[cfg(not(windows))]
+                {
+                    // Linux AppImage: the image is read-only, so data lives in the user's data folder.
+                    if let Some(x) = std::env::var_os("XDG_DATA_HOME") {
+                        return PathBuf::from(x).join("aionios");
+                    }
+                    if let Some(h) = std::env::var_os("HOME") {
+                        return PathBuf::from(h).join(".local").join("share").join("aionios");
+                    }
+                }
+                app.join("recompdata")
+            });
         Paths { app, data }
     }
     fn python(&self) -> PathBuf {
-        self.app.join("tools").join("python").join("python.exe")
+        #[cfg(windows)]
+        {
+            return self.app.join("tools").join("python").join("python.exe");
+        }
+        #[cfg(not(windows))]
+        {
+            self.app.join("tools").join("python").join("bin").join("python3")
+        }
     }
     fn engine(&self) -> PathBuf {
         self.app.join("engine").join("xc3_setup.py")
@@ -233,6 +271,11 @@ fn spawn_job(app: &AppHandle, st: &AppState, job: &str, sub: &str, extra: Vec<St
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     cmd.creation_flags(CREATE_NO_WINDOW);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);   // cancel() signals the whole engine tree
+    }
     let mut child = cmd.spawn().map_err(|e| format!("could not start the setup engine: {e}"))?;
     let out = child.stdout.take();
     let err = child.stderr.take();
@@ -385,12 +428,25 @@ async fn open_release_page(st: State<'_, AppState>, version: String) -> Result<(
 fn cancel(st: State<AppState>) {
     if let Some(c) = st.job.lock().unwrap().as_mut() {
         // The engine runs the lifter, the compiler and the translator as children: end the whole tree.
-        let mut k = Command::new("taskkill");
-        k.args(["/PID", &c.id().to_string(), "/T", "/F"]);
         #[cfg(windows)]
-        k.creation_flags(CREATE_NO_WINDOW);
-        if k.status().is_err() {
-            let _ = c.kill();
+        {
+            let mut k = Command::new("taskkill");
+            k.args(["/PID", &c.id().to_string(), "/T", "/F"]);
+            k.creation_flags(CREATE_NO_WINDOW);
+            if k.status().is_err() {
+                let _ = c.kill();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            // The engine started as its own process group: a negative PID signals the group, then the direct child.
+            let pid = c.id();
+            let _ = Command::new("kill").args(["-TERM", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            let _ = Command::new("kill").args(["-KILL", &format!("-{pid}")]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+            if c.try_wait().map(|s| s.is_none()).unwrap_or(false) {
+                let _ = c.kill();
+            }
         }
     }
 }
@@ -413,17 +469,25 @@ fn open_folder(st: State<AppState>, which: String) -> Result<(), String> {
 /// The command line Explorer gets: a folder to open, or a file to show selected in its folder. Explorer reads its command line by its own
 /// rules: with the quotes round all of `/select,<path>` (what Rust makes of a path with a space in it), or with forward slashes, it opens
 /// Documents instead.
+#[cfg(windows)]
 fn explorer_args(path: &Path, select: bool) -> String {
     format!("{}\"{}\"", if select { "/select," } else { "" }, path.display().to_string().replace('/', "\\"))
 }
 
 fn explorer(path: &Path, select: bool) -> std::io::Result<()> {
-    let mut c = Command::new("explorer");
     #[cfg(windows)]
-    c.raw_arg(explorer_args(path, select));
+    {
+        let mut c = Command::new("explorer");
+        c.raw_arg(explorer_args(path, select));
+        c.spawn().map(|_| ())
+    }
     #[cfg(not(windows))]
-    c.arg(explorer_args(path, select));
-    c.spawn().map(|_| ())
+    {
+        // Linux: the desktop's default handler opens the folder (or shows the file's folder).
+        let target = if path.is_dir() { path.to_path_buf() } else { path.parent().map(Path::to_path_buf).unwrap_or_else(|| path.to_path_buf()) };
+        let _ = select;
+        Command::new("xdg-open").arg(target).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map(|_| ())
+    }
 }
 
 /// The file in the engine's line `<path> (<n> files, <n> MB)`. The path itself may hold " (" (Program Files (x86)).
@@ -478,7 +542,7 @@ fn dynamic_choices(app: AppHandle, st: State<AppState>) -> BTreeMap<String, Vec<
         }
     }
     out.insert("monitors".to_string(), mons);
-    let mut audio = vec![ChoiceOut { value: "default".into(), label: "Windows default".into() }];
+    let mut audio = vec![ChoiceOut { value: "default".into(), label: if cfg!(windows) { "Windows default".into() } else { "System default".to_string() } }];
     for name in settings::audio_devices() {
         audio.push(ChoiceOut { value: name.clone(), label: name });
     }
@@ -633,6 +697,7 @@ fn main() {
 mod tests {
     use super::*;
 
+    #[cfg(windows)]
     #[test]
     fn explorer_gets_only_the_path_in_quotes() {
         assert_eq!(explorer_args(Path::new(r"D:\Aionios Native\recompdata\reports\a.zip"), true), r#"/select,"D:\Aionios Native\recompdata\reports\a.zip""#);

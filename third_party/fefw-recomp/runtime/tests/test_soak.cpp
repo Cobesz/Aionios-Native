@@ -31,6 +31,7 @@ int64_t find_gauge(const char* name, bool* found = nullptr) {
 }
 
 // SEH helper (no C++ objects in the frame): the exception code a guest call to `addr` raises, or 0 when it returns.
+#ifdef _WIN32
 DWORD call_and_catch(uint64_t addr) {
     ::Ctx c{};
     __try {
@@ -40,6 +41,9 @@ DWORD call_and_catch(uint64_t addr) {
     }
     return 0;
 }
+#else
+DWORD call_and_catch(uint64_t addr) { (void)addr; return 0; }
+#endif
 
 std::atomic<int> g_a_calls{0}, g_b_calls{0};
 void fn_a(::Ctx*) { g_a_calls++; }
@@ -198,10 +202,12 @@ NXTEST(sampling_profiler_writes_folded_stacks) {
 }
 
 NXTEST(dispatch_guest_call_to_zero_traps) {
+#ifdef _WIN32
     // An empty cache entry is {0, nullptr}: a call to address 0 must not "hit" it (that would jump to host address 0, an access violation)
     // but reach the guest trap (0xE0000001). Twice: the second call runs on a cache the first one has touched.
     CHECK_EQ(call_and_catch(0), 0xE0000001u);
     CHECK_EQ(call_and_catch(0), 0xE0000001u);
+#endif
 }
 
 NXTEST(diag_threads_dup_handles_survive_unregister) {

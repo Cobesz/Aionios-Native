@@ -315,6 +315,7 @@ NXTEST(suspended_threads_keep_running) {
 }
 
 NXTEST(dump_names_symbolised_host_function) {
+#ifdef _WIN32
     Worker spin("worker-spin");
     spin.spin = true;
     spin.start();
@@ -325,10 +326,17 @@ NXTEST(dump_names_symbolised_host_function) {
     spin.join();
     CHECK_MSG(has(d, "worker-spin"), "worker-spin missing from the dump");
     CHECK_MSG(has(d, "watchdog_test_spin"), "spinning host frame not symbolised");
+#else
+    nxtest::skip("no MSVC linker map on Linux yet: host frames show module+offset");
+#endif
 }
 
 NXTEST(dump_request_file_writes_dump) {
+#ifdef _WIN32
     const std::string req = exe_dir() + "\\dump_threads";
+#else
+    const std::string req = exe_dir() + "/dump_threads";
+#endif
     const std::string rep = temp_file("request");
     std::remove(rep.c_str());
     FILE* f = std::fopen(req.c_str(), "wb");

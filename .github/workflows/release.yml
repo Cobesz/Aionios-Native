@@ -1,0 +1,312 @@
+name: Release packages
+
+# Builds the portable release images on a version tag (v*): the Windows ZIP and the Linux AppImage, uploaded as
+# workflow artifacts and attached together to the GitHub release. Manual dispatch builds the same artifacts
+# without publishing a release. Neither job needs game data: the player builds the game half from their own .nup.
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-package:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          submodules: recursive
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Cache FetchContent sources and shader harness inputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            work\deps
+            work\dl
+          key: aionios-win-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake') }}
+
+      - name: Install build tools (Ninja, vcpkg ports, Vulkan SDK)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { & choco install ninja -y --no-progress } else { Write-Host "ninja already present" }
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libvpx:x64-windows-static libvorbis:x64-windows-static --clean-after-build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $vk = @()
+          if ($env:VULKAN_SDK) { $vk += Join-Path $env:VULKAN_SDK 'Bin\spirv-val.exe' }
+          $vk += Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Bin\spirv-val.exe' }
+          if (-not ($vk | Where-Object { Test-Path $_ })) {
+            & choco install vulkan-sdk -y --no-progress
+            $vk += Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Bin\spirv-val.exe' }
+          }
+          if (-not ($vk | Where-Object { Test-Path $_ })) { throw 'spirv-val.exe not found after installing the Vulkan SDK' }
+
+      - name: Fetch pinned nxrecomp, Ryubing sources and Zig
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force third_party\nxrecomp | Out-Null
+          $nx = 'third_party\nxrecomp\nxrecomp-e7a5a54-xc2.tar.gz'
+          Invoke-WebRequest -Uri 'https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz' -OutFile $nx -UseBasicParsing
+          $h = (Get-FileHash $nx -Algorithm SHA256).Hash.ToLower()
+          if ($h -ne '6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419') { throw "nxrecomp sha mismatch: $h" }
+          tar -xzf $nx -C third_party
+          if (-not (Test-Path third_party\nxrecomp\recomp\nxrecomp\__main__.py)) { throw 'nxrecomp archive layout changed' }
+          python tools\lifter\apply_patches.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & pwsh -NoProfile -File third_party\fefw-recomp\tools\shaders\scripts\setup_ryujinx.ps1
+          $zdir = 'work\tools\zig-windows'
+          New-Item -ItemType Directory -Force $zdir | Out-Null
+          $zzip = 'work\tools\zig-windows-0.17.1.zip'
+          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $zzip -UseBasicParsing
+          $z = (Get-FileHash $zzip -Algorithm SHA256).Hash.ToLower()
+          if ($z -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw "Zig sha mismatch: $z" }
+          Expand-Archive -Path $zzip -DestinationPath $zdir -Force
+          $zig = Get-ChildItem $zdir -Recurse -Filter zig.exe | Select-Object -First 1
+          if (-not $zig) { throw 'zig.exe missing from the Zig archive' }
+          "ZIG=$($zig.FullName)" | Add-Content $env:GITHUB_ENV
+
+      - name: Build the launcher
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools\build\build-launcher.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build the runtime, harness and Python bundle
+        shell: pwsh
+        run: |
+          $vpx = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows-static'
+          pwsh -NoProfile -File tools\build\build-release.ps1 -SkipExe -Zig $env:ZIG
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package the Windows ZIP
+        shell: pwsh
+        run: |
+          pwsh -NoProfile -File tools\build\make-package.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Get-ChildItem xc3\build\package -Filter 'Aionios-Native-v*-Windows-x64.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Windows package zip was not produced' }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: |
+            xc3/build/package/Aionios-Native-v*-Windows-x64.zip
+            xc3/build/package/Aionios-Native-v*-Windows-x64.zip.sha256
+
+  linux-appimage:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    env:
+      CC: clang-18
+      CXX: clang++-18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux build packages
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          if ! apt-cache show clang-18 >/dev/null 2>&1; then
+            sudo install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list >/dev/null
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
+            git xz-utils unzip file clang-18 lld-18 tzdata \
+            libvorbis-dev libogg-dev libvpx-dev zlib1g-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libudev-dev libusb-1.0-0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev libxdo-dev rpm
+          if ! command -v cmake >/dev/null || [ "$(cmake --version | head -1 | awk '{print $3}')" = "3.22.1" ]; then
+            curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
+            sudo tar -C /usr/local --strip-components=1 -xzf /tmp/cmake.tar.gz
+          fi
+          python -m pip install --quiet zstandard lz4
+
+      - name: Cache FetchContent sources, bundled Python and AppImage tools
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/deps
+            work/linux-cache
+            work/dl
+          key: aionios-linux-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake', 'tools/build/build-linux.py') }}
+
+      - name: Fetch and patch the pinned nxrecomp
+        run: |
+          set -eux
+          mkdir -p work/linux-cache
+          rm -rf third_party/nxrecomp
+          nx=work/linux-cache/nxrecomp-e7a5a54-xc2.tar.gz
+          sha=6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419
+          if [ ! -f "$nx" ] || ! echo "$sha  $nx" | sha256sum -c - >/dev/null 2>&1; then
+            curl -fsSL https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz -o "$nx"
+            echo "$sha  $nx" | sha256sum -c -
+          fi
+          tar -xzf "$nx" -C third_party
+          test -f third_party/nxrecomp/recomp/nxrecomp/__main__.py
+          python tools/lifter/apply_patches.py
+
+      - name: Validate tools, settings and packaging inputs before building
+        run: |
+          set -eux
+          python tools/ci/check_invariants.py
+          python tools/ci/check_links.py
+          python tools/ci/config_table.py --check
+          python tools/ci/check_play_settings.py
+          python tools/ci/check_install_template.py
+          python tools/ci/check_profiles.py --check
+          python tools/build/gen_launcher_manifest.py --check
+          python tools/lifter/apply_patches.py --check
+          python -m unittest discover -s tools/tests -p "test_*.py" -v
+
+      - name: Build the runtime shared library
+        run: |
+          cmake -S xc3/release -B xc3/build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DXC2_BUILD_STAMP="$(git describe --tags --always --dirty)" \
+            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" -DNXRT_ASTC2BC7=OFF \
+            -DXC3_LTO=OFF -DXC3_PGO=off
+          cmake --build xc3/build/linux-release --target xc3_rt -j"$(nproc)"
+
+      - name: Build and run the runtime unit tests
+        run: |
+          cmake -S third_party/fefw-recomp/runtime -B xc3/build/linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DNXRT_BUILD_TESTS=ON -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_GAMES=ON -DNXRT_ASTC2BC7=OFF \
+            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" \
+            -DNXRT_RECOMP_INCLUDE="$GITHUB_WORKSPACE/third_party/fefw-recomp/recomp/include" \
+            -DNXRT_TEST_GAME=xc3ns2
+          cmake --build xc3/build/linux-tests --target nxrt_tests -j"$(nproc)"
+          xc3/build/linux-tests/nxrt_tests --all
+
+      - name: Build the shader harness (linux-x64)
+        run: python tools/build/build-harness.py --out work/harness --rid linux-x64
+
+      - name: Build the Linux launcher
+        run: bash tools/build/build-launcher-linux.sh
+
+      - name: Assemble the AppImage
+        run: |
+          python tools/build/build-linux.py \
+            --runtime xc3/build/linux-release \
+            --harness work/harness \
+            --launcher launcher/src-tauri/target/release/Aionios \
+            --cache work/linux-cache \
+            --out xc3/build/package
+          cd xc3/build/package
+          sha256sum Aionios-Native-v*-Linux-x86_64.AppImage > Aionios-Native-v*-Linux-x86_64.AppImage.sha256
+
+      - name: Verify the AppImage unpacked (the way RecompLauncher runs it)
+        run: |
+          set -eux
+          pkg="$GITHUB_WORKSPACE/xc3/build/package"
+          cd "$pkg"
+          appimage=$(ls Aionios-Native-v*-Linux-x86_64.AppImage | head -1)
+          test -f "$appimage.sha256"
+          ./"$appimage" --appimage-extract
+          root="$pkg/squashfs-root"
+          test -x "$root/AppRun"
+          test -x "$root/Aionios"
+          test -f "$root/recomplauncher.json"
+          python3 - "$root/recomplauncher.json" <<'PY'
+          import json, sys
+          m = json.load(open(sys.argv[1], encoding="utf-8"))
+          prep, start = m["prepare"]["program"], m["start"]["program"]
+          assert "Aionios.exe" in prep and "Aionios" in prep, prep
+          assert any(p.endswith(".AppImage") for p in prep), prep
+          assert start == prep, (start, prep)
+          assert m["start"].get("opens") == "game", m["start"]
+          assert "{data}/prepare.done" in m["prepare"]["done"], m["prepare"]["done"]
+          assert "windows" in m["prepare"]["options"][0]["os"] and "linux" in m["prepare"]["options"][0]["os"], m["prepare"]["options"]
+          assert m["system"]["linux"]["glibc"] == "2.35" and m["system"]["linux"]["graphics"]["vulkan"] == "1.3", m["system"]
+          PY
+          tmp=$(mktemp -d)
+          (
+            cd /tmp
+            env -u APPIMAGE -u APPDIR "$root/AppRun" status --data "$tmp/data" > "$tmp/status.json"
+            env -u APPIMAGE -u APPDIR "$root/Aionios" status --data "$tmp/data2" > "$tmp/status2.json"
+            env -u APPIMAGE -u APPDIR "$root/AppRun" --play --help --data "$tmp/data" > "$tmp/help.txt"
+            env -u APPIMAGE -u APPDIR "$root/Aionios" --prepare --help --data "$tmp/data" > "$tmp/help2.txt"
+          )
+          python3 - "$tmp/status.json" "$tmp/status2.json" <<'PY'
+          import json, sys
+          for path in sys.argv[1:]:
+              s = json.load(open(path, encoding="utf-8"))
+              assert s["built"] is False and s["exe"] is False and s["missing_tools"] == [], s
+          PY
+          grep -q "usage:" "$tmp/help.txt"
+          grep -q "usage:" "$tmp/help2.txt"
+          rm -rf "$tmp" "$root"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-appimage
+          path: |
+            xc3/build/package/Aionios-Native-v*-Linux-x86_64.AppImage
+            xc3/build/package/Aionios-Native-v*-Linux-x86_64.AppImage.sha256
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [windows-package, linux-appimage]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Attach the Linux AppImage next to the Windows ZIP
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          ls -la dist
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
+          gh release upload "$TAG" dist/* --clobber

@@ -521,7 +521,14 @@ void poll_write_watch(Region* r) {
 // MapSharedMemory / MapTransferMemory view of the heap section in the same window is another view of heap pages and never armed), and
 // svc_memory.cpp forgets the pages of every Map/UnmapPhysicalMemory before it changes them.
 bool vamm_watch_on() {
+    // Linux: the portable write-watch emulation (soft-dirty bits) is correct but clears the whole process's bits
+    // through /proc/self/clear_refs, which costs milliseconds per clearance on a multi-GiB game process. Default off
+    // there (the pools are read in place, coherent host memory); [memory] vamm_write_watch = 1 opts in.
+#ifdef _WIN32
     static const bool on = config_get_bool("memory", "vamm_write_watch", true);
+#else
+    static const bool on = config_get_bool("memory", "vamm_write_watch", false);
+#endif
     return on;
 }
 bool in_alias_window(uint64_t start, uint64_t end) {

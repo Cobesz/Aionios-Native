@@ -52,10 +52,32 @@ DATA_ADDON = "010074F013263009"        # bf3.ard, movie/, sound/ - the add-on th
 
 # The compiler that builds the game on the player's PC. It is not shipped: prepare downloads this exact archive once
 # (ensure_zig) and refuses anything with another hash. The same values are in tools/setup/deps.lock.json.
+# Linux (ADR 0002): the target is the official x86_64-linux build; the lifted code links an ELF xc3_boot against
+# libxc3_rt.so instead of xc3_boot.exe against xc3_rt.lib.
+IS_WIN = os.name == "nt"
 ZIG_VERSION = "0.17.1"
-ZIG_URL = "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip"
-ZIG_SHA256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
-ZIG_SIZE = 100343666
+if IS_WIN:
+    ZIG_URL = "https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip"
+    ZIG_SHA256 = "b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e"
+    ZIG_SIZE = 100343666
+    ZIG_BIN = "zig.exe"
+    RUNTIME_LINK = "xc3_rt.lib"
+    RUNTIME_SO = "xc3_rt.dll"
+    EXE_NAME = "xc3_boot.exe"
+    HARNESS_BIN = "spirv_harness.exe"
+    SPIRV_VAL_BIN = "spirv-val.exe"
+    PYTHON_BIN = ("python.exe",)
+else:
+    ZIG_URL = "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz"
+    ZIG_SHA256 = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+    ZIG_SIZE = 57411036
+    ZIG_BIN = "zig"
+    RUNTIME_LINK = "libxc3_rt.so"
+    RUNTIME_SO = "libxc3_rt.so"
+    EXE_NAME = "xc3_boot"
+    HARNESS_BIN = "spirv_harness"
+    SPIRV_VAL_BIN = "spirv-val"
+    PYTHON_BIN = ("bin", "python3")
 ZIG_CPU = {"fma": "x86_64+cx16+fma", "compat": "x86_64+cx16+sse4_2+popcnt"}
 ZIG_FLAGS = ["-std=c++20", "-O1", "-w", "-fno-exceptions", "-fno-rtti", "-fno-strict-aliasing", "-ffp-contract=off",
              "-fno-math-errno", "-fno-threadsafe-statics", "-fomit-frame-pointer", "-g0", "-DNX_INLINE_INDIRECT"]
@@ -168,14 +190,14 @@ class Layout:
         self.app = Path(a.app).resolve() if getattr(a, "app", None) else here.parent
         self.data = Path(a.data).resolve()
         app = self.app
-        self.python = Path(getattr(a, "python", None) or app / "tools" / "python" / "python.exe")
+        self.python = Path(getattr(a, "python", None) or app / "tools" / "python" / Path(*PYTHON_BIN))
         # Zig is not in the release: prepare downloads it once into the data folder (ensure_zig). A copy inside the
         # release folder, or one named with --zig, is used as it is.
-        bundled_zig = app / "tools" / "zig" / "zig.exe"
+        bundled_zig = app / "tools" / "zig" / ZIG_BIN
         self.zig_dir = Path(a.data).resolve() / "cache" / "tools" / ("zig-" + ZIG_VERSION)
-        self.zig = Path(getattr(a, "zig", None) or (bundled_zig if bundled_zig.is_file() else self.zig_dir / "zig.exe"))
-        self.harness = Path(getattr(a, "harness", None) or app / "tools" / "spirv_harness" / "spirv_harness.exe")
-        self.spirv_val = Path(getattr(a, "spirv_val", None) or app / "tools" / "spirv-val" / "spirv-val.exe")
+        self.zig = Path(getattr(a, "zig", None) or (bundled_zig if bundled_zig.is_file() else self.zig_dir / ZIG_BIN))
+        self.harness = Path(getattr(a, "harness", None) or app / "tools" / "spirv_harness" / HARNESS_BIN)
+        self.spirv_val = Path(getattr(a, "spirv_val", None) or app / "tools" / "spirv-val" / SPIRV_VAL_BIN)
         self.runtime = Path(getattr(a, "runtime", None) or app / "runtime")
         self.engine = here
         self.sites = Path(getattr(a, "sites", None) or here / "sites")
@@ -200,18 +222,19 @@ class Layout:
         self.programs = self.shaders / "programs"         # one program list per archive
         self.programs_file = self.shaders / "programs.bin"   # all of them: what the runtime's shader preparation reads
         self.bin = d / "bin"
-        self.exe = self.bin / "xc3_boot.exe"
+        self.exe = self.bin / EXE_NAME
         self.save = d / "save"
         self.logs = d / "logs"
         self.ini = d / "nxrt.ini"
         self.state_file = d / "build.json"
+        self.done_marker = d / "prepare.done"
 
     def code_exefs(self):
         """The folder the game's code is read from: the patched copy while a mod's code patch is in the build."""
         return self.exefs_patched if (self.exefs_patched / "main").is_file() else self.exefs
 
     def rtlib(self):
-        return self.runtime / "xc3_rt.lib"
+        return self.runtime / RUNTIME_LINK
 
     def load_state(self):
         try:
@@ -575,16 +598,27 @@ def content_hash(paths, root=None):
     return h.hexdigest()[:16]
 
 
+_nxrecomp_sig_cache = {}
+
+
 def nxrecomp_signature(L):
     """The lifter's own sources (the hook site lists count per module, in stage_lift)."""
-    probe = subprocess.run([str(L.python), "-c", "import nxrecomp, os; print(os.path.dirname(nxrecomp.__file__))"],
-                           capture_output=True, text=True, env=py_env(L))
+    key = (str(L.python), str(L.nxrecomp) if L.nxrecomp else "")
+    if key in _nxrecomp_sig_cache:
+        return _nxrecomp_sig_cache[key]
+    try:
+        probe = subprocess.run([str(L.python), "-c", "import nxrecomp, os; print(os.path.dirname(nxrecomp.__file__))"],
+                               capture_output=True, text=True, env=py_env(L))
+    except OSError:
+        probe = None
     files = []
-    if probe.returncode == 0:
+    if probe is not None and probe.returncode == 0:
         root = Path(probe.stdout.strip())
         files += list(root.rglob("*.py"))
         files += list((root.parent / "games" / "xc3ns2").glob("*.py"))
-    return content_hash(files)
+    sig = content_hash(files)
+    _nxrecomp_sig_cache[key] = sig
+    return sig
 
 
 OBJ_MANIFEST = "sources.json"      # in cache/build/obj: which source bytes each object was compiled from
@@ -660,7 +694,7 @@ def source_hashes(L):
 def zig_sig(L):
     """What identifies the compiler in the build keys. The downloaded copy is named by its version, so fetching it
     again does not look like another compiler; any other copy by its file."""
-    return "zig-" + ZIG_VERSION if L.zig == L.zig_dir / "zig.exe" else file_sig(L.zig)
+    return "zig-" + ZIG_VERSION if L.zig == L.zig_dir / ZIG_BIN else file_sig(L.zig)
 
 
 def compile_key(L, cpu):
@@ -746,10 +780,36 @@ def stage_patch(L, r, state):
     state["patches"] = {"modules": {m: h for m, h in plan["modules"].items() if h}}
 
 
+def ensure_game_config(L):
+    """The lifter loads --game xc3ns2 from games/xc3ns2/config.py beside the nxrecomp package. A release packages it
+    there; a checkout or an AppImage with a separate engine copies this repository's xc3/recomp/xc3ns2/config.py."""
+    here = Path(__file__).resolve().parent
+    cands = [here / "xc3ns2" / "config.py", here.parent / "xc3" / "recomp" / "xc3ns2" / "config.py",
+             here.parent.parent / "xc3" / "recomp" / "xc3ns2" / "config.py"]
+    src = next((p for p in cands if p.is_file()), None)
+    if src is None:
+        return
+    probe = subprocess.run([str(L.python), "-c", "import nxrecomp, os; print(os.path.dirname(os.path.dirname(nxrecomp.__file__)))"],
+                           capture_output=True, text=True, env=py_env(L))
+    if probe.returncode != 0:
+        return
+    games = Path(probe.stdout.strip()) / "games" / "xc3ns2"
+    try:
+        if (games / "config.py").is_file() and (games / "config.py").read_bytes() == src.read_bytes():
+            return
+        games.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, games / "config.py")
+        NXLOG_CONFIG = "nxrecomp: game config xc3ns2 installed in %s" % games
+        _ = NXLOG_CONFIG
+    except OSError:
+        pass
+
+
 def stage_lift(L, r, state, jobs):
     """Each module is translated again when the lifter, its own hook site list or its own code changed. The objects
     stay: stage_compile recompiles only the sources whose bytes changed."""
     seed_obj_manifest(L, r, state)
+    ensure_game_config(L)
     tool = nxrecomp_signature(L)
     had = state.get("lift_mods") or {}
     now = {}
@@ -797,7 +857,12 @@ def stage_compile(L, r, state, jobs):
     A changed hook site or a lifter fix touches a few files of 721; the rest keep their objects."""
     cpu = state.get("cpu") or zig_cpu(L)
     key = compile_key(L, cpu)
-    flags = ["-target", "x86_64-windows-gnu", "-mcpu=" + ZIG_CPU[cpu]] + ZIG_FLAGS
+    if IS_WIN:
+        flags = ["-target", "x86_64-windows-gnu", "-mcpu=" + ZIG_CPU[cpu]] + ZIG_FLAGS
+    else:
+        # Linux: glibc's optimized stdio.h and libc++ disagree about getline when a force-included unit header
+        # reaches <array> before <cstdio>; including <cstdio> first settles the declaration order.
+        flags = ["-include", "cstdio", "-mcpu=" + ZIG_CPU[cpu]] + ZIG_FLAGS
     srcs = sorted(L.lift.glob("*/*.cpp"))
     if not srcs:
         raise RuntimeError("nothing was translated")
@@ -889,20 +954,34 @@ def stage_link(L, r, state):
         objs = sorted(L.obj.rglob("*.o"))
         rsp = L.obj / "objects.rsp"
         rsp.write_text("".join('"%s"\n' % str(o).replace("\\", "/") for o in objs), encoding="utf-8")
-        tmp = L.bin / "xc3_boot.new.exe"
-        cmd = [L.zig, "c++", "-target", "x86_64-windows-gnu", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
-               "-Wl,--strip-debug", "-DXC2_MODULES_7", "@" + str(rsp), L.stub_dir / "xc3_stub.cpp",
-               L.stub_dir / "xc3_boot.res",     # the icon
-               "-I" + str(L.include), "-I" + str(L.stub_dir), L.rtlib(), "-o", tmp]
         r.progress(0.1, "Linking the game")
-        if run(cmd, r) != 0 or not tmp.is_file():
-            raise RuntimeError("the game did not link")
-        when_free(lambda: clear_high_entropy_va(tmp))
-        replace_file(tmp, L.exe)
-        for junk in L.bin.glob("xc3_boot*.pdb"):
-            junk.unlink()
-    # The runtime DLLs go beside the exe on every run: an update replaces them in the app folder.
-    for f in list(L.runtime.glob("*.dll")) + list(L.runtime.glob("*.map")):
+        if IS_WIN:
+            tmp = L.bin / "xc3_boot.new.exe"
+            cmd = [L.zig, "c++", "-target", "x86_64-windows-gnu", "-O1", "-w", "-fno-exceptions", "-fno-rtti",
+                   "-Wl,--strip-debug", "-DXC2_MODULES_7", "@" + str(rsp), L.stub_dir / "xc3_stub.cpp",
+                   L.stub_dir / "xc3_boot.res",     # the icon
+                   "-I" + str(L.include), "-I" + str(L.stub_dir), L.rtlib(), "-o", tmp]
+            if run(cmd, r) != 0 or not tmp.is_file():
+                raise RuntimeError("the game did not link")
+            when_free(lambda: clear_high_entropy_va(tmp))
+            replace_file(tmp, L.exe)
+            for junk in L.bin.glob("xc3_boot*.pdb"):
+                junk.unlink()
+        else:
+            tmp = L.bin / "xc3_boot.new"
+            cmd = [L.zig, "c++", "-O1", "-w", "-fno-exceptions", "-fno-rtti", "-Wl,--strip-debug",
+                   "-DXC2_MODULES_7", "@" + str(rsp), L.stub_dir / "xc3_stub.cpp",
+                   "-I" + str(L.include), "-I" + str(L.stub_dir),
+                   "-L" + str(L.runtime), "-l:" + RUNTIME_SO, "-Wl,-rpath,$ORIGIN", "-o", tmp]
+            if run(cmd, r) != 0 or not tmp.is_file():
+                raise RuntimeError("the game did not link")
+            replace_file(tmp, L.exe)
+    # The runtime goes beside the exe on every run: an update replaces it in the app folder.
+    if IS_WIN:
+        runtime_files = list(L.runtime.glob("*.dll")) + list(L.runtime.glob("*.map"))
+    else:
+        runtime_files = [f for f in (L.runtime / RUNTIME_SO, L.runtime / "xc3_rt.map") if f.is_file()]
+    for f in runtime_files:
         dst = L.bin / f.name
         if file_sig(dst) != file_sig(f):
             when_free(lambda: shutil.copy2(f, dst))
@@ -1159,7 +1238,7 @@ def ensure_zig(L, r, fetch):
     import zipfile
     if L.zig.is_file():
         return
-    if L.zig != L.zig_dir / "zig.exe":
+    if L.zig != L.zig_dir / ZIG_BIN:
         raise RuntimeError("no Zig compiler at %s" % L.zig)
     if not fetch:
         raise RuntimeError("the Zig compiler (%s) is needed to build the game and is not on this PC yet. It is a "
@@ -1167,7 +1246,8 @@ def ensure_zig(L, r, fetch):
                            % (ZIG_VERSION, ZIG_SIZE >> 20))
     tools = L.zig_dir.parent
     tools.mkdir(parents=True, exist_ok=True)
-    part = tools / ("zig-%s.zip.part" % ZIG_VERSION)
+    suffix = ".zip" if IS_WIN else ".tar.xz"
+    part = tools / ("zig-%s%s.part" % (ZIG_VERSION, suffix))
     r.log("zig: downloading Zig %s from %s" % (ZIG_VERSION, ZIG_URL))
     h = hashlib.sha256()
     done = 0
@@ -1193,23 +1273,53 @@ def ensure_zig(L, r, fetch):
     shutil.rmtree(tmp, ignore_errors=True)
     shutil.rmtree(L.zig_dir, ignore_errors=True)
     try:
-        with zipfile.ZipFile(part) as z:
-            names = z.namelist()
-            top = names[0].split("/", 1)[0] + "/"            # the archive holds one folder, zig-x86_64-windows-<ver>/
-            if not all(n.startswith(top) for n in names):
-                raise RuntimeError("the Zig archive is not laid out as expected")
-            for i, n in enumerate(names):
-                rel = n[len(top):]
-                if not rel or n.endswith("/"):
-                    continue
-                dst = tmp / rel
-                dst.parent.mkdir(parents=True, exist_ok=True)
-                with z.open(n) as fi, open(dst, "wb") as fo:
-                    shutil.copyfileobj(fi, fo, 1 << 20)
-                if i % 500 == 0:
-                    r.progress(0.8 + 0.2 * i / len(names), "Unpacking the Zig compiler")
-        if not (tmp / "zig.exe").is_file():
-            raise RuntimeError("the Zig archive has no zig.exe")
+        if IS_WIN:
+            with zipfile.ZipFile(part) as z:
+                names = z.namelist()
+                top = names[0].split("/", 1)[0] + "/"        # the archive holds one folder, zig-x86_64-windows-<ver>/
+                if not all(n.startswith(top) for n in names):
+                    raise RuntimeError("the Zig archive is not laid out as expected")
+                for i, n in enumerate(names):
+                    rel = n[len(top):]
+                    if not rel or n.endswith("/"):
+                        continue
+                    dst = tmp / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    with z.open(n) as fi, open(dst, "wb") as fo:
+                        shutil.copyfileobj(fi, fo, 1 << 20)
+                    if i % 500 == 0:
+                        r.progress(0.8 + 0.2 * i / len(names), "Unpacking the Zig compiler")
+        else:
+            import tarfile
+            tmp.mkdir(parents=True, exist_ok=True)
+            with tarfile.open(part, "r:xz") as t:
+                names = t.getnames()
+                top = names[0].split("/", 1)[0] + "/"
+                members = []
+                for m in t.getmembers():
+                    if not (m.name + "/").startswith(top) or m.name == top[:-1]:
+                        continue
+                    rel = m.name[len(top):]
+                    if not rel or ".." in Path(rel).parts or rel.startswith("/"):
+                        continue
+                    if m.isfile() and m.size > 0 and m.name.endswith("/" + ZIG_BIN):
+                        m.mode = 0o755
+                    members.append((m, rel))
+                for i, (m, rel) in enumerate(members):
+                    dst = tmp / rel
+                    dst.parent.mkdir(parents=True, exist_ok=True)
+                    if m.isdir():
+                        dst.mkdir(parents=True, exist_ok=True)
+                    elif m.isfile():
+                        src = t.extractfile(m)
+                        with open(dst, "wb") as fo:
+                            shutil.copyfileobj(src, fo, 1 << 20)
+                        if m.name.endswith("/" + ZIG_BIN):
+                            dst.chmod(0o755)
+                    if i % 500 == 0:
+                        r.progress(0.8 + 0.2 * i / max(1, len(members)), "Unpacking the Zig compiler")
+        if not (tmp / ZIG_BIN).is_file():
+            raise RuntimeError("the Zig archive has no %s" % ZIG_BIN)
         replace_file(tmp, L.zig_dir)                        # appears only when it is whole
     except (OSError, zipfile.BadZipFile) as e:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -1220,7 +1330,25 @@ def ensure_zig(L, r, fetch):
 
 
 def recipe_key(L):
-    return {"recipe": RECIPE, "runtime": file_sig(L.runtime / "xc3_rt.dll")}
+    """What makes a finished build unusable without rebuilding: the recipe, the runtime and the lifter's own
+    sources. The lifter is part of the build the same way the runtime is: shipping a patched nxrecomp (for example
+    the sdk setjmp pointer-authentication fix) must re-translate and re-link an existing install on the next start,
+    not leave it on the old lift."""
+    return {"recipe": RECIPE, "runtime": file_sig(L.runtime / RUNTIME_SO), "lifter": nxrecomp_signature(L)}
+
+
+def publish_prepare_done(L, state):
+    """Write the cross-platform completion marker RecompLauncher watches (`prepare.done`) only once the prepared
+    executable and configuration exist. The marker is removed before a build starts or a release changes, so an
+    interrupted build never looks finished."""
+    if not state.get("complete") or not L.exe.is_file() or not L.ini.is_file():
+        raise RuntimeError("prepared outputs did not validate; completion marker was not written")
+    game_key = state.get("game", {}).get("key", {})
+    payload = {"schema": 1, "recipe": state["complete"], "build_id": game_key.get("build_id"), "size": game_key.get("size")}
+    L.data.mkdir(parents=True, exist_ok=True)
+    tmp = L.done_marker.with_name(L.done_marker.name + ".tmp")
+    tmp.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+    replace_file(tmp, L.done_marker)
 
 
 # ---- commands ---------------------------------------------------------------------------------------------------
@@ -1243,14 +1371,30 @@ def cmd_prepare(a):
     if not game and state.get("game", {}).get("path"):
         game = Path(state["game"]["path"])
     built = state.get("complete") == recipe_key(L) and L.exe.is_file()
+    if not built:
+        # RecompLauncher treats prepare.done as the ready marker; never leave a stale one from another release.
+        try:
+            L.done_marker.unlink(missing_ok=True)
+        except OSError as e:
+            return r.fail("could not invalidate stale prepare.done marker: %s" % e)
     if built and not a.force and patches_changed(L, state):
         # Only the mods' code patches differ from the build: no need for the .nup, the program is already unpacked.
-        return rebuild_code(L, a)
+        rc = rebuild_code(L, a)
+        if rc == EXIT_OK:
+            try:
+                publish_prepare_done(L, L.load_state())
+            except (OSError, RuntimeError) as e:
+                return r.fail("could not publish prepare.done: %s" % e)
+        return rc
 
     r.begin("check")
     nup = None
     if game is None or not game.is_file():
         if built and not a.force:
+            try:
+                publish_prepare_done(L, state)
+            except (OSError, RuntimeError) as e:
+                return r.fail("could not publish prepare.done: %s" % e)
             r.done("Already built")
             return EXIT_OK
         # The .nup was moved or deleted after the first build: everything after the unpacking works from cache/game.
@@ -1271,11 +1415,19 @@ def cmd_prepare(a):
             return r.fail(str(e), EXIT_INPUT)
         game_key = {"build_id": bid, "size": game.stat().st_size}
         if built and state.get("game", {}).get("key") == game_key and not a.force:
+            try:
+                publish_prepare_done(L, state)
+            except (OSError, RuntimeError) as e:
+                return r.fail("could not publish prepare.done: %s" % e)
             r.done("Already built")
             return EXIT_OK
         r.log("game: %s (version %s, main %s), %d add-on(s)" % (game.name, SUPPORTED[bid], bid[:16], len(addons)))
 
     # The build is only "done" once every stage has finished: drop the marker first.
+    try:
+        L.done_marker.unlink(missing_ok=True)
+    except OSError as e:
+        return r.fail("could not invalidate stale prepare.done marker: %s" % e)
     state.pop("complete", None)
     state["game"] = {"key": game_key, "path": str(game) if game else state.get("game", {}).get("path")}
     L.save_state(state)
@@ -1310,6 +1462,10 @@ def cmd_prepare(a):
         return r.fail(str(e))
     state["complete"] = recipe_key(L)
     L.save_state(state)
+    try:
+        publish_prepare_done(L, state)
+    except (OSError, RuntimeError) as e:
+        return r.fail("could not publish prepare.done: %s" % e)
     r.progress(1.0, "Ready to play", force=True)
     return EXIT_OK
 
@@ -1431,6 +1587,10 @@ class _HttpRange:
 def ensure_dlss(L, r):
     """Fetch NVIDIA's DLSS DLLs into upscalers\\streamline (only the missing or damaged ones). True when all are there."""
     import zipfile
+    if not IS_WIN:
+        # Linux: NVIDIA Streamline/DLSS has no native Linux runtime; the upscaler settings stay in the UI and the runtime
+        # falls back to the built-in TAAU/FSR path (ADR 0002, docs/LINUX.md feature matrix).
+        return False
     d = dlss_dir(L)
     files = dlss_files(L)
     todo = [n for n, sha in files.items() if not (d / n).is_file() or sha256_file(d / n) != sha]
@@ -1570,12 +1730,18 @@ def wants_framegen(L):
 def cmd_dlss(a):
     L = Layout(a)
     r = Reporter(L.logs / "setup.log")
+    if not IS_WIN:
+        r.log("dlss: NVIDIA Streamline/DLSS is not available on Linux (no native runtime); TAAU/FSR are used instead")
+        return EXIT_OK
     return EXIT_OK if ensure_dlss(L, r) else EXIT_FAIL
 
 
 def cmd_fsr(a):
     L = Layout(a)
     r = Reporter(L.logs / "setup.log")
+    if not IS_WIN:
+        r.log("fsr: AMD FidelityFX is not available on Linux (Windows DLLs only); TAAU is used instead")
+        return EXIT_OK
     return EXIT_OK if ensure_fsr(L, r) else EXIT_FAIL
 
 
@@ -1728,6 +1894,11 @@ def convert_mods(L, env, log):
 def configure_ffmpeg(L, env, log):
     # An inherited search path must never bypass verification or the user's choice.
     env.pop("XC3_FFMPEG_DIR", None)
+    if not IS_WIN:
+        # The pinned FFmpeg hardware-decode build is Windows-only; Linux decodes films on the CPU (dav1d, libvpx).
+        if ini_get(L.ini, "media", "hwdec").lower() in ("1", "on", "yes", "true"):
+            log("Optional FFmpeg hardware decode is Windows-only: using CPU video decoding")
+        return
     if ini_get(L.ini, "media", "hwdec").lower() not in ("1", "on", "yes", "true"):
         return
     try:
@@ -1848,11 +2019,16 @@ def play_once(a, seconds):
         if rebuild_code(L, a) != EXIT_OK:
             print("error: the game could not be built with the mods' code patches (see logs/setup.log)", flush=True)
             return EXIT_FAIL, 0.0
+    if state.get("complete") == recipe_key(L) and not L.done_marker.is_file():
+        try:
+            publish_prepare_done(L, state)
+        except (OSError, RuntimeError) as e:
+            print("warning: could not write prepare.done: %s" % e, flush=True)
     # DLSS chosen (in the launcher, or in the F1 page last time) but NVIDIA's DLLs not here yet: fetch them first. On failure
     # the runtime says so in its log and upscales with the built-in temporal upscaler instead.
     if (wants_dlss(L) or wants_framegen(L)) and not dlss_ready(L):
         ensure_dlss(L, Reporter(L.logs / "setup.log"))
-    if wants_fsr(L) and not fsr_ready(L) and not ini_get(L.ini, "upscale", "fsr_dll"):   # the same for AMD FSR
+    if IS_WIN and wants_fsr(L) and not fsr_ready(L) and not ini_get(L.ini, "upscale", "fsr_dll"):   # the same for AMD FSR
         ensure_fsr(L, Reporter(L.logs / "setup.log"))
     log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
     argv = [str(L.exe), "--exefs", str(L.code_exefs()), "--link", "host", "--gfx", "headless" if a.headless else "window",
@@ -1928,10 +2104,10 @@ REPORT_TEXT = (".log", ".txt", ".ini", ".json")
 def _scrub(text, L):
     """The install folder and the Windows profile name say who made the report; neither helps find a bug."""
     subs = [(str(L.data), "<data>"), (str(L.app), "<app>")]
-    home = os.environ.get("USERPROFILE") or ""
+    home = os.environ.get("USERPROFILE") or os.environ.get("HOME") or ""
     if home:
         subs.append((home, "<home>"))
-    user = os.environ.get("USERNAME") or ""
+    user = os.environ.get("USERNAME") or os.environ.get("USER") or ""
     for old, new in subs:
         for form in {old, old.replace("\\", "/"), old.replace("\\", "\\\\")}:
             if len(form) > 3:

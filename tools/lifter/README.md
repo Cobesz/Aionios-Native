@@ -9,9 +9,15 @@ not diffable, not reproducible.
 They are patch files now.
 
 ```powershell
-pwsh -File tools/lifter/apply-patches.ps1          # apply what is missing (idempotent)
-pwsh -File tools/lifter/apply-patches.ps1 -Check   # report only; exit 1 if something is missing
+python tools/lifter/apply_patches.py              # apply what is missing (idempotent; Linux, Windows, CI)
+python tools/lifter/apply_patches.py --check      # report only; exit 1 if something is missing
+pwsh -File tools/lifter/apply-patches.ps1         # same through PowerShell
+pwsh -File tools/lifter/apply-patches.ps1 -Check
 ```
+
+`apply_patches.py` is pure Python and reads unified diffs directly, so it works on the git-ignored checkout without a
+git repository around it. `tools/build/build-linux.py` applies the patch set to the checkout before bundling the
+lifter into the AppImage.
 
 | patch | what |
 |---|---|

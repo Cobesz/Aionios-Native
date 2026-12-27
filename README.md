@@ -4,8 +4,9 @@
 
 # Aionios Native
 
-A native Windows port of *Xenoblade Chronicles 3 – Nintendo Switch 2 Edition*. Your PC translates the game's
-ARM64 code to C++ ahead of time, compiles it for x86-64 and renders the game's graphics through Vulkan.
+A native Windows and Linux x86-64 port of *Xenoblade Chronicles 3 – Nintendo Switch 2 Edition*. Your PC translates
+the game's ARM64 code to C++ ahead of time, compiles it for x86-64 and renders the game's graphics through Vulkan.
+Windows ships as a portable ZIP; Linux ships as a portable AppImage (see [docs/LINUX.md](docs/LINUX.md)).
 
 **[Download the latest Windows release](https://github.com/Puddz/Aionios-Native/releases/latest)** ·
 [Quickstart](docs/QUICKSTART.md) · [Settings](docs/SETTINGS.md) ·
@@ -51,12 +52,14 @@ especially your saves and screenshots.
 | What you need | Details |
 |---|---|
 | Game | Version **3.0.0** of the Nintendo Switch 2 Edition as one `.nup` file, including the add-on content that holds most of the game data |
-| System | Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card and current drivers |
+| System | Windows 10 or 11 (64-bit), or Linux x86-64 (Bazzite/SteamOS; glibc 2.35+); a Vulkan 1.3 graphics card and current drivers |
 | Memory and storage | 16 GB of RAM (24 GB or more recommended) and about 45 GB of free disk space |
 | First build | Internet access to download the Zig compiler from ziglang.org (about 100 MB) |
 
 1. Download `Aionios-Native-v<version>-Windows-x64.zip` from the [releases page](https://github.com/Puddz/Aionios-Native/releases/latest)
-   and extract it to a folder with enough free space.
+   and extract it to a folder with enough free space. On Linux download `Aionios-Native-v<version>-Linux-x86_64.AppImage`
+   (or build it with `python3 tools/build/build-linux.py`); first run
+   `./Aionios-Native-...AppImage prepare --game /path/to/game.nup --fetch-zig`, then launch the AppImage.
 2. Run `Aionios.exe`, choose your `.nup` and press **Build**. The first build unpacks about 32 GB, compiles the game
    and translates roughly 29,000 shaders. If you close the launcher, **Build** resumes where it stopped.
 3. Press **Play**. Press **F1** in game to adjust the display, graphics and controls. **Restart** at the top of that menu applies
@@ -151,7 +154,8 @@ pwsh -File third_party\fefw-recomp\tools\textures\scripts\fetch_third_party.ps1 
 ```
 
 The shader cache comes from the game's own archives: see [tools/shader/cache/README.md](tools/shader/cache/README.md).
-The full build and the release package: [docs/BUILD.md](docs/BUILD.md).
+The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linux build, AppImage and feature matrix:
+[docs/LINUX.md](docs/LINUX.md).
 
 ## Repository layout
 

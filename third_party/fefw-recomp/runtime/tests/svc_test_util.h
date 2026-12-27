@@ -152,10 +152,41 @@ public:
         m.has_pid = args.pid;
         m.copy = args.copy;
         m.move = args.move;
+        // Buffer/pointer descriptors (A/B/W/X) hold 39-bit addresses. Windows tests run with the
+        // executable, stack and heap below 39 bits (HIGHENTROPYVA:NO); Linux puts the stack and heap
+        // above it, so copy those buffers into low (MAP_32BIT) staging memory and copy the B/W results back.
+        struct Stage {
+            uint64_t orig = 0;
+            uint8_t* low = nullptr;
+            size_t len = 0;
+            bool copy_back = false;
+            ~Stage() {
+                if (copy_back && orig && low) std::memcpy(reinterpret_cast<void*>(orig), low, len);
+                if (low) _aligned_free(low);
+            }
+        };
+        std::vector<std::unique_ptr<Stage>> stages;
+        auto stage = [&](const void* src, size_t len, bool copy_back, auto&& set_addr) {
+            const uint64_t orig = reinterpret_cast<uint64_t>(src);
+            if (orig > 0x7FFFFFFFFFull || orig + len > 0x8000000000ull) {
+                auto st = std::make_unique<Stage>();
+                st->orig = orig;
+                st->len = len;
+                st->copy_back = copy_back;
+                st->low = static_cast<uint8_t*>(_aligned_malloc(len ? len : 1, 16));
+                if (len) std::memcpy(st->low, src, len);
+                set_addr(reinterpret_cast<uint64_t>(st->low));
+                stages.push_back(std::move(st));
+            }
+        };
         m.send = args.a;
+        for (auto& d : m.send) stage(reinterpret_cast<const void*>(d.addr), static_cast<size_t>(d.size), false, [&](uint64_t a) { d.addr = a; });
         m.recv = args.b;
+        for (auto& d : m.recv) stage(reinterpret_cast<const void*>(d.addr), static_cast<size_t>(d.size), true, [&](uint64_t a) { d.addr = a; });
         m.exch = args.w;
+        for (auto& d : m.exch) stage(reinterpret_cast<const void*>(d.addr), static_cast<size_t>(d.size), true, [&](uint64_t a) { d.addr = a; });
         m.ptrs = args.x;
+        for (auto& d : m.ptrs) stage(reinterpret_cast<const void*>(d.addr), static_cast<size_t>(d.size), false, [&](uint64_t a) { d.addr = a; });
         m.recv_list = args.c;
         m.recv_list_flags = args.recv_flags;
         std::string err;

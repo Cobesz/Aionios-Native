@@ -2,6 +2,8 @@
 // Internal to src/services/: the per-service registration hooks that services::register_all() / reset_all() call.
 // Each service file defines its own pair; a service that has nothing to reset defines an empty reset.
 #pragma once
+#include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -13,6 +15,38 @@
 #include "nxrt/services.h"
 
 namespace nxrt::services {
+
+// Resolves a host directory path component by component, matching directory names case-insensitively when the exact
+// spelling is absent (Linux's filesystems are case-sensitive; Windows callers assume case-insensitive names). Returns
+// the input unchanged when nothing matches, so the caller's own error message still names the original path.
+inline std::string resolve_host_dir_ci(const std::string& path) {
+    std::filesystem::path in(path);
+    if (in.empty()) return path;
+    std::error_code ec;
+    if (std::filesystem::is_directory(in, ec)) return path;
+    std::filesystem::path cur;
+    for (const auto& part : in) {
+        const std::filesystem::path exact = cur / part;
+        if (std::filesystem::exists(exact, ec)) { cur = exact; continue; }
+        const std::filesystem::path parent = cur.empty() ? std::filesystem::path(".") : cur;
+        const std::string want = part.string();
+        bool found = false;
+        std::error_code dec;
+        for (std::filesystem::directory_iterator it(parent, std::filesystem::directory_options::skip_permission_denied, dec), end;
+             !dec && it != end; it.increment(dec)) {
+            const std::string have = it->path().filename().string();
+            if (have.size() != want.size()) continue;
+            bool same = true;
+            for (size_t i = 0; i < have.size(); ++i) {
+                const unsigned char a = static_cast<unsigned char>(have[i]), b = static_cast<unsigned char>(want[i]);
+                if (std::tolower(a) != std::tolower(b)) { same = false; break; }
+            }
+            if (same) { cur = it->path(); found = true; break; }
+        }
+        if (!found) return path;
+    }
+    return cur.string();
+}
 
 // Registers `name` in the ipc registry and records it for registered_names().
 void add(const std::string& name, ipc::ServiceFactory f);

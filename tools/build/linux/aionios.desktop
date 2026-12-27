@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Aionios Native
+Comment=Xenoblade Chronicles 3 – Nintendo Switch 2 Edition, native on Linux through Vulkan
+Exec=Aionios %U
+Icon=aionios
+Categories=Game;
+Terminal=false
+StartupNotify=true
+X-AppImage-Version=0.1.105

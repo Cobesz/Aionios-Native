@@ -1255,6 +1255,7 @@ extern "C" __declspec(dllexport) const char* xc3_rt_build_stamp() { return XC2_B
 // something on it runs, and the thread waits for the disk: the game's code is 170 MB, so that went on for hours of play. A change of the
 // weather (0x71004d3f40), run for the first time, held the whole game for 20 ms.
 static void load_code_ahead() {
+#ifdef _WIN32
     if (!nxrt::config_get_bool("xc3", "code_ahead", true)) return;
     std::thread([] {
         const auto t0 = std::chrono::steady_clock::now();
@@ -1265,6 +1266,9 @@ static void load_code_ahead() {
         NXLOG_I("boot", "game code: %.0f MB %s in %.0f ms ([xc3] code_ahead)", static_cast<double>(all.NumberOfBytes) / 1e6,
                 ok ? "read ahead" : "not read ahead", std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }).detach();
+#else
+    // Linux: the lifted image is read by the demand pager; no Win32 PrefetchVirtualMemory here.
+#endif
 }
 
 #ifdef XC3_PGO_GENERATE
@@ -1311,7 +1315,7 @@ int main(int argc, char **argv) {
         else die("usage: xc3_boot --exefs DIR [--link host|rtld] [--gfx window|headless] [--prepare-shaders] [--log FILE]");
     }
     if (!prepare_only && exefs.empty()) die("--exefs is required: point it at the ExeFS you dumped from your own copy");
-    if (!exefs.empty() && exefs.back() == '\\') exefs.pop_back();
+    if (!exefs.empty() && (exefs.back() == '\\' || exefs.back() == '/')) exefs.pop_back();
 
     // The game boundary: the core facts plus the factory bindings above, so play mode's binding engine has something to
     // apply. Before nxrt::init reads the title facts.
@@ -1716,7 +1720,11 @@ int main(int argc, char **argv) {
 
     // 1+2. map and register
     for (const ModEntry &g : module_table()) {
+#ifdef _WIN32
         const std::string path = exefs + "\\" + g.file;
+#else
+        const std::string path = exefs + "/" + g.file;
+#endif
         if (!file_exists(path)) die("module file not found: %s", path.c_str());
         nxrt::LoadOptions lo;
         lo.name = g.file;

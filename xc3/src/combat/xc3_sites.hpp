@@ -313,7 +313,7 @@ Equipped loadout(std::uint64_t base,std::uint64_t owner,std::uint32_t id,
         for(int i=0;i<3;++i){
             auto& accessory=e.accessories[i];
             std::uint8_t type{};
-            if(!field(0x7a+i*6,accessory)||!field(0x7e+i*6,type)) return false;
+            if(!field(0x7a + i*6,accessory)||!field(0x7e + i*6,type)) return false;
             if(type!=5 || accessory>890) accessory=0;
             // The six main characters store zero-based gem families,
             // independent of the highest crafted rank. Heroes use another layout.

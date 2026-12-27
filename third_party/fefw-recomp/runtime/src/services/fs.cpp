@@ -624,13 +624,13 @@ std::shared_ptr<fs::RomfsImage> aoc_image(uint64_t id) {
     std::string dir = base + "/romfs";
     std::string err;
     auto img = std::make_shared<fs::RomfsImage>();
-    if (!img->build(dir, &err)) {
+    if (!img->build(resolve_host_dir_ci(dir), &err)) {
         // Some dumps keep an extra "0" level between the content id and romfs - <aoc>/<id>/0/romfs, as in issue #20.
         // Try that before giving up, and log which one served so a wrong dump is visible in one line.
         const std::string alt = base + "/0/romfs";
         std::string err2;
         auto alt_img = std::make_shared<fs::RomfsImage>();
-        if (!alt_img->build(alt, &err2)) {
+        if (!alt_img->build(resolve_host_dir_ci(alt), &err2)) {
             NXLOG_W("aoc", "add-on content %s: %s (%s; also tried %s: %s)", name.c_str(), err.c_str(), dir.c_str(), alt.c_str(),
                     err2.c_str());
             cache[id] = nullptr;
@@ -640,7 +640,7 @@ std::shared_ptr<fs::RomfsImage> aoc_image(uint64_t id) {
         dir = alt;
         NXLOG_I("aoc", "add-on content %s: romfs is one level down (%s)", name.c_str(), dir.c_str());
     }
-    NXLOG_I("aoc", "add-on content %s served from %s", name.c_str(), dir.c_str());
+    NXLOG_I("aoc", "add-on content %s served from %s", name.c_str(), resolve_host_dir_ci(dir).c_str());
     cache[id] = img;
     return img;
 }

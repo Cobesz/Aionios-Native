@@ -2,6 +2,11 @@
 // Pattern from smo-recomp runtime/core/hostrt.c crash_filter (RtlVirtualUnwind loop).
 #include "stackwalk.h"
 
+#ifdef __linux__
+#include <sys/uio.h>
+#include <unistd.h>
+#endif
+
 namespace nxrt::detail {
 
 namespace {
@@ -23,6 +28,7 @@ bool stack_readable(DWORD64 addr, size_t bytes) {
 
 size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
     if (!ctx || !frames || max == 0) return 0;
+#ifdef _WIN32
     CONTEXT c = *ctx;
     size_t n = 0;
     __try {
@@ -46,6 +52,28 @@ size_t capture_stack(const CONTEXT* ctx, uint64_t* frames, size_t max) {
         // Under Wine/Proton, unwinding a thread suspended inside a unix-call transition can fault in ntdll!RtlVirtualUnwind.
     }
     return n;
+#else
+    // Linux: walk the frame-pointer chain (the runtime is built with -fno-omit-frame-pointer). Each frame holds the
+    // caller's RBP at [rbp] and the return address at [rbp+8]. Memory is probed with process_vm_readv instead of
+    // VirtualQuery: the watchdog calls this while every other thread is parked, and a parked thread may hold a host
+    // lock that VirtualQuery or our memory registry would need.
+    size_t n = 0;
+    if (ctx->Rip) frames[n++] = ctx->Rip;
+    uint64_t rbp = ctx->Rbp;
+    while (n < max && rbp) {
+        if (rbp < 0x10000 || (rbp & 7)) break;
+        uint64_t pair[2] = {0, 0};
+        struct iovec local{pair, sizeof pair};
+        struct iovec remote{reinterpret_cast<void*>(static_cast<uintptr_t>(rbp)), sizeof pair};
+        if (::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0) != static_cast<ssize_t>(sizeof pair)) break;
+        const uint64_t next_rbp = pair[0], next_rip = pair[1];
+        if (!next_rip) break;
+        frames[n++] = next_rip;
+        if (next_rbp <= rbp + 16) break;
+        rbp = next_rbp;
+    }
+    return n;
+#endif
 }
 
 }  // namespace nxrt::detail

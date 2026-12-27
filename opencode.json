@@ -1,0 +1,27 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "instructions": [
+    ".opencode/instructions/ARCHITECTURE.md",
+    ".opencode/instructions/documentation.md",
+    ".opencode/instructions/environment.md",
+    ".opencode/instructions/testing.md",
+    ".opencode/instructions/actions/*.md",
+    ".opencode/instructions/adr/*.md",
+    ".opencode/instructions/conventions/*.md",
+    ".opencode/instructions/domain/*.md"
+  ],
+  "agent": {
+    "build": {
+      "permission": {
+        "edit": "allow",
+        "bash": "allow"
+      }
+    },
+    "plan": {
+      "permission": {
+        "edit": "ask",
+        "bash": "ask"
+      }
+    }
+  }
+}

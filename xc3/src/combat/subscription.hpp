@@ -8,6 +8,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <filesystem>
 
 namespace combat {
 // Load only an explicitly enabled package using an absolute path. The owner
@@ -46,7 +47,8 @@ public:
     Subscription()=default;
     Subscription(const Subscription&)=delete;
     ~Subscription(){ close(); }
-    bool open(const wchar_t* path,const wchar_t* data,const char* symbol) {
+    bool open(const std::filesystem::path::value_type* path,const std::filesystem::path::value_type* data,const char* symbol) {
+#ifdef _WIN32
         if (library || !path || !data || !symbol) return false;
         library=LoadLibraryExW(path,nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
         if (!library) return false;
@@ -90,6 +92,11 @@ public:
         api={};
         close();
         return false;
+#else
+        // Linux: combat/Iris plugins are Windows DLLs; the optional combat layer stays off.
+        (void)path; (void)data; (void)symbol;
+        return false;
+#endif
     }
     bool configure(const SettingsV1& settings) const {
         if (!library) return false;

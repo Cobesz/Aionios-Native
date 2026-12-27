@@ -386,6 +386,7 @@ static std::string aoc_romfs_of_id(uint64_t id) {
 
 static std::filesystem::path aoc_path_from_str(const std::string& p) {
     if (p.empty()) return {};
+#ifdef _WIN32
     int n = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, p.data(), static_cast<int>(p.size()), nullptr, 0);
     UINT cp = CP_UTF8;
     DWORD flags = MB_ERR_INVALID_CHARS;
@@ -398,10 +399,20 @@ static std::filesystem::path aoc_path_from_str(const std::string& p) {
     std::wstring w(static_cast<size_t>(n), L'\0');
     MultiByteToWideChar(cp, flags, p.data(), static_cast<int>(p.size()), w.data(), n);
     return std::filesystem::path(std::move(w));
+#else
+    // Linux: the native path encoding is UTF-8 bytes; no wide-char round trip (which loses the path on POSIX).
+    return std::filesystem::path(p);
+#endif
 }
 
 static bool aoc_is_dir(const std::string& p) {
     std::error_code ec;
+#ifndef _WIN32
+    // Linux: the extractor keeps the package's upper-case ids while the runtime names folders in lower case; resolve
+    // directory names case-insensitively, as Windows does.
+    const std::string resolved = resolve_host_dir_ci(p);
+    if (resolved != p) return std::filesystem::is_directory(std::filesystem::path(resolved), ec);
+#endif
     const std::filesystem::path path = aoc_path_from_str(p);
     return !path.empty() && std::filesystem::is_directory(path, ec);
 }
@@ -485,7 +496,8 @@ static const std::vector<uint32_t>& aoc_indices() {
                 if (ec) { ec.clear(); continue; }
                 std::error_code dec;
                 if (!e.is_directory(dec) || dec) continue;
-                const auto& name = e.path().filename().native();
+                const std::filesystem::path fname = e.path().filename();
+                const auto& name = fname.native();   // keep the path alive: native() returns a reference
                 if (name.size() != 16) continue;
                 uint64_t id = 0;
                 bool hex = true;

@@ -9,6 +9,7 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
 #include <windows.h>
 #include <setupapi.h>
 extern "C" {
@@ -291,3 +292,8 @@ std::optional<Tag> scan(const std::wstring& path, std::stop_token stop) {
 }
 
 } // namespace nxrt::services::amiibo
+
+#else  // Linux: no Switch Bluetooth HID NFC MCU path; amiibo reads are unavailable.
+std::wstring nxrt::services::amiibo::find_controller() { return {}; }
+std::optional<nxrt::services::amiibo::Tag> nxrt::services::amiibo::scan(const std::wstring&, std::stop_token) { return std::nullopt; }
+#endif

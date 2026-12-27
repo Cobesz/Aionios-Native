@@ -155,6 +155,48 @@
       "license": "MIT (Zig); Apache-2.0 WITH LLVM-exception (its clang, lld, libc++)",
       "used_by": "tools/setup/xc3_setup.py (ZIG_VERSION, ZIG_URL, ZIG_SHA256, ZIG_SIZE): downloaded on the player's PC by prepare --fetch-zig, hash checked before unpacking. Not shipped in a release.",
       "dest": "<data>/cache/tools/zig-0.17.1"
+    },
+    {
+      "name": "zig-linux",
+      "kind": "archive",
+      "version": "0.17.1",
+      "url": "https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz",
+      "sha256": "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a",
+      "size": 57411036,
+      "license": "MIT (Zig); Apache-2.0 WITH LLVM-exception (its clang, lld, libc++)",
+      "used_by": "tools/setup/xc3_setup.py (ZIG_URL, ZIG_SHA256, ZIG_SIZE on Linux): downloaded on the player's PC by prepare --fetch-zig, hash checked before unpacking. Not shipped in a release.",
+      "dest": "<data>/cache/tools/zig-0.17.1"
+    },
+
+    {
+      "name": "python-build-standalone-linux",
+      "kind": "archive",
+      "version": "3.12.16+20261215",
+      "url": "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only.tar.gz",
+      "sha256": "bcf13b51a5db1de95ae4e72498c0d46f14dd79a7fee55b58cb7f4166687b9093",
+      "license": "Python-2.0 (PSF)",
+      "used_by": "tools/build/build-linux.py: bundled as tools/python in the Linux AppImage; pip packages capstone==5.0.9, lz4==4.4.5, zstandard==0.26.0 installed into it (versions in the script)",
+      "dest": "work/linux-cache/python (bundled under usr/share/aionios/tools/python)"
+    },
+    {
+      "name": "spirv-tools-linux",
+      "kind": "debian-package",
+      "version": "2023.1-2",
+      "url": "https://deb.debian.org/debian/pool/main/s/spirv-tools/spirv-tools_2023.1-2_amd64.deb",
+      "sha256": "51b1e7352dc84471623d7be38547009bd7b71ffaa1900e512060f8a22503f2dd",
+      "license": "Apache-2.0 (SPIRV-Tools)",
+      "used_by": "tools/build/build-linux.py: only usr/bin/spirv-val is extracted and bundled as tools/spirv-val (static SPIRV-Tools, needs glibc 2.34)",
+      "dest": "work/linux-cache/spirv-tools.deb"
+    },
+    {
+      "name": "appimagetool",
+      "kind": "appimage",
+      "version": "1.9.1",
+      "url": "https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage",
+      "sha256": "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0",
+      "license": "MIT (appimagetool)",
+      "used_by": "tools/build/build-linux.py: packs the AppDir into the .AppImage (run with APPIMAGE_EXTRACT_AND_RUN=1)",
+      "dest": "work/linux-cache/appimagetool-x86_64.AppImage"
     }
   ],
   "generated_artifacts": [

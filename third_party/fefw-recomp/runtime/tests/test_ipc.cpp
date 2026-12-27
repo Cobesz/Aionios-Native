@@ -293,18 +293,28 @@ NXTEST(buffers_round_trip_through_a_and_b) {
     fresh();
     const uint32_t h = get_service(connect("sm:"), "test:svc");
     REQUIRE(h != 0);
-    std::vector<char> src = {'h', 'e', 'l', 'l', 'o', ',', ' ', 'n', 'x', 'r', 't'};
+    const std::string hello = "hello, nxrt";
+    std::vector<char> src(hello.begin(), hello.end());
     std::vector<char> dst(src.size(), 0);
-    CHECK_MSG(reinterpret_cast<uint64_t>(src.data()) < kAddr39 && reinterpret_cast<uint64_t>(dst.data()) < kAddr39,
+    // The A/B buffers travel through a hipc request, whose address fields hold 39 bits. Windows' HIGHENTROPYVA:NO
+    // heap puts the vectors below that; on Linux the test adds low (MAP_32BIT) copies.
+    char* src_low = static_cast<char*>(_aligned_malloc(src.size(), 16));
+    char* dst_low = static_cast<char*>(_aligned_malloc(dst.size(), 16));
+    REQUIRE(src_low && dst_low);
+    std::memcpy(src_low, src.data(), src.size());
+    std::memset(dst_low, 0, dst.size());
+    CHECK_MSG(reinterpret_cast<uint64_t>(src_low) < kAddr39 && reinterpret_cast<uint64_t>(dst_low) < kAddr39,
               "host buffers above 39 bits cannot be described in a message");
     Message m = cmif(6);
-    m.send.push_back(BufDesc{reinterpret_cast<uint64_t>(src.data()), src.size(), 0});
-    m.recv.push_back(BufDesc{reinterpret_cast<uint64_t>(dst.data()), dst.size(), 0});
+    m.send.push_back(BufDesc{reinterpret_cast<uint64_t>(src_low), src.size(), 0});
+    m.recv.push_back(BufDesc{reinterpret_cast<uint64_t>(dst_low), dst.size(), 0});
     Buf b;
     CHECK_EQ(send_msg(b, h, m), 0u);
     Reply r = reply_of(b);
     CHECK_EQ(result_of(r), 0u);
-    CHECK(std::string(dst.begin(), dst.end()) == "HELLO, NXRT");
+    CHECK(std::string(dst_low, dst.size()) == "HELLO, NXRT");
+    _aligned_free(src_low);
+    _aligned_free(dst_low);
 }
 
 NXTEST(returned_object_is_a_session_and_copy_handle_comes_back) {

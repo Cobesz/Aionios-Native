@@ -11,8 +11,8 @@ cmake_minimum_required(VERSION 3.25)
 project(xc3_rt CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# Static MSVC runtime (/MT).
-if(NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
+# Static MSVC runtime (/MT); the Linux target uses the system C/C++ runtime linked statically by clang where possible.
+if(WIN32 AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
@@ -35,11 +35,15 @@ set(GFX "${FEFW}/build/runtime-gfx")
 # A released DLL must not carry the builder's folders: __FILE__ (log and assert messages) and debug info would otherwise
 # hold the checkout's and the build tree's absolute paths. Set before add_subdirectory so the runtime gets it too.
 # Both slash forms, because CMake hands some sources over with '/' and the generated ones with '\'.
-foreach(_dir "${XC3_ROOT}" "${CMAKE_BINARY_DIR}" "$ENV{USERPROFILE}")
+foreach(_dir "${XC3_ROOT}" "${CMAKE_BINARY_DIR}" "$ENV{USERPROFILE}" "$ENV{HOME}")
     if(_dir)
         file(TO_CMAKE_PATH "${_dir}" _fwd)
         file(TO_NATIVE_PATH "${_dir}" _back)
-        add_compile_options("/clang:-ffile-prefix-map=${_fwd}=." "/clang:-ffile-prefix-map=${_back}=.")
+        if(WIN32)
+            add_compile_options("/clang:-ffile-prefix-map=${_fwd}=." "/clang:-ffile-prefix-map=${_back}=.")
+        else()
+            add_compile_options("-ffile-prefix-map=${_fwd}=." "-ffile-prefix-map=${_back}=.")
+        endif()
     endif()
 endforeach()
 
@@ -58,7 +62,12 @@ endif()
 #   -DXC3_PGO=off        no profile
 # The profile holds execution counts of this project's own functions, nothing of the game. A profile written by a newer
 # LLVM cannot be read by an older one: pgo/xc3_rt.profdata.llvm holds the major version of the one that wrote it.
-set(XC3_PGO "auto" CACHE STRING "Profile-guided optimisation of xc3_rt.dll: auto, use, generate or off")
+if(WIN32)
+    set(XC3_PGO "auto" CACHE STRING "Profile-guided optimisation of xc3_rt.dll: auto, use, generate or off")
+else()
+    # The checked-in PGO profile is a Windows PE profile; the Linux target builds without it until a Linux profile exists.
+    set(XC3_PGO "off" CACHE STRING "Profile-guided optimisation of xc3_rt: auto, use, generate or off")
+endif()
 set(XC3_PGO_PROFILE "${CMAKE_CURRENT_SOURCE_DIR}/pgo/xc3_rt.profdata" CACHE FILEPATH "The merged profile XC3_PGO=use reads")
 set(_pgo_use OFF)
 if(XC3_PGO STREQUAL "use" OR XC3_PGO STREQUAL "auto")
@@ -90,8 +99,10 @@ if(XC3_PGO STREQUAL "generate")
     execute_process(COMMAND "${CMAKE_CXX_COMPILER}" /clang:-print-resource-dir OUTPUT_VARIABLE _clang_res OUTPUT_STRIP_TRAILING_WHITESPACE)
     add_compile_options(/clang:-fprofile-generate)
     add_compile_definitions(XC3_PGO_GENERATE)      # xc3_boot.cpp then writes the profile every ten seconds
-    link_directories("${_clang_res}/lib/windows")
-    link_libraries(clang_rt.profile-x86_64.lib)
+    if(WIN32)
+        link_directories("${_clang_res}/lib/windows")
+        link_libraries(clang_rt.profile-x86_64.lib)
+    endif()
     message(STATUS "xc3 PGO: instrumented build")
 elseif(_pgo_use)
     # Ninja does not know that an object depends on the profile, and objects made with two profiles do not link. A copy named after its
@@ -102,7 +113,11 @@ elseif(_pgo_use)
     set(_pgo_fwd "${CMAKE_BINARY_DIR}/xc3_rt-${_pgo_id}.profdata")
     configure_file("${XC3_PGO_PROFILE}" "${_pgo_fwd}" COPYONLY)
     # A function changed since the profile was made is compiled without one; that is not worth a warning per function.
-    add_compile_options("/clang:-fprofile-use=${_pgo_fwd}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+    if(WIN32)
+        add_compile_options("/clang:-fprofile-use=${_pgo_fwd}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+    else()
+        add_compile_options("-fprofile-use=${_pgo_fwd}" -Wno-profile-instr-unprofiled -Wno-profile-instr-out-of-date -Wno-backend-plugin)
+    endif()
     message(STATUS "xc3 PGO: optimising with ${XC3_PGO_PROFILE}")
 endif()
 
@@ -120,6 +135,14 @@ set(NXRT_RECOMP_INCLUDE "${FEFW}/recomp/include" CACHE PATH "")
 # -DNXRT_VORBIS_ROOT=<vcpkg>/installed/x64-windows-static. Do not add a literal install path here: a hardcoded one used
 # to live in this file and was the only reason the release DLL had libvorbis while the development tree did not.
 add_subdirectory("${FEFW}/runtime" runtime)
+
+# A Linux runtime whose SDL3 was configured without libudev or libusb has no HIDAPI backend at all: controllers
+# (Steam Controller, DualSense, Switch Pro, ...) are then never enumerated and the game sits on its first screen.
+if(NOT WIN32 AND NOT HAVE_LIBUDEV_HEADER AND NOT HAVE_LIBUSB_H)
+    message(FATAL_ERROR
+        "SDL3 has neither libudev nor libusb headers: gamepads would not be discovered on Linux.\n"
+        "  Install libudev-dev and libusb-1.0-0-dev (see docs/ENVIRONMENT.md, Linux host packages) and configure again.")
+endif()
 
 # A release runtime without libvorbis is not a silent-sound problem: the film's audio track never advances, never
 # reports end of stream, and the player's AllTracksEndOfStream therefore never completes - the scene forces its
@@ -157,8 +180,10 @@ add_library(xc3_rt SHARED
     "${XC3_ROOT}/xc3/src/xc3_combat_buttons.cpp"
     "${XC3_ROOT}/xc3/src/xc3_save_date.cpp"
     "${XC3_ROOT}/xc3/src/x2_opus301.cpp"
-    "${XC3_ROOT}/xc3/src/x2_audio301.cpp"
-    src/xc3_rt.def)
+    "${XC3_ROOT}/xc3/src/x2_audio301.cpp")
+if(WIN32)
+    target_sources(xc3_rt PRIVATE src/xc3_rt.def)
+endif()
 target_include_directories(xc3_rt PRIVATE
     "${NXRT_RECOMP_INCLUDE}"
     "${FEFW}/runtime/include"
@@ -169,20 +194,54 @@ target_include_directories(xc3_rt PRIVATE
     "${GFX}/_deps/volk-src"
     "${GFX}/_deps/vulkan_headers-src/include"
     "${GFX}/_deps/vma-src/include"
-    "${GFX}/_deps/sdl3-src/include")
+    "${GFX}/_deps/sdl3-src/include"
+    # Linux builds fetch the pinned sources into the configured build tree instead of the Windows dev tree.
+    "${CMAKE_BINARY_DIR}/_deps/volk-src"
+    "${CMAKE_BINARY_DIR}/_deps/vulkan_headers-src/include"
+    "${CMAKE_BINARY_DIR}/_deps/vma-src/include"
+    "${CMAKE_BINARY_DIR}/_deps/sdl3-src/include")
 target_compile_definitions(xc3_rt PRIVATE XC2_RT_DLL=1 XC2_MODULES_7=1 XC2_BUILD_STAMP="${XC2_BUILD_STAMP}")
 # libvorbis reaches the DLL through nxrt: runtime/cmake/media_deps.cmake links it PUBLIC, and nxrt is linked below.
 
-target_link_libraries(xc3_rt PRIVATE
-    nxrt_game_xc3ns2_core nxrt_gfx nxrt
-    kernel32 user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32 dinput8 psapi)
+target_link_libraries(xc3_rt PRIVATE nxrt_game_xc3ns2_core nxrt_gfx nxrt)
+if(WIN32)
+    target_link_libraries(xc3_rt PRIVATE
+        kernel32 user32 gdi32 winmm imm32 ole32 oleaut32 version uuid advapi32 setupapi shell32 dinput8 psapi)
+endif()
 # /PDBALTPATH:%_PDB% records only the PDB's file name in the DLL, not the build folder it was written to.
 # /HIGHENTROPYVA:NO keeps the guest ranges at 0x71_0000_0000 free, which is what the runtime needs to map the game's
 # address space.
-target_link_options(xc3_rt PRIVATE /HIGHENTROPYVA:NO /DEBUG "/PDB:${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.pdb" "/PDBALTPATH:%_PDB%" "/MAP:${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.map")
+if(WIN32)
+    target_link_options(xc3_rt PRIVATE /HIGHENTROPYVA:NO /DEBUG "/PDB:${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.pdb" "/PDBALTPATH:%_PDB%" "/MAP:${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.map")
+else()
+    # The def file's exported symbols force their archive members into the link on Windows; the version script alone
+    # does not, so each exported entry point is named as an undefined root here.
+    set(_xc3_exports
+        xc3_rt_main xc3_rt_build_stamp xc3_rt_set_modules call_indirect host_import guest_trap guest_unimpl guest_svc guest_mrs guest_msr
+        nx_site_inline nx_site_midhook nx_hook_entry stx_diag nx_catch_call)
+    set(_xc3_export_flags "")
+    foreach(_sym IN LISTS _xc3_exports)
+        list(APPEND _xc3_export_flags "-Wl,--undefined=${_sym}")
+    endforeach()
+    # Static C++/GCC runtime when the compiler can find those archives (Ubuntu/Debian toolchains ship them),
+    # so the shipped runtime does not depend on the host's libstdc++ version; development toolchains without
+    # the static archive fall back to the shared library.
+    option(XC3_STATIC_CXX "Link libstdc++/libgcc statically into libxc3_rt.so when the archives exist" ON)
+    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" -print-file-name=libstdc++.a
+                    OUTPUT_VARIABLE _cxx_static OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(XC3_STATIC_CXX AND _cxx_static AND EXISTS "${_cxx_static}")
+        list(APPEND _xc3_export_flags "-static-libstdc++" "-static-libgcc")
+    endif()
+    target_link_options(xc3_rt PRIVATE
+        "-Wl,-soname,libxc3_rt.so"
+        "-Wl,--version-script=${CMAKE_CURRENT_SOURCE_DIR}/src/xc3_rt_linux.map"
+        "-Wl,-Map=${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.map"
+        "-Wl,-rpath,$ORIGIN"
+        ${_xc3_export_flags})
+endif()
 # A local diagnostic build (not shipped): keep a PDB so a freeze dump's xc3_rt.dll+0x... frames can be named with llvm-pdbutil.
 # A freeze report alone says which host function a stuck thread is in, which is otherwise guesswork.
 option(NXRT_DLL_SYMBOLS "Link xc3_rt.dll with a PDB for the crash dump's offsets" OFF)
-if(NXRT_DLL_SYMBOLS)
+if(NXRT_DLL_SYMBOLS AND WIN32)
     target_link_options(xc3_rt PRIVATE /DEBUG "/PDB:${CMAKE_CURRENT_BINARY_DIR}/xc3_rt.pdb")
 endif()

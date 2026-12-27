@@ -1,0 +1,48 @@
+#!/bin/sh
+# Aionios Native AppImage entry point (ADR 0002). Sets the bundled library/tool paths and starts either the Tauri
+# launcher (usr/bin/Aionios) or, when the launcher is not part of the image, the setup engine CLI:
+#   Aionios-Native-...AppImage <prepare|play|shaders|status|...> [options]
+set -eu
+APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
+ROOT="$APPDIR/usr/share/aionios"
+export APPDIR
+export AIONIOS_ROOT="$ROOT"
+export LD_LIBRARY_PATH="$ROOT/runtime${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export PATH="$ROOT/tools:$ROOT/tools/python/bin:$PATH"
+export PYTHONHOME="$ROOT/tools/python"
+export PYTHONUTF8=1
+# The data folder (writable; the AppImage mount is read-only): $RECOMPLAUNCHER_DATA, else $XDG_DATA_HOME/aionios.
+: "${RECOMPLAUNCHER_DATA:=${XDG_DATA_HOME:-$HOME/.local/share}/aionios}"
+export RECOMPLAUNCHER_DATA
+PY="$ROOT/tools/python/bin/python3"
+# No arguments: start the Tauri launcher when the image carries it, else print the engine usage.
+if [ "$#" -lt 1 ]; then
+    if [ -x "$APPDIR/usr/bin/Aionios" ]; then
+        exec "$APPDIR/usr/bin/Aionios"
+    fi
+    echo "usage: $(basename "$0") <prepare|play|shaders|status|dlss|fsr|report|emit-env|load-report> [options]" >&2
+    echo "  example: $(basename "$0") prepare --game /path/to/game.nup --fetch-zig" >&2
+    exit 2
+fi
+case "$1" in
+    prepare|play|shaders|status|dlss|fsr|report|emit-env|load-report)
+        sub="$1"
+        shift
+        if [ "$sub" = "emit-env" ]; then
+            exec "$PY" "$ROOT/engine/xc3_setup.py" emit-env "$@"
+        fi
+        has_data=0
+        for a in "$@"; do
+            case "$a" in --data|--data=*) has_data=1 ;; esac
+        done
+        if [ "$has_data" = 1 ]; then
+            exec "$PY" "$ROOT/engine/xc3_setup.py" "$sub" --app "$ROOT" "$@"
+        fi
+        exec "$PY" "$ROOT/engine/xc3_setup.py" "$sub" --app "$ROOT" --data "$RECOMPLAUNCHER_DATA" "$@"
+        ;;
+esac
+if [ -x "$APPDIR/usr/bin/Aionios" ]; then
+    exec "$APPDIR/usr/bin/Aionios" "$@"
+fi
+echo "no launcher in this image and not an engine command: $1" >&2
+exit 2

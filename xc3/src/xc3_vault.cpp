@@ -287,7 +287,11 @@ void xc3_vault_config() {
     while (!save.empty() && (save.back() == '/' || save.back() == '\\')) save.pop_back();
     g_dir = save + "-vault";
     nxrt::config_set("fs", "save_dir", g_dir.c_str());
-    _putenv_s("NXRT_FS_SAVE_DIR", g_dir.c_str());    // the environment wins over the settings file: both must name it
+#ifdef _WIN32
+    _putenv_s("NXRT_FS_SAVE_DIR", g_dir.c_str());
+#else
+    ::setenv("NXRT_FS_SAVE_DIR", g_dir.c_str(), 1);
+#endif    // the environment wins over the settings file: both must name it
     NXLOG_I(kTag, "standalone Heroes' Vault: save folder %s", g_dir.c_str());
 }
 

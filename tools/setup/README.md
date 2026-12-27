@@ -1,8 +1,10 @@
 # tools/setup — the setup engine
 
 `xc3_setup.py` takes a player's `.nup` and an empty folder to a playable game. A release ships it as
-`engine/xc3_setup.py`, and the launcher (`launcher/`, `Aionios.exe`) is only its face: the window and
-RecompLauncher's `prepare` / `start` steps all run the same commands.
+`engine/xc3_setup.py`, and the launcher (`launcher/`, `Aionios.exe` on Windows or `Aionios` on Linux) is only its
+face: the window and RecompLauncher's `prepare` / `start` steps all run the same commands. The same engine runs on
+Linux: binary names are `bin/xc3_boot`, `bin/libxc3_rt.so` and `zig`, the pinned Zig archive is the `x86_64-linux`
+one, and a packaged AppImage defaults its data folder to `$XDG_DATA_HOME/aionios` (or `RECOMPLAUNCHER_DATA`).
 
 ```powershell
 python tools\setup\xc3_setup.py prepare --game D:\dumps\xc3.nup --data D:\Aionios\recompdata
@@ -15,9 +17,9 @@ python tools\setup\xc3_setup.py update-check --data D:\Aionios\recompdata  # is 
 python tools\setup\xc3_setup.py emit-env                                  # GAME_ENV, read by tools\run\play.ps1
 ```
 
-Zig is not part of a release. `prepare --fetch-zig` downloads the official Windows archive of the version named in
-`xc3_setup.py` (`ZIG_VERSION`) from ziglang.org into `<data>\cache\tools\zig-<version>`, and unpacks it only when its
-SHA-256 is the pinned one. Without the flag, and without a Zig, `prepare` stops and says so. A `tools\zig` folder
+Zig is not part of a release. `prepare --fetch-zig` downloads the official archive of the version named in
+`xc3_setup.py` (`ZIG_VERSION`) from ziglang.org into `<data>\cache\tools\zig-<version>` (the Windows archive on
+Windows, the `x86_64-linux` archive on Linux), and unpacks it only when its SHA-256 is the pinned one. Without the flag, and without a Zig, `prepare` stops and says so. A `tools\zig` folder
 inside the release, or `--zig`, is used instead when present.
 
 Inside a release the other tools are found next to it (`tools\python`, `tools\spirv_harness`,
@@ -43,7 +45,7 @@ and the game does not start on the old build.
 | extract | streams every file out of the `.nup`, checking its SHA-256 (about 32 GB) | `cache/game/{exefs,romfs,dlc/<id>/romfs}` |
 | lift | `python -m nxrecomp lift`, seven modules, `--game xc3ns2`, the sdk/rtld hook sites | `cache/build/lift` |
 | compile | Zig, one process per translation unit | `cache/build/obj` |
-| link | Zig: the stub + every object + `xc3_rt.lib`; the runtime DLLs go beside it | `bin/xc3_boot.exe` |
+| link | Zig: the stub + every object + `xc3_rt.lib` (on Linux `libxc3_rt.so` via `-l:libxc3_rt.so`); the runtime files go beside it | `bin/xc3_boot.exe` / `bin/xc3_boot` |
 | shaders | `tools/shader/cache` on `bf3.ard` and the four DLC archives | `cache/shaders/spirv` |
 | config | `nxrt.ini`, `save/`, `logs/` | `nxrt.ini` |
 | pipelines | adds the shipped list of shader combinations (`pipelines.seed`, `pipeline_seed.py`) to the player's own, then has the driver compile the shaders once | `pipeline_keys.bin`, `pipeline_cache.bin` |
