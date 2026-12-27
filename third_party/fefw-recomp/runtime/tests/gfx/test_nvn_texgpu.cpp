@@ -1386,6 +1386,18 @@ NXTEST(sparse_texture_segments) {
     CHECK(!texture_hash_virtual(plain, hp));
 }
 
+NXTEST(handheld_output_copy_requires_an_exact_image_match) {
+    constexpr VkExtent3D hd{1280, 720, 1}, full{1920, 1080, 1}, uhd{3840, 2160, 1};
+    constexpr auto rgba = VK_FORMAT_R8G8B8A8_UNORM;
+    CHECK(gpu::handheld_output_copy(full, full, rgba, rgba, 1080));
+    CHECK(!gpu::handheld_output_copy(full, full, rgba, rgba, 0));   // console sizes
+    CHECK(!gpu::handheld_output_copy(hd, full, rgba, rgba, 1080));
+    CHECK(!gpu::handheld_output_copy(full, uhd, rgba, rgba, 1080));
+    CHECK(!gpu::handheld_output_copy(full, full, rgba, rgba, 2160));
+    CHECK(!gpu::handheld_output_copy(full, full, rgba, VK_FORMAT_R8G8B8A8_SRGB, 1080));
+    CHECK(!gpu::handheld_output_copy({1280, 1080, 1}, {1280, 1080, 1}, rgba, rgba, 1080));
+}
+
 // Regression guards for #55 and #56: attachment scaling must never bloat intermediate 1080p-family targets past output
 // height (e.g. 1536x864 -> 4608x2592 at 4K or 3072x1728 at 1440p) and must downscale 3840x2160 targets even at 1080p.
 NXTEST(attachment_scale_xc2_targets) {
