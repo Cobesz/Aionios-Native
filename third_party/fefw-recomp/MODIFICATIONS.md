@@ -985,3 +985,5 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-27: `[gfx] robust_device`: where the driver cannot guard buffer accesses for single pipelines (VK_EXT_pipeline_robustness; AMD's drivers in players' logs), the
   whole device gets robust buffer access, which every driver has; `[nvn] robust_storage` (on) adds the storage buffers to the guard for single pipelines
   (vk_device.cpp, nvn_pipeline.cpp, nvn_gpl.cpp, gfx.h). Regenerated runtime/docs/CONFIG.md.
+- 2026-12-27: `[media] film_pace`: a film's pictures are finished between two of the moments at which the game looks for them, so that each stays for the same number of
+  frames (new film_pace.h, test_film_pace.cpp; video_codec.cpp/.h: `film_picture_taken`, called by the game module). Regenerated runtime/docs/CONFIG.md.

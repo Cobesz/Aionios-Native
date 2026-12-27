@@ -72,6 +72,7 @@ void xc3_cheats_install(uint64_t main_base);  // xc3_cheats.cpp
 void xc3_cheats_tick(Ctx* c);
 void xc3_leader_install(uint64_t main_base);   // xc3_leader.cpp
 void xc3_theater_install(uint64_t main_base);   // xc3_theater.cpp
+void xc3_film_install(uint64_t main_base);      // xc3_film.cpp
 void xc3_vault_walk_install(uint64_t main_base);   // xc3_vault_walk.cpp
 void xc3_chain_speed_install(uint64_t main_base);   // xc3_chain_speed.cpp
 void xc3_chain_speed_tick();
@@ -1818,6 +1819,7 @@ int main(int argc, char **argv) {
     xc3_hud_install(main_base);     // the HUD's parts at the player's size and place: [xc3] combat_ui_*, field_ui_*, hud_custom, hud_layout (xc3_hud.cpp)
     xc3_leader_install(main_base);  // [xc3] hero_leader: ZL with L or R also switches to the hero in the party (xc3_leader.cpp)
     xc3_theater_install(main_base); // [xc3] theater_outfits: an Event Theater outfit choice numbered as before the last outfit update (xc3_theater.cpp)
+    xc3_film_install(main_base);    // [media] film_pace: when the game has taken a film's picture (xc3_film.cpp)
     xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: the Arts of a Chain Attack at 2x or 4x while X is held, or always as fast as it goes (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
