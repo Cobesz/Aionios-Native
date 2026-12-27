@@ -14,7 +14,7 @@ const ui = {
 };
 
 let status = null;
-let running = null;      // 'prepare' | 'play' | 'dlss' | 'fsr' | null
+let running = null;      // 'prepare' | 'play' | 'dlss' | 'fsr' | 'update' | null
 let upscalerBefore = 'taau';   // what to go back to when the DLSS or FSR download fails
 let dlssFor = 'upscaler';      // the setting a running DLSS download is for: 'upscaler' or 'frame_gen'
 let lastError = '';
@@ -43,6 +43,8 @@ function setBusy(job) {
   ui.play.disabled = busy || !(status && status.engine && status.engine.built);
   ui.play.textContent = job === 'play' ? 'Playing…' : 'Play';
   ui.playVault.disabled = ui.play.disabled;
+  $('update-now').disabled = busy;
+  $('update-stop').hidden = job !== 'update';
 }
 
 async function refresh() {
@@ -68,6 +70,80 @@ async function refresh() {
   if (status.notice) ui.playState.textContent = status.notice;
   await loadSettings();
   await loadMods();
+}
+
+// ---- a newer version ---------------------------------------------------------------------------------------------
+let newer = null;        // the engine's answer when there is one
+
+async function lookForUpdate(asked) {
+  const b = $('check-updates');
+  b.disabled = true;
+  try {
+    const found = await invoke('check_update');
+    newer = found.newer ? found : null;
+    if (asked && !newer) toast(`v${found.current} is the latest version.`);
+  } catch (e) {
+    if (asked) toast(String(e), true);     // at the start it stays quiet: the PC may be offline
+  } finally {
+    b.disabled = false;
+  }
+  showUpdate();
+}
+
+function showUpdate() {
+  $('update').hidden = !newer;
+  if (!newer) return;
+  const own = !status.recomplauncher && !!newer.size;
+  $('update-title').textContent = `Version ${newer.latest} is available`;
+  $('update-text').textContent = `You have ${newer.current}. ` + (status.recomplauncher
+    ? 'RecompLauncher installed this copy: update it there.'
+    : own
+      ? `Update now downloads it (${Math.round(newer.size / 1e6)} MB), restarts this window and builds what changed. Your saves, settings and mods stay as they are.`
+      : 'It has to be downloaded from its page.');
+  $('update-now').hidden = !own;
+}
+
+function updateProgress(line) {
+  const m = /^progress\s+([0-9.]+)\s*(.*)$/.exec(line);
+  if (m) {
+    $('update-fill').style.width = (parseFloat(m[1]) * 100).toFixed(1) + '%';
+    $('update-progress').textContent = m[2];
+  }
+  const e = /^error:\s*(.*)$/.exec(line);
+  if (e) lastError = e[1];
+}
+
+let stopped = false;
+$('check-updates').addEventListener('click', () => lookForUpdate(true));
+$('update-page').addEventListener('click', () => invoke('open_release_page', { version: newer.latest }).catch((e) => toast(String(e), true)));
+$('update-stop').addEventListener('click', () => { stopped = true; invoke('cancel'); });
+$('update-now').addEventListener('click', async () => {
+  lastError = '';
+  stopped = false;
+  try {
+    await invoke('get_update');
+    $('update-bar').hidden = false;
+    updateProgress('progress 0 Starting…');
+    setBusy('update');
+  } catch (e) {
+    toast(String(e), true);
+  }
+});
+
+async function finishUpdate(code) {
+  let error = stopped ? 'The update was stopped. Nothing was changed.' : code === 0 ? '' : lastError || 'The update could not be downloaded.';
+  if (!error) {
+    $('update-progress').textContent = 'Putting the new version in place…';
+    try {
+      await invoke('apply_update');       // ends this program and starts the new one
+      return true;
+    } catch (e) {
+      error = String(e);
+    }
+  }
+  $('update-bar').hidden = true;
+  $('update-progress').textContent = error;
+  return false;
 }
 
 // ---- settings, built from settings.json ------------------------------------------------------------------------
@@ -254,6 +330,8 @@ listen('engine-line', ({ payload }) => {
     if (w) { lastError = w[1]; ui.logBox.open = true; }
     const e = /^error:\s*(.*)$/.exec(line);
     if (e) lastError = e[1];
+  } else if (job === 'update') {
+    updateProgress(line);
   } else if (job === 'dlss' || job === 'fsr') {
     const m = /^progress\s+([0-9.]+)\s*(.*)$/.exec(line);
     if (m) $('settings-hint').textContent = m[2] + (parseFloat(m[1]) < 1 ? `  ·  ${(parseFloat(m[1]) * 100).toFixed(0)}%` : '');
@@ -288,6 +366,8 @@ listen('engine-done', async ({ payload }) => {
       await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore) === job ? 'taau' : upscalerBefore }).catch(() => {});
       toast(lastError || filesName[job] + ' could not be downloaded.', true);
     }
+  } else if (job === 'update') {
+    if (await finishUpdate(code)) return;
   } else if (job === 'play') {
     ui.playState.textContent = code === 0 ? '' : `The game ended with code ${code}. The log is in the Logs folder.`;
   }
@@ -411,4 +491,13 @@ for (const b of document.querySelectorAll('[data-open]')) {
 }
 
 buildSettings();
-refresh();
+refresh().then(async () => {
+  const eng = (status && status.engine) || {};
+  if (status.updated) {
+    toast(`Updated to v${status.version}.`);
+    // An update the player asked for goes on by itself: the game was built before, only what changed is built now.
+    if (eng.exe && !eng.built) await startPrepare(false);
+  }
+  const values = await invoke('get_settings');
+  if ((values.check_updates ?? '1') === '1') await lookForUpdate(false);
+});

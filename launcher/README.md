@@ -12,9 +12,14 @@
 - **Desktop shortcut** (`src-tauri/src/shortcut.rs`): **Create desktop shortcut**, or `Aionios.exe --make-shortcut [--to <folder>]`, makes one
   that runs `Aionios.exe --quick`. That starts the game without the window. The window opens instead when Shift is held, when the
   game or a mod's code has to be built first, or when the game ends with an error.
+- **Updates** (`src-tauri/src/update.rs`, `engine/self_update.py`): the engine asks GitHub for the latest release of the `repo` in
+  `recomplauncher.json`, downloads its zip, checks size and SHA-256 and unpacks it into `.aionios-update\new`. The launcher then moves each
+  file into place; the old ones wait in `.aionios-update\old` until all are in, and are put back when a file cannot be replaced or, at the
+  next start, when the update was cut off. It then starts the new `Aionios.exe`, which builds what changed. `--check-update` and `--update`
+  do the same without the window. A copy that RecompLauncher installed is left to it.
 
 Both modes run the same engine, `engine/xc3_setup.py`, with the bundled Python. The launcher ships no game files and
-only writes under its own folder (`recompdata` by default, or `RECOMPLAUNCHER_DATA` when RecompLauncher sets it).
+only writes under its own folder (an update replaces the release's files there; everything else goes to `recompdata`, or `RECOMPLAUNCHER_DATA` when RecompLauncher sets it).
 
 - Build: `pwsh tools\build\build-launcher.ps1` (needs Node, the MSVC Rust toolchain and the Visual Studio build
   tools). The exe is `src-tauri/target/release/Aionios.exe`. Do not ship an exe from a bare `cargo build`: it is a

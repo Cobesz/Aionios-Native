@@ -10,6 +10,7 @@
 //!   Aionios.exe --shaders                     translate the shaders the last run met for the first time
 //!   Aionios.exe --quick                       the desktop shortcut: the game, or the window when it is needed first
 //!   Aionios.exe --make-shortcut [--to <dir>]  make that shortcut on the desktop (or in <dir>)
+//!   Aionios.exe --check-update | --update     look for a newer release, or put it in place (no window)
 //!   any of them: --data <folder>              default: $RECOMPLAUNCHER_DATA, else <this folder>/recompdata
 //!
 //! Both front ends use the same data folder, so a build made in one is the build the other plays.
@@ -20,6 +21,7 @@ mod mods;
 mod saves;
 mod settings;
 mod shortcut;
+mod update;
 
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
@@ -115,6 +117,7 @@ fn run_cli(args: &[String]) -> ! {
         i += 1;
     }
     let p = Paths::new(data);
+    update::tidy(&p);
     if !p.python().is_file() || !p.engine().is_file() {
         println!("error: this folder is not a complete Aionios Native release (no tools/python or engine/)");
         std::process::exit(4);
@@ -197,6 +200,8 @@ struct AppState {
     job: Arc<Mutex<Option<Child>>>,
     /// What the start from the desktop shortcut has to say beside Play; shown once.
     notice: Mutex<String>,
+    /// This start follows an update the player asked for; said once.
+    updated: Mutex<bool>,
 }
 
 #[derive(Serialize, Clone)]
@@ -274,6 +279,8 @@ fn status(st: State<AppState>) -> serde_json::Value {
         "app": p.app, "data": p.data, "release_ok": p.python().is_file() && p.engine().is_file(),
         "version": env!("CARGO_PKG_VERSION"), "busy": st.job.lock().unwrap().is_some(),
         "notice": std::mem::take(&mut *st.notice.lock().unwrap()),
+        "updated": std::mem::take(&mut *st.updated.lock().unwrap()),
+        "recomplauncher": update::kept_by_recomplauncher(p),
     });
     if p.python().is_file() {
         let mut c = p.engine_cmd("status", &[]);
@@ -336,6 +343,42 @@ fn get_dlss(app: AppHandle, st: State<AppState>) -> Result<(), String> {
 #[tauri::command]
 fn get_fsr(app: AppHandle, st: State<AppState>) -> Result<(), String> {
     spawn_job(&app, &st, "fsr", "fsr", Vec::new())
+}
+
+/// Is there a newer release? Asks GitHub; not one of the jobs, so it holds nothing up.
+#[tauri::command]
+async fn check_update(st: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    update::check(&st.paths)
+}
+
+/// Downloads and checks the newer release; the page calls apply_update when that ended well.
+#[tauri::command]
+fn get_update(app: AppHandle, st: State<AppState>) -> Result<(), String> {
+    if update::kept_by_recomplauncher(&st.paths) {
+        return Err("RecompLauncher keeps this copy up to date".into());
+    }
+    spawn_job(&app, &st, "update", "update-fetch", Vec::new())
+}
+
+/// Puts the downloaded release in place and starts it instead of this program.
+#[tauri::command]
+async fn apply_update(app: AppHandle, st: State<'_, AppState>) -> Result<(), String> {
+    {
+        let job = st.job.lock().unwrap();
+        if job.is_some() {
+            return Err("something is already running".into());
+        }
+        update::apply(&st.paths)?;
+    }
+    update::start_again(&st.paths)?;
+    app.exit(0);
+    Ok(())
+}
+
+/// The release page of the latest version, in the player's browser.
+#[tauri::command]
+async fn open_release_page(st: State<'_, AppState>, version: String) -> Result<(), String> {
+    update::open_page(&st.paths, &version)
 }
 
 #[tauri::command]
@@ -535,6 +578,11 @@ fn main() {
         data = args.get(i + 1).map(PathBuf::from);
     }
     let paths = Paths::new(data);
+    update::tidy(&paths);
+    if args.iter().any(|a| a == "--check-update" || a == "--update") {
+        attach_parent_console();
+        std::process::exit(update::cli(&paths, args.iter().any(|a| a == "--update")));
+    }
     if args.iter().any(|a| a == "--make-shortcut") {
         attach_parent_console();
         let to = args.iter().position(|a| a == "--to").and_then(|i| args.get(i + 1)).map(PathBuf::from);
@@ -552,7 +600,8 @@ fn main() {
     }
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState { paths, job: Arc::new(Mutex::new(None)), notice: Mutex::new(notice) })
+        .manage(AppState { paths, job: Arc::new(Mutex::new(None)), notice: Mutex::new(notice),
+                           updated: Mutex::new(args.iter().any(|a| a == update::AFTER)) })
         .invoke_handler(tauri::generate_handler![
             status,
             pick_nup,
@@ -560,6 +609,10 @@ fn main() {
             play,
             get_dlss,
             get_fsr,
+            check_update,
+            get_update,
+            apply_update,
+            open_release_page,
             cancel,
             open_folder,
             get_settings,

@@ -21,6 +21,13 @@ On your own
    If you close it, the next Build continues where it stopped.
 4. Press Play. In game, F1 opens the overlay (window size, HDR, controls).
 
+Updating
+--------
+The launcher looks for a newer release on GitHub when it opens, and "Update now" installs it: it downloads the release,
+checks it, restarts and builds what changed. Your saves, settings and mods stay as they are. "Look for updates" in the
+settings switches the check off. By hand: unpack the new release over this folder. RecompLauncher updates the copies it
+installed itself.
+
 The .nup is only needed for the first build. A later release builds from the files unpacked in recompdata\cache\game,
 so you can move the .nup off this PC. Keep a copy: it is needed again if that folder is deleted.
 
@@ -54,6 +61,7 @@ Command line (what RecompLauncher uses)
   Aionios.exe --prepare --game=<file.nup> [--data <folder>]    build, printing progress lines
   Aionios.exe --play [--data <folder>]                          play without the launcher window
   Aionios.exe --shaders [--data <folder>]                       translate shaders met during the last run
+  Aionios.exe --update [--data <folder>]                        install the latest release, without the window
 
 Licences: see licenses\. Aionios Native is free software under the GNU GPL v3 or later.
 Not affiliated with Nintendo or Monolith Soft.

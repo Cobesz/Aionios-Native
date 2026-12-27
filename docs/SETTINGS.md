@@ -109,10 +109,12 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Button layout | `controls.ini` | `[pad] label_abxy` | `0` (Nintendo, by position: the right button confirms, B on an Xbox controller); `1` (Xbox, by label: A confirms) |
 | Buttons in combat (only for the Xbox layout) | `controls.ini` | `[pad] combat_by_position` | `0` (same as in menus); `1` (fights, Chain Attacks, shortcuts and Heroes' Vault by position, as on a Switch, menus by label) |
 | When the game starts | `launcher.ini` | `[launcher] minimize_on_play` | `1` (minimise the launcher) |
+| Look for updates | `launcher.ini` | `[launcher] check_updates` | `1` (each time the launcher opens); `0` (only with **Check for updates**). It asks GitHub for the latest release and sends nothing about you or your PC |
 | Heroes' Vault (standalone) (advanced) | `launcher.ini` | `[launcher] show_vault` | `0` (the button is hidden) |
 
 The launcher also has a command line for scripts and tests: `Aionios.exe --data <folder> --get-settings`,
-`--set id=value` (repeatable), `--import-save <folder>`, `--list-mods` and `--mod <folder>=on|off`.
+`--set id=value` (repeatable), `--import-save <folder>`, `--list-mods` and `--mod <folder>=on|off`. `Aionios.exe --check-update` prints
+what the latest release is, `--update` installs it.
 
 The Mods card writes `[mods] disabled` in `nxrt.ini`; the runtime's mod loader reads it and logs what each mod replaced.
 

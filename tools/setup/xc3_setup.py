@@ -1579,6 +1579,39 @@ def cmd_fsr(a):
     return EXIT_OK if ensure_fsr(L, r) else EXIT_FAIL
 
 
+def update_tool():
+    """self_update.py beside this file, by its path: the packaged Python does not look in the script's own folder."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("self_update", Path(__file__).with_name("self_update.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+def cmd_update_check(a):
+    """One JSON object: is there a newer release? {"error": ...} when that could not be found out."""
+    self_update = update_tool()
+    try:
+        out = self_update.check(Layout(a).app)
+    except self_update.UpdateError as e:
+        out = {"error": str(e)}
+    print(json.dumps(out))
+    return EXIT_FAIL if "error" in out else EXIT_OK
+
+
+def cmd_update_fetch(a):
+    """Gets a newer release ready in <app>/.aionios-update; the launcher puts it in place afterwards."""
+    self_update = update_tool()
+    L = Layout(a)
+    r = Reporter(L.logs / "setup.log")
+    try:
+        version = self_update.fetch(L.app, r.raw_progress)
+    except self_update.UpdateError as e:
+        return r.fail(str(e))
+    r.raw_progress(1.0, "Version %s is ready" % version if version else "This is the latest version")
+    return EXIT_OK
+
+
 IRIS_LIMIT = 16 * 1024 * 1024
 
 
@@ -2108,6 +2141,10 @@ def main(argv=None):
     common(p)
     p = sub.add_parser("fsr", help="download AMD's FSR DLLs (from AMD's own repository) into the data folder")
     common(p)
+    p = sub.add_parser("update-check", help="ask GitHub whether there is a newer release")
+    common(p)
+    p = sub.add_parser("update-fetch", help="download and check a newer release; the launcher puts it in place")
+    common(p)
     p = sub.add_parser("report", help="pack saves, settings, logs and F8 marks into one zip for a bug report")
     common(p)
     p.add_argument("--out", help="the zip to write (default: <data>/reports/Aionios-report-<time>.zip)")
@@ -2120,7 +2157,8 @@ def main(argv=None):
     # RecompLauncher passes --game={input:game} as one argument; argparse already accepts that form.
     a = ap.parse_args(argv)
     return {"install-iris": cmd_install_iris, "prepare": cmd_prepare, "play": cmd_play, "shaders": cmd_shaders, "status": cmd_status,
-            "dlss": cmd_dlss, "fsr": cmd_fsr, "emit-env": cmd_emit_env, "report": cmd_report, "load-report": cmd_load_report}[a.cmd](a)
+            "dlss": cmd_dlss, "fsr": cmd_fsr, "emit-env": cmd_emit_env, "report": cmd_report, "load-report": cmd_load_report,
+            "update-check": cmd_update_check, "update-fetch": cmd_update_fetch}[a.cmd](a)
 
 
 if __name__ == "__main__":

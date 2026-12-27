@@ -64,6 +64,8 @@ button {
 button:hover:not(:disabled) { filter: brightness(1.2); }
 button:active:not(:disabled) { transform: translateY(1px); }
 button:disabled { opacity: 0.45; cursor: default; }
+button.small { padding: 4px 12px; font-size: 12px; }
+.card.update { border-color: var(--gold); }
 button.primary {
   border: none; color: #0b1220; font-weight: 600;
   background: linear-gradient(135deg, var(--blue), #7cc4ff);

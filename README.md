@@ -67,8 +67,11 @@ especially your saves and screenshots.
 Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
 and press **Play**. It runs the same setup.
 
-Your saves live in `recompdata\save` and logs in `recompdata\logs`. When updating, extract the new release over
-the existing install. The next launch rebuilds what changed. The `.nup` is only needed for the first build: updates
+Your saves live in `recompdata\save` and logs in `recompdata\logs`.
+
+**Updating:** the launcher looks for a newer release when it opens and shows **Update now**: it downloads the release from this page's
+GitHub releases, checks it, restarts and builds what changed. You can also extract a new release over the existing install by hand; the next
+launch rebuilds what changed. RecompLauncher updates the copies it installed itself. The `.nup` is only needed for the first build: updates
 use the files unpacked in `recompdata\cache\game`, so you can move it off this PC (keep a copy of it). See the [package guide](tools/build/PACKAGE-README.txt)
 for more details.
 
@@ -98,6 +101,7 @@ for more details.
 
 ### Launcher, saves and mods
 
+- Update from the launcher: it says when there is a newer release and installs it with one press (**Look for updates** in the settings switches the check at the start off).
 - Play as the hero travelling with your party, in the field and in battle, also in Future Redeemed (**Play as heroes**, off by
   default).
 - Play the Event Theater's scenes one after the other, to the end of a chapter or of the whole list (**Event Theater in sequence**).

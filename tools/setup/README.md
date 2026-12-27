@@ -11,6 +11,7 @@ python tools\setup\xc3_setup.py shaders --data D:\Aionios\recompdata      # what
 python tools\setup\xc3_setup.py status  --data D:\Aionios\recompdata      # one JSON object
 python tools\setup\xc3_setup.py dlss    --data D:\Aionios\recompdata      # fetch NVIDIA's DLSS DLLs (see below)
 python tools\setup\xc3_setup.py fsr     --data D:\Aionios\recompdata      # fetch AMD's FSR DLLs (see below)
+python tools\setup\xc3_setup.py update-check --data D:\Aionios\recompdata  # is there a newer release? one JSON object (update-fetch gets it)
 python tools\setup\xc3_setup.py emit-env                                  # GAME_ENV, read by tools\run\play.ps1
 ```
 

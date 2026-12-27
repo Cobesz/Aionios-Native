@@ -16,10 +16,25 @@
           <p class="sub">Xenoblade Chronicles 3 &mdash; Nintendo Switch 2 Edition, recompiled for PC</p>
         </div>
       </div>
-      <span id="version" class="pill"></span>
+      <div class="row">
+        <button id="check-updates" class="ghost small">Check for updates</button>
+        <span id="version" class="pill"></span>
+      </div>
     </header>
 
     <main>
+      <section class="card update" id="update" hidden>
+        <h2 id="update-title"></h2>
+        <p class="hint" id="update-text"></p>
+        <div class="row">
+          <button id="update-now" class="primary">Update now</button>
+          <button id="update-stop" class="ghost danger" hidden>Stop</button>
+          <button id="update-page" class="ghost">What's new</button>
+        </div>
+        <div class="bar" id="update-bar" hidden><div id="update-fill"></div></div>
+        <div id="update-progress" class="progress-text"></div>
+      </section>
+
       <section class="card" id="setup">
         <h2><span class="step">1</span> Set up from your copy</h2>
         <p class="hint">Choose the <b>.nup</b> of your own Xenoblade Chronicles 3 &ndash; Nintendo Switch 2 Edition (version 3.0.0).

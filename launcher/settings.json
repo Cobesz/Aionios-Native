@@ -1127,6 +1127,14 @@
       ]
     },
     {
+      "id": "check_updates", "label": "Look for updates", "group": "Launcher", "in": "launcher", "key": "launcher/check_updates", "default": "1",
+      "help": "Asks GitHub whether there is a newer version. Nothing is downloaded or changed until you press Update now, and nothing about you or your PC is sent.",
+      "choices": [
+        { "value": "1", "label": "When the launcher opens" },
+        { "value": "0", "label": "Only when I press the button" }
+      ]
+    },
+    {
       "id": "show_vault", "label": "Heroes' Vault (standalone)", "group": "Launcher", "in": "launcher", "key": "launcher/show_vault", "default": "0", "advanced": true,
       "help": "Shows a second button beside Play that starts the Heroes' Vault on its own, with its own save. Your main game save is not read or changed.",
       "choices": [
