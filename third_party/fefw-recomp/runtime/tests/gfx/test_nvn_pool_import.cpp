@@ -22,6 +22,10 @@
 #include "nvn_gpu_internal.h"
 #include "nvn_pool_policy.h"
 #include "nxrt/gfx.h"
+#include "nxrt/abi.h"
+#include "nxrt/kernel.h"
+#include "nxrt/memory.h"
+#include "nxrt/svc.h"
 #include "test_framework.h"
 
 NXTEST_GROUP(gfx_nvn_pool_import)
@@ -199,6 +203,60 @@ NXTEST(flush_deferred_destroys_drains_chained_closures_and_is_noop_off_render_th
     CHECK_EQ(stage1.load(), 1);
     CHECK_EQ(stage2.load(), 1);
     teardown(r);
+}
+
+NXTEST(physical_unmap_waits_for_vulkan_pool_destruction) {
+    namespace mem = nxrt::mem;
+    Rig r;
+    REQUIRE(bring_up(r));
+    if (!r.dev->features().external_memory_host) {
+        teardown(r);
+        nxtest::skip("VK_EXT_external_memory_host is not available on this GPU");
+        return;
+    }
+    if (!mem::init()) {
+        teardown(r);
+        CHECK(false);
+        return;
+    }
+    nxrt::svc_init();
+    const uint64_t addr = mem::alias_base() + 0x4000000;
+    constexpr uint64_t bytes = 64 * 1024;
+    auto call = [&](uint32_t op) {
+        ::Ctx c{};
+        c.x[0] = addr;
+        c.x[1] = bytes;
+        nxrt::svc_dispatch(&c, op);
+        return static_cast<uint32_t>(c.x[0]);
+    };
+    for (int iter = 0; iter < 2; ++iter) {
+        if (call(0x2C) != 0) {
+            CHECK(false);
+            break;
+        }
+        Ref<MemoryPool> p(new MemoryPool());
+        p->base = reinterpret_cast<uint8_t*>(addr);
+        p->gpu_base = addr;
+        p->size = bytes;
+        p->flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+        pool_register(p.get());
+        if (iter) gpu::prefetch_pool(p.get());
+        gpu::BufRef resolved;
+        gpu::run_on_render_thread([&] { resolved = gpu::resolve_buffer(addr, bytes); });
+        CHECK(resolved.ok);
+        // A live pool cannot be unmapped even after every draw has completed.
+        const auto rc = call(0x2D);
+        CHECK_EQ(rc, nxrt::kernel::kInvalidMemoryState);
+        CHECK(mem::is_mapped(addr, bytes));
+        pool_unregister(p.get());
+        p->dead.store(true);
+        p = nullptr;
+        // There is no intervening frame to retire the queued Vulkan objects.
+        CHECK_EQ(call(0x2D), 0u);
+        CHECK(!mem::is_mapped(addr, bytes));
+    }
+    teardown(r);
+    mem::shutdown();
 }
 
 NXTEST(same_host_va_pool_reimport_succeeds_without_dummy_fallback) {

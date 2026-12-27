@@ -6,6 +6,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -67,6 +68,12 @@ bool host_range_is_free(uint64_t addr, uint64_t size);                   // nobo
 // Reserves exactly [addr, addr + size), read-write once committed. False when a part of it is taken, or when it crosses an edge of the window.
 bool host_reserve_at(uint64_t addr, uint64_t size, bool write_watch);
 bool host_release_at(uint64_t addr, uint64_t size);                      // a whole reservation made by host_reserve_at
+
+// Keep MapPhysicalMemory pages mapped until the last copy of the import is dropped.
+// Unmap asks the importer to finish deferred destruction outside the kernel memory lock.
+struct PhysicalImport;
+using DrainImports = void (*)(uint64_t addr, uint64_t size);
+std::shared_ptr<PhysicalImport> hold_physical_import(uint64_t addr, uint64_t size, DrainImports drain);
 
 // ---- heap section ---------------------------------------------------------------------------------------------------
 // One pagefile-backed section (SEC_RESERVE, nothing is charged until committed) with a primary view at kHeapBase. Under Wine

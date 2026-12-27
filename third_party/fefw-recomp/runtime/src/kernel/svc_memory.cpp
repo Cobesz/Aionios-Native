@@ -30,6 +30,10 @@
 #include "nxrt/svc.h"
 
 namespace nxrt {
+struct mem::PhysicalImport {
+    ~PhysicalImport();
+};
+
 namespace {
 
 constexpr const char* kTag = "svc";
@@ -875,6 +879,22 @@ void map_physical_memory(::Ctx* c) {
     svc_ret(c, kernel::kOk);
 }
 
+// Direct host imports share the original pages. Even a completed submission doesn't make it
+// legal to release those pages before vkFreeMemory. Each registration covers one pool, and
+// distinct pools can overlap. The same lock guards registration, the check and the unmap.
+struct ImportRange {
+    mem::PhysicalImport* owner;
+    uint64_t base, end;
+    mem::DrainImports drain;
+};
+std::vector<ImportRange> g_imports;
+
+mem::DrainImports overlapping_import(uint64_t addr, uint64_t end) {
+    for (const auto& i : g_imports)
+        if (i.base < end && addr < i.end) return i.drain;
+    return nullptr;
+}
+
 void unmap_physical_memory(::Ctx* c) {
     const uint64_t addr = reg(c, 0), size = reg(c, 1);
     if (addr & kPageMask) {
@@ -885,11 +905,22 @@ void unmap_physical_memory(::Ctx* c) {
         fail(c, "UnmapPhysicalMemory", kernel::kInvalidSize, addr, size, 0);
         return;
     }
-    std::lock_guard lk(g_mu);
+    std::unique_lock lk(g_mu);
     const uint64_t end = addr + size;
     if (end < addr || !in_map_region(addr, size)) {
         fail(c, "UnmapPhysicalMemory (outside the map region)", kernel::kInvalidMemoryState, addr, size, 0);
         return;
+    }
+    // A pool can in turn defer individual chunks for one more retirement pass.
+    // Recheck under the lock before touching either the VM map or the host pages.
+    for (int pass = 0; auto drain = overlapping_import(addr, end); ++pass) {
+        if (pass == 2) {
+            fail(c, "UnmapPhysicalMemory (memory still imported)", kernel::kInvalidMemoryState, addr, size, 0);
+            return;
+        }
+        lk.unlock();
+        drain(addr, size);
+        lk.lock();
     }
     // check first: each page of the range is mapped physical memory or free
     for (uint64_t g = addr & ~(kGranule - 1); g < end; g += kGranule) {
@@ -956,6 +987,22 @@ void flush_data_cache(::Ctx* c) {
 }
 
 }  // namespace
+
+std::shared_ptr<mem::PhysicalImport> mem::hold_physical_import(uint64_t addr, uint64_t size, DrainImports drain) {
+    if (!size || addr + size < addr || !drain) return {};
+    std::shared_ptr<PhysicalImport> hold;
+    std::lock_guard lk(g_mu);
+    auto it = g_phys.lower_bound(addr & ~(kGranule - 1));
+    if (it == g_phys.end() || it->first >= addr + size) return {};
+    hold = std::make_shared<PhysicalImport>();
+    g_imports.push_back({hold.get(), addr, addr + size, drain});
+    return hold;
+}
+
+mem::PhysicalImport::~PhysicalImport() {
+    std::lock_guard lk(g_mu);
+    std::erase_if(g_imports, [this](const auto& i) { return i.owner == this; });
+}
 
 uint64_t svc_current_heap_size() {
     std::lock_guard lk(g_mu);
