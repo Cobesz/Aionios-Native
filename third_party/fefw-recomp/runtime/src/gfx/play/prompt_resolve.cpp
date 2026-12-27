@@ -126,7 +126,7 @@ bool input_for_act(const Settings& s, Ctx ctx, Act act, InputId* out) {
                 for (const Binding& bd : s.bindings) {
                     if (bd.act != act || !binding_applies(s, bd, c)) continue;
                     if (layer == 0 ? bd.ctx != c : bd.ctx == c) continue;
-                    if (pass == 0 && bd.in.kind != InKind::Key) continue;
+                    if (bd.in.kind == InKind::Pad || (pass == 0 && bd.in.kind != InKind::Key)) continue;   // a badge for a key or the mouse
                     *out = bd.in;
                     return true;
                 }
@@ -200,7 +200,7 @@ bool input_for_button(const Settings& s, Ctx ctx, Btn b, InputId* out, LabelPref
             for (Act a : cands)
                 for (int layer = 0; layer < 2; ++layer)   // a binding of this context beats an all one (see input_for_act)
                     for (const Binding& bd : s.bindings) {
-                        if (bd.act != a || !binding_applies(s, bd, c)) continue;
+                        if (bd.act != a || bd.in.kind == InKind::Pad || !binding_applies(s, bd, c)) continue;
                         if (layer == 0 ? bd.ctx != c : bd.ctx == c) continue;
                         const bool key = bd.in.kind == InKind::Key;
                         const bool digit = key && bd.in.code >= SDL_SCANCODE_1 && bd.in.code <= SDL_SCANCODE_9;

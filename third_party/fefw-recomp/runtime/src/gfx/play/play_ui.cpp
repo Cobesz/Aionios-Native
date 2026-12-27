@@ -239,6 +239,9 @@ std::string pretty_input(const InputId& id) {
         }
     }
     if (id.kind == InKind::Wheel) return id.code > 0 ? tr("滚轮上", "Wheel up") : tr("滚轮下", "Wheel down");
+    if (id.kind == InKind::Pad)
+        for (const PadInput& pad : kPadInputs)
+            if (pad.code == id.code) return pad.label;
     return input_name(id);
 }
 float px(float v) { return v * ImGui::GetFontSize() / 18.0f; }
@@ -337,7 +340,7 @@ void set_fps_live(UiHost& host, const FpsSettings& f) {
 void poll_capture(UiHost& host, Page& p) {
     InputId id;
     if (host.capture_result(&id)) {
-        const std::string name = input_name(id);
+        const std::string name = pretty_input(id);
         const bool reserved = host.reserved_key(id);
         if (p.fps_capture) {
             if (reserved) {
@@ -1269,9 +1272,6 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
             }
             ImGui::TextDisabled("%s", line);
         }
-        // A hint, not a gate: native 4K plus the capture's copies is what runs out of video memory first on small cards.
-        if (g3d.res_preset == 0 && render_output_height() >= 2160 && nvn::mirror_device_vram() < (10ull << 30)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, kGold);
         static constexpr const char* kSceneScale[] = {"true", "false"};
         static constexpr const char* kSceneScaleZh[] = {"开启", "关闭（始终全尺寸）"};
         static constexpr const char* kSceneScaleEn[] = {"On", "Off (always full size)"};
@@ -1282,6 +1282,9 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
                         "until it has caught up. Off keeps the scene at its full size: a sharper and steadier picture, but fewer frames a second "
                         "where the card is the limit. Applies at once.",
                         "xc3", "scene_scaling", "true", kSceneScale, kSceneScaleZh, kSceneScaleEn, 2, false);
+        // A hint, not a gate: native 4K plus the capture's copies is what runs out of video memory first on small cards.
+        if (g3d.res_preset == 0 && render_output_height() >= 2160 && nvn::mirror_device_vram() < (10ull << 30)) {
+            ImGui::PushStyleColor(ImGuiCol_Text, kGold);
             ImGui::TextWrapped("%s", tr("注意：这台显卡的显存不到 10 GB，4K 会与 mirror capture 的拷贝（约 2–3.5 GiB）叠加，"
                                         "附加内容场景最容易撑不住；较低的档位更稳。",
                                         "This card has under 10 GB of video memory: a 4K scene stacks with the mirror capture's copies "
@@ -1858,7 +1861,8 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
         set_notice(p, tr("按键已恢复默认，点「应用并保存」生效", "Keys back to the factory set; Apply & Save to keep it"), false);
     }
     {
-        static const Act kOrder[] = {
+        static const std::vector<Act> kOrder = [] {
+            std::vector<Act> v = {
             Act::MoveForward, Act::MoveBack, Act::MoveLeft, Act::MoveRight,
             Act::LookUp, Act::LookDown, Act::LookLeft, Act::LookRight,
             Act::BtnA, Act::BtnB, Act::BtnX, Act::BtnY,
@@ -1866,7 +1870,11 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             Act::DpadUp, Act::DpadDown, Act::DpadLeft, Act::DpadRight,
             Act::BtnPlus, Act::BtnMinus, Act::BtnLStick, Act::BtnRStick,
             Act::SetA1, Act::SetA2, Act::SetA3, Act::SetA4,
-        };
+            };
+            for (int a = static_cast<int>(kFirstPage); a <= static_cast<int>(kLastPage); ++a) v.push_back(static_cast<Act>(a));
+            return v;
+        }();
+        auto is_page = [](Act a) { return a >= kFirstPage && a <= kLastPage; };
         auto is_game_labeled = [](Act a) {
             const GameVocabulary* v = game_vocabulary();
             if (!v || !v->labels) return false;
@@ -1877,8 +1885,19 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
         int shown = 0;
         int erase_at = -1;
         for (Act a : kOrder) {
-            if ((a == Act::SetA1 || a == Act::SetA2 || a == Act::SetA3 || a == Act::SetA4) && !is_game_labeled(a))
+            if ((a == Act::SetA1 || a == Act::SetA2 || a == Act::SetA3 || a == Act::SetA4 || is_page(a)) && !is_game_labeled(a))
                 continue;
+            if (a == kFirstPage) {
+                ImGui::Spacing();
+                ImGui::TextUnformatted(tr("快捷键：直接打开页面", "Shortcuts: straight to a page"));
+                ImGui::PushStyleColor(ImGuiCol_Text, kDimText);
+                ImGui::TextWrapped("%s", tr("按一下即可执行按住 ZL 时的快捷菜单中的操作，无需先打开该菜单。点 + 后按键盘按键、鼠标按键或手柄的额外按键（背键、M 键、触摸板、摇杆按下、View / -）。"
+                                            "标准按键绑定后不再执行原来的功能。",
+                                            "One press does what the shortcuts under ZL do, without opening them first. Click +, then press a key, a mouse button or a spare "
+                                            "button of the controller: a paddle, an M button, the touchpad, a stick click or View / -. A stick click or View / - then no longer "
+                                            "does what it did before."));
+                ImGui::PopStyleColor();
+            }
             std::vector<int> rows;
             for (int i = 0; i < static_cast<int>(p.edit.bindings.size()); ++i) {
                 const Binding& b = p.edit.bindings[static_cast<std::size_t>(i)];
@@ -2583,7 +2602,7 @@ void draw_settings_page(UiHost& host) {
     ImGui::SameLine(0.0f, px(16.0f));
     if (host.capturing()) {
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(kGold, "%s", tr("请按下要绑定的按键，按 Esc 取消...", "Press a key to bind, Esc to cancel..."));
+        ImGui::TextColored(kGold, "%s", tr("请按下要绑定的按键，按 Esc 取消...", "Press a key or a spare controller button, Esc to cancel..."));
     } else if (p.dirty) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(kOrange, "%s", tr("● 有未保存的修改（点「应用并保存」保存）", "● Unsaved changes (click Apply & Save)"));

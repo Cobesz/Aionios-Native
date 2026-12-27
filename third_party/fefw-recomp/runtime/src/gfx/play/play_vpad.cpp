@@ -66,6 +66,13 @@ constexpr ButtonId kButtons[] = {
     {"down", SDL_GAMEPAD_BUTTON_DPAD_DOWN},
     {"left", SDL_GAMEPAD_BUTTON_DPAD_LEFT},
     {"right", SDL_GAMEPAD_BUTTON_DPAD_RIGHT},
+    {"misc1", SDL_GAMEPAD_BUTTON_MISC1},
+    {"misc2", SDL_GAMEPAD_BUTTON_MISC2},
+    {"misc3", SDL_GAMEPAD_BUTTON_MISC3},
+    {"paddle1", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1},
+    {"paddle2", SDL_GAMEPAD_BUTTON_LEFT_PADDLE1},
+    {"paddle3", SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2},
+    {"paddle4", SDL_GAMEPAD_BUTTON_LEFT_PADDLE2},
 };
 
 const SDL_VirtualJoystickSensorDesc kSensors[2] = {

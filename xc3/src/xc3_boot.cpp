@@ -91,6 +91,7 @@ void xc3_save_date_install();                 // xc3_save_date.cpp
 
 #include "xc3ns2/xc3ns2_game.h"
 #include "xc3_modules.h"
+#include "xc3_shortcuts.h"
 
 #include "play_types.h"
 
@@ -253,6 +254,29 @@ static const nxrt::play::GameActLabel kXc2Labels[] = {
     {nxrt::play::Act::DpadDown, "D-pad down", "Buttons"},
     {nxrt::play::Act::DpadLeft, "D-pad left", "Buttons"},
     {nxrt::play::Act::DpadRight, "D-pad right", "Buttons"},
+    {nxrt::play::Act::OpenCharacters, "Characters", "Shortcuts"},
+    {nxrt::play::Act::OpenHeroes, "Heroes", "Shortcuts"},
+    {nxrt::play::Act::OpenMap, "Map", "Shortcuts"},
+    {nxrt::play::Act::OpenAreaMap, "Area Map", "Shortcuts"},
+    {nxrt::play::Act::OpenAffinityChart, "Affinity Chart", "Shortcuts"},
+    {nxrt::play::Act::OpenQuests, "Quests", "Shortcuts"},
+    {nxrt::play::Act::ShowQuestRoute, "Show Quest Route", "Shortcuts"},
+    {nxrt::play::Act::OpenItems, "Items", "Shortcuts"},
+    {nxrt::play::Act::OpenPartySkills, "Party Skills", "Shortcuts"},
+    {nxrt::play::Act::OpenPartyFormation, "Party Formation", "Shortcuts"},
+    {nxrt::play::Act::OpenHeroRoster, "Hero Roster", "Shortcuts"},
+    {nxrt::play::Act::OpenTrainingDrills, "Training Drills", "Shortcuts"},
+    {nxrt::play::Act::OpenTips, "Tips", "Shortcuts"},
+    {nxrt::play::Act::OpenControlGuide, "Control Guide", "Shortcuts"},
+    {nxrt::play::Act::OpenSystem, "System", "Shortcuts"},
+    {nxrt::play::Act::OpenSave, "Save", "Shortcuts"},
+    {nxrt::play::Act::OpenChangeTime, "Change Time", "Shortcuts"},
+    {nxrt::play::Act::OpenOptions, "Options", "Shortcuts"},
+    {nxrt::play::Act::OpenAffinityGoals, "Affinity Goals (Future Redeemed)", "Shortcuts"},
+    {nxrt::play::Act::OpenUnity, "Unity (Future Redeemed)", "Shortcuts"},
+    {nxrt::play::Act::OpenCollectopaedia, "Collectopaedia (Future Redeemed)", "Shortcuts"},
+    {nxrt::play::Act::OpenEnemypaedia, "Enemypaedia (Future Redeemed)", "Shortcuts"},
+    {nxrt::play::Act::OpenCommunity, "Community (Future Redeemed)", "Shortcuts"},
 };
 
 static const nxrt::play::GameVocabulary& xc2_vocabulary() {
@@ -537,6 +561,8 @@ void LiveInput::write_raw_frame() {
     }
 }
 
+static bool g_pad_bindings_held = false;    // a pad button with a binding is down: a pad works without the focus, so its bindings do
+
 void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     using namespace nxrt::hid;
     static const bool off = std::getenv("XC2_NO_INPUT") != nullptr;
@@ -604,7 +630,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
         NXLOG_I("input", "keyboard seen: window %p, foreground %p (%s)", static_cast<void *>(own), static_cast<void *>(fg),
                 focused ? "keys go to the game" : "the game does not have the focus: keys are ignored");
     }
-    if (focused && !menu_blocked) {
+    if ((focused || g_pad_bindings_held) && !menu_blocked) {
         // The keyboard and mouse buttons are not read here: play mode's binding engine owns them (kXc2SettingsText at the
         // top of this file, rebindable in the F1 page). PlaySource would merge the engine's output itself, but this source
         // replaces PlaySource on purpose (see the set_input_source call below), so ask the engine directly.
@@ -790,6 +816,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
     uint8_t phys_face = 0;   // physical face positions: bit0=south(Xbox A/Sw B), bit1=east(Xbox B/Sw A), bit2=west(Xbox X/Sw Y), bit3=north(Xbox Y/Sw X)
     uint32_t raw_buttons = 0;   // the SDL button mask as the pads report it (XC2_PAD_DEBUG)
     uint32_t raw_unmapped = 0;  // the device's own mask, before SDL's gamepad mapping
+    uint32_t pads_down = 0;     // every pad's buttons, in SDL's order
     if (nxrt::input::gamepad_count()) {
         // SDL hands a pad that went away and came back a NEW instance id (a power-save drop, a Bluetooth hiccup, the
         // window losing the foreground and getting it again: the log shows "gamepad 3 added ... removed ... gamepad 4
@@ -821,6 +848,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             // Otherwise the raw fallback would reintroduce the close press.
             const bool raw_mode = (raw.buttons == 0 && raw.raw_buttons != 0);
             const uint32_t m = combat::xc3::Runtime::game_buttons(list[i].id, raw.buttons);
+            pads_down |= m;
             raw_buttons |= raw_mode ? raw.raw_buttons : m;
             raw_unmapped |= raw.raw_buttons;
             const bool pad_active = (m != 0 || raw.raw_buttons != 0 ||
@@ -915,6 +943,13 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             pry = std::clamp(static_cast<int>(std::lround(static_cast<float>(pry) * pcfg.look_sens)), -32767, 32767);
             if (pcfg.invert_y) pry = -pry;
         }
+    }
+    {   // pad buttons bound in the F1 page do that instead of what they are
+        const uint32_t bound = nxrt::play::pad_bindings(pads_down, menu_blocked, nxrt::FrameLimiter::now_ns());
+        g_pad_bindings_held = bound != 0;
+        if (bound >> 4 & 1) pb &= ~btn(kBtnMinus);
+        if (bound >> 7 & 1) pb &= ~btn(kBtnStickL);
+        if (bound >> 8 & 1) pb &= ~btn(kBtnStickR);
     }
     // XC2_PAD_DEBUG: what the pads report BEFORE the mapping, logged when the raw button mask changes (and every 3 s while a
     // pad is deflected). A pad whose sticks move but whose mask stays 0 is an SDL-level problem (mapping/instance), not ours;
@@ -1790,6 +1825,7 @@ int main(int argc, char **argv) {
     xc3_music_install(main_base);   // [xc3] chain_attack_music, menu_music: play on instead of changing to that music; battle_music_*: other battle music (xc3_music.cpp)
     xc3_save_date_install();        // [xc3] save_dates: a save dated later than its file was written is read with the file's time (xc3_save_date.cpp)
     xc3::combat_buttons::install(main_base);    // [pad] combat_by_position: fights and shortcuts by position, menus by label (xc3_combat_buttons.cpp)
+    xc3::shortcuts::install(main_base);         // keys and spare pad buttons that open a page at once (F1 menu, Key bindings; xc3_shortcuts.cpp)
     xc3::quit_menu::install(main_base);         // [xc3] quit_in_menus: "Return to Desktop" under System, "Quit Game" on the title screen (xc3_quit_menu.cpp)
 
     // The frame-rate gate (xc3/sites/sites-main.txt). XC3 ends each frame in 0x7101443300, spinning on a stopwatch until

@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -1833,7 +1834,38 @@ bool binding_output(uint64_t now_ns, uint64_t* buttons, float* lx, float* ly, fl
 uint64_t act_activations(int act) {
     const G& st = g();
     if (!st.started || !st.engine || act <= 0 || act >= kActCount) return 0;
+    st.engine->act_active(static_cast<Act>(act), now_ns());     // counts what was pressed since the last look, also when nothing asks for the output
     return st.engine->activations(static_cast<Act>(act));
+}
+
+uint32_t pad_bindings(uint32_t held, bool blocked, uint64_t now) {
+    constexpr uint32_t kStart = 1u << 6;        // SDL_GAMEPAD_BUTTON_START
+    static std::mutex mu;
+    static uint32_t was = 0, pressed = 0, captured = 0;       // down at the last call; pressed in the engine; taken by a capture until let go
+    G& st = g();
+    if (!st.started || !st.engine) return 0;
+    const std::lock_guard<std::mutex> once(mu);
+    const uint32_t down = held & ~was & kPadInputMask;
+    was = held;
+    captured &= held;
+    if (down && st.capture_state.load() == 1) {
+        const std::lock_guard<std::mutex> lk(st.cap_mu);
+        if (st.capture_state.load() == 1) {
+            st.cap_id = {InKind::Pad, std::countr_zero(down)};
+            st.cap_have = true;
+            st.capture_state.store(0);
+            captured |= down;
+        }
+    }
+    const uint32_t bound = st.engine->bound_pad_buttons();
+    // View with Menu opens the F1 menu, so with Menu held it stays what it is
+    const uint32_t press = blocked || (held & kStart) ? 0 : down & bound & ~captured, release = pressed & ~held;
+    for (int b = 0; b < 32; ++b) {
+        if (release >> b & 1) st.engine->pad_button(b, false, now);
+        if (press >> b & 1) st.engine->pad_button(b, true, now);
+    }
+    pressed = (pressed & ~release) | press;
+    return captured | (blocked ? 0 : pressed);
 }
 
 PromptKeyLabels live_prompt_key_labels() {

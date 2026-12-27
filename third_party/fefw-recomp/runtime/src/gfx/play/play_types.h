@@ -54,9 +54,16 @@ enum class Act : uint8_t {
     BtnA, BtnB, BtnX, BtnY, BtnL, BtnR, BtnZL, BtnZR, BtnPlus, BtnMinus, BtnLStick, BtnRStick,
     // a game-side switch with no Switch output (pkp: the Joy-Con 2 mouse mode, toggled by each activation)
     MouseMode,
+    // game-side pages opened at once, with no Switch output either (Xenoblade 3: what its shortcuts under ZL offer, xc3_shortcuts.cpp)
+    OpenCharacters, OpenHeroes, OpenMap, OpenAreaMap, OpenAffinityChart,
+    OpenQuests, ShowQuestRoute, OpenItems, OpenPartySkills, OpenPartyFormation,
+    OpenHeroRoster, OpenTrainingDrills, OpenTips, OpenControlGuide, OpenSystem,
+    OpenSave, OpenChangeTime, OpenOptions, OpenAffinityGoals, OpenUnity,
+    OpenCollectopaedia, OpenEnemypaedia, OpenCommunity,
     kCount
 };
 constexpr int kActCount = static_cast<int>(Act::kCount);
+constexpr Act kFirstPage = Act::OpenCharacters, kLastPage = Act::OpenCommunity;
 
 struct ActInfo {
     Act act;
@@ -83,16 +90,29 @@ bool parse_output(const std::string& text, Output* out, std::string* err = nullp
 std::string output_text(const Output& o);              // canonical text, parse_output(output_text(o)) == o
 
 // ---- inputs ------------------------------------------------------------------------------------------------------------------
-enum class InKind : uint8_t { None = 0, Key, Mouse, Wheel };
+enum class InKind : uint8_t { None = 0, Key, Mouse, Wheel, Pad };
 struct InputId {
     InKind kind = InKind::None;
     int32_t code = 0;           // Key: SDL_Scancode. Mouse: 1 left, 2 middle, 3 right, 4 x1, 5 x2 (the numbering of input.h). Wheel: +1 up, -1 down.
+                                // Pad: SDL_GamepadButton, one of kPadInputs.
     bool operator==(const InputId& o) const { return kind == o.kind && code == o.code; }
     bool operator<(const InputId& o) const { return kind != o.kind ? kind < o.kind : code < o.code; }
 };
-// Names: SDL's scancode names for keys ("W", "Space", "Left Ctrl", "Tab", "1", "Keypad 5", "F"), "Mouse1".."Mouse5", "WheelUp", "WheelDown".
+// Names: SDL's scancode names for keys ("W", "Space", "Left Ctrl", "Tab", "1", "Keypad 5", "F"), "Mouse1".."Mouse5", "WheelUp", "WheelDown",
+// "PadPaddle1" .. (kPadInputs).
 std::string input_name(const InputId& id);
 bool parse_input(const std::string& name, InputId* out);   // case-insensitive; false for an unknown name
+
+// The controller buttons that can be bound like a key: those a Switch pad does not have, and the three it can spare. The others stay the
+// game's own (and the F1 menu's). `code` is SDL's number.
+struct PadInput { int code; const char* name; const char* label; };
+constexpr PadInput kPadInputs[] = {
+    {16, "PadPaddle1", "Paddle 1"}, {17, "PadPaddle2", "Paddle 2"}, {18, "PadPaddle3", "Paddle 3"}, {19, "PadPaddle4", "Paddle 4"},
+    {15, "PadMisc1", "Extra button 1"}, {21, "PadMisc2", "Extra button 2"}, {22, "PadMisc3", "Extra button 3"}, {23, "PadMisc4", "Extra button 4"},
+    {24, "PadMisc5", "Extra button 5"}, {25, "PadMisc6", "Extra button 6"}, {20, "PadTouchpad", "Touchpad click"},
+    {4, "PadBack", "Controller View / -"}, {7, "PadLStick", "Controller left stick click"}, {8, "PadRStick", "Controller right stick click"},
+};
+constexpr uint32_t kPadInputMask = [] { uint32_t m = 0; for (const PadInput& p : kPadInputs) m |= 1u << p.code; return m; }();
 
 struct Binding {
     InputId in;

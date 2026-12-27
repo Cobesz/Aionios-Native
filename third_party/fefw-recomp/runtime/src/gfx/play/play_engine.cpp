@@ -171,6 +171,22 @@ void Engine::mouse_button(int button, bool down, uint64_t now) {
     step(now);
 }
 
+void Engine::pad_button(int button, bool down, uint64_t now) {
+    std::lock_guard<std::mutex> lk(mu_);
+    step(now);
+    const InputId id{InKind::Pad, button};
+    if (down) press(id, now); else release(id, now);
+    step(now);
+}
+
+uint32_t Engine::bound_pad_buttons() const {
+    std::lock_guard<std::mutex> lk(mu_);
+    uint32_t mask = 0;
+    for (int b : cur_)
+        if (st_.bindings[b].in.kind == InKind::Pad) mask |= 1u << st_.bindings[b].in.code;
+    return mask;
+}
+
 void Engine::wheel(int dir, uint64_t now) {
     std::lock_guard<std::mutex> lk(mu_);
     step(now);

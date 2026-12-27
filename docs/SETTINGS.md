@@ -245,6 +245,22 @@ Display page put the part, so the two work together. The panels of the menus fol
 them (`mnu102_cont01/mc_LeftAll -200 0 100` is the main menu's list); their numbers move and size the whole 1920 x 1080 plane the panel
 is on, from its top left corner. To share a layout, copy that line.
 
+## Shortcuts on keys and controller buttons (F1 menu)
+
+F1, **Controls**, **Key bindings**, **Shortcuts**: one press opens a page of the menu at once, as the shortcuts under ZL do, without
+opening those first. Click **+** beside a page, press a key, a mouse button or a spare button of the controller, then **Apply & Save**.
+There is one for every shortcut the game offers: Characters, Heroes, Map, Area Map, Affinity Chart, Quests, Show Quest Route, Items,
+Party Skills, Party Formation, Hero Roster, Training Drills, Tips, Control Guide, System, Save, Change Time, Options, and Future
+Redeemed's Affinity Goals, Unity, Collectopaedia, Enemypaedia and Community. None is bound at first. The game's own rules hold: a page
+the story has not given yet, or one that cannot be opened in a fight, stays closed.
+
+These buttons of a controller can be bound, to a shortcut or to any other action of that list: paddles, the extra buttons some
+controllers have (M buttons, share, capture), the touchpad's click, both stick clicks and View / -. A stick click or View / - that is
+bound no longer does what it did before; View / - with Menu / + still opens the F1 menu. The controller has to send its extra buttons
+as buttons of their own: many do so only in one of their modes, or after a firmware update, and otherwise repeat another button.
+
+In `controls.ini` they are lines of `[bindings.all]`, such as `F5 = open_map` or `PadPaddle1 = open_quests`.
+
 ## amiibo from a file
 
 A dump of the tag in one of your own figures can take the figure's place on the reader.

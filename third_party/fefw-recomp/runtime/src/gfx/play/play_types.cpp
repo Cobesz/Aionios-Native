@@ -5,6 +5,9 @@
 #include <SDL3/SDL_keyboard.h>
 #include <SDL3/SDL_scancode.h>
 
+#include <algorithm>
+#include <iterator>
+
 #include <cctype>
 #include <string>
 
@@ -232,6 +235,14 @@ const ActInfo kActs[] = {
     {Act::BtnLStick, "btn_lstick", "LSTICK"},
     {Act::BtnRStick, "btn_rstick", "RSTICK"},
     {Act::MouseMode, "mouse_mode", ""},
+    {Act::OpenCharacters, "open_characters", ""}, {Act::OpenHeroes, "open_heroes", ""}, {Act::OpenMap, "open_map", ""},
+    {Act::OpenAreaMap, "open_area_map", ""}, {Act::OpenAffinityChart, "open_affinity_chart", ""}, {Act::OpenQuests, "open_quests", ""},
+    {Act::ShowQuestRoute, "show_quest_route", ""}, {Act::OpenItems, "open_items", ""}, {Act::OpenPartySkills, "open_party_skills", ""},
+    {Act::OpenPartyFormation, "open_party_formation", ""}, {Act::OpenHeroRoster, "open_hero_roster", ""}, {Act::OpenTrainingDrills, "open_training_drills", ""},
+    {Act::OpenTips, "open_tips", ""}, {Act::OpenControlGuide, "open_control_guide", ""}, {Act::OpenSystem, "open_system", ""},
+    {Act::OpenSave, "open_save", ""}, {Act::OpenChangeTime, "open_change_time", ""}, {Act::OpenOptions, "open_options", ""},
+    {Act::OpenAffinityGoals, "open_affinity_goals", ""}, {Act::OpenUnity, "open_unity", ""}, {Act::OpenCollectopaedia, "open_collectopaedia", ""},
+    {Act::OpenEnemypaedia, "open_enemypaedia", ""}, {Act::OpenCommunity, "open_community", ""},
 };
 static_assert(sizeof(kActs) / sizeof(kActs[0]) == kActCount, "one row per Act");
 const ActInfo* acts() {
@@ -376,6 +387,10 @@ std::string input_name(const InputId& id) {
             return "Mouse" + std::to_string(id.code);
         case InKind::Wheel:
             return id.code > 0 ? "WheelUp" : "WheelDown";
+        case InKind::Pad:
+            for (const PadInput& p : kPadInputs)
+                if (p.code == id.code) return p.name;
+            return "";
         default:
             return "";
     }
@@ -417,6 +432,9 @@ bool parse_input(const std::string& name_in, InputId* out) {
     } else if (low == "wheeldown") {
         id.kind = InKind::Wheel;
         id.code = -1;
+    } else if (const PadInput* pad = std::find_if(std::begin(kPadInputs), std::end(kPadInputs), [&](const PadInput& p) { return lower(p.name) == low; });
+               pad != std::end(kPadInputs)) {
+        id = {InKind::Pad, pad->code};
     } else {
         SDL_Scancode sc = name.empty() ? SDL_SCANCODE_UNKNOWN : SDL_GetScancodeFromName(name.c_str());
         if (sc == SDL_SCANCODE_UNKNOWN) sc = find_scancode_ci(name);   // SDL's lookup is exact; this one ignores case and spaces

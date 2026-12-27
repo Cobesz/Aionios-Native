@@ -348,6 +348,7 @@ std::wstring input_label(const nxrt::play::InputId& id) {
             return id.code >= 1 && id.code <= 5 ? names[id.code] : L"Mouse button";
         }
         case InKind::Wheel: return id.code > 0 ? L"Mouse wheel up" : L"Mouse wheel down";
+        case InKind::Pad:
         case InKind::Key: {
             const std::string n = nxrt::play::input_name(id);
             if (n.empty()) return L"?";

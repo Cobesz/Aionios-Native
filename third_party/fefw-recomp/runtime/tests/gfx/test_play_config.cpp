@@ -1922,3 +1922,25 @@ NXTEST(render_quality_tuning_contract) {
     CHECK(t.game_handles_render_quality.load());
     t.game_handles_render_quality.store(prev);
 }
+
+// Every controller button that can be bound keeps its name through the file, and never stands in for a key on a prompt.
+NXTEST(pad_inputs_round_trip) {
+    Settings s = default_settings();
+    for (const PadInput& p : kPadInputs) {
+        const InputId id{InKind::Pad, p.code};
+        InputId back;
+        CHECK_MSG(parse_input(input_name(id), &back) && back == id, p.name);
+        CHECK((kPadInputMask >> p.code & 1) == 1);
+        s.bindings.insert(s.bindings.begin(), Binding{id, Ctx::All, Act::OpenMap, Trig::Press, 0});
+    }
+    for (int fixed : {0, 1, 2, 3, 5, 6, 9, 10, 11, 12, 13, 14}) CHECK((kPadInputMask >> fixed & 1) == 0);   // the game's own, and the F1 menu's
+    CHECK(input_name({InKind::Pad, 0}).empty());
+    Settings r;
+    std::string err;
+    REQUIRE_MSG(parse_settings(format_settings(s), &r, &err), err);
+    CHECK(same_settings(s, r));
+    s.bindings.assign(1, Binding{InputId{InKind::Pad, 16}, Ctx::All, Act::BtnA, Trig::Press, 0});
+    InputId shown;
+    CHECK(!input_for_button(s, Ctx::Menu, Btn::A, &shown));
+    CHECK(!input_for_act(s, Ctx::Menu, Act::BtnA, &shown));
+}

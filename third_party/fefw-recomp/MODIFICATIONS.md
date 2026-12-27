@@ -976,3 +976,7 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-26: Regenerated runtime/docs/CONFIG.md for `[xc3] steady_nav_line` (the work is done in xc3/src).
 - 2026-12-26: `gfx::Tuning::full_scene`: a game that draws its 3D scene smaller when the card was busy for long never sees more than 10 ms between its timestamps
   (`flush_stamps` in nvn_replay.cpp); Xenoblade 3's `[xc3] scene_scaling = false` sets it. A card for it in the F1 menu. Regenerated runtime/docs/CONFIG.md.
+- 2026-12-26: Controller buttons as inputs of the binding engine (`InKind::Pad`, `kPadInputs` in play_types.h; `Engine::pad_button`, `play::pad_bindings`): paddles, the extra
+  buttons, the touchpad's click, both stick clicks and View / -, bound and captured in the F1 page like keys. 23 actions without a Switch output (`Act::OpenCharacters` to
+  `Act::OpenCommunity`), which the game's own code reads through `act_activations` (now it steps the engine first); the F1 page lists them where the game names them. The
+  virtual test pad has paddles and extra buttons too.

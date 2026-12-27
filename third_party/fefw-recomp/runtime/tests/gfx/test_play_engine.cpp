@@ -541,3 +541,24 @@ NXTEST(engine_aux_sticks_add_and_clamp) {
     e.key(SDL_SCANCODE_W, false, ms(1300));
     e.set_aux_sticks(0, 0, 0, 0);
 }
+
+// A controller button bound like a key: it presses its action, and a page action has no Switch output but is counted.
+NXTEST(pad_button_drives_a_binding) {
+    Engine e(settings_from("[bindings.all]\nPadPaddle1 = btn_y\nPadBack = open_map\nF5 = open_quests\n"));
+    to_gameplay(e);
+    CHECK_EQ(e.bound_pad_buttons(), (1u << 16) | (1u << 4));
+    e.pad_button(16, true, ms(1100));
+    CHECK(has(e.output(ms(1110)), hid::kBtnY));
+    e.pad_button(16, false, ms(1200));
+    CHECK(idle(e.output(ms(1210))));
+    const uint64_t before = e.activations(Act::OpenMap);
+    e.pad_button(4, true, ms(1300));
+    e.pad_button(4, true, ms(1310));        // still down: one press
+    CHECK(idle(e.output(ms(1320))));
+    e.pad_button(4, false, ms(1400));
+    CHECK_EQ(e.activations(Act::OpenMap), before + 1);
+    e.key(SDL_SCANCODE_F5, true, ms(1500));
+    CHECK(idle(e.output(ms(1510))));
+    e.key(SDL_SCANCODE_F5, false, ms(1520));
+    CHECK_EQ(e.activations(Act::OpenQuests), uint64_t{1});
+}
