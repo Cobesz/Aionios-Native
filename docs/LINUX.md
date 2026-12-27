@@ -82,6 +82,20 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   native path applies to AMD (0x1002) when `VK_KHR_external_memory_fd` and `VK_EXT_external_memory_dma_buf` are
   offered; other drivers fall back to the host-pointer import. `test_svc_memory.map_physical_memory_dmabuf_backed`
   covers bind/decommit/remap/unbind.
+- VAMM pool mirrors on Linux use **page-protection write tracking on dma-buf-backed pages**. The guest CPU mapping is
+  now separate from the GPU's BO, so making written pages read-only with `mprotect` is safe and the GPU is unaffected;
+  `write_watch.cpp` tracks CPU writes through the existing SIGSEGV handler, keeps a sparse written-word bitmap, and
+  `capture_poll` re-arms written pages read-only during the `mirror_capture` submit capture. This turns on
+  `mirror_capture` and the device-local pool copies on Linux (`[memory] vamm_write_watch` defaults true on both
+  platforms; the old soft-dirty shadow tracker remains opt-in only for non-dma-buf alias pages). The snapshot-isolated
+  copy is the fix for the character/menu flicker and shimmering that appeared above 60 fps: the GPU reads the bytes
+  from each submission's submit call while the game writes the next frame. In a scripted headless field run, 120 fps
+  cap held 119.8-120.0 fps with 18 pool mirrors (1389 MiB), ~0.9-1.0 GiB CPU writes captured per 10 s, zero `untracked`
+  live reads and no `VK_ERROR`/device-lost; at the 240 fps cap the field ran ~174 fps (baseline without mirrors ~213
+  fps), with the same zero `untracked` escapes and no errors. Visual confirmation on a 120/240 Hz display is still the
+  player-side test.
+- `nxrt_tests` on Linux covers the new tracker: `svc_memory.vamm_dmabuf_write_protection_tracks_writes` checks
+  dma-buf detection, write faults (including a same-value write), `capture_poll` re-arm/report and validity.
 - The runtime and launcher are built in the Ubuntu 22.04 / glibc 2.35 environment; `libxc3_rt.so` requires at most
   GLIBC_2.35 and only libc, libm and libz at run time (libvpx, libvorbis, ogg, SDL3, dav1d, libstdc++ and libgcc are
   linked in; SDL3 dlopens the host's `libudev.so.1`, and `libusb-1.0.so.0` for controllers that need libusb, at
@@ -113,15 +127,13 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
-- **VAMM pool mirroring is off by default on Linux.** `[memory] vamm_write_watch` defaults to false there: the
-  device-local copies need per-page CPU write tracking, and the available kernel mechanisms either change PTE
-  permissions (mprotect and userfaultfd write-protect make amdgpu's host-pointer userptr pin fail with EFAULT) or
-  force a process-wide soft-dirty clear (`/proc/self/clear_refs`, milliseconds on a multi-GiB game process). After
-  the native dma-buf BO change above, reading the alias-window pools in place no longer suffers the userptr
-  per-submit penalty and reaches 60 fps; it still uses GPU-over-host-memory bandwidth instead of local VRAM, so a
-  device-local mirror remains a future optimisation (especially for lower-bandwidth links). `[memory] vamm_write_watch = 1`
-  opts into the shadow-snapshot + soft-dirty tracker in `platform/linux/win32_compat_core.inc`; it is correct (and
-  exercised by `nxrt_tests`) but slower and can hitch during its periodic soft-dirty clear, so it is not the default.
+- **VAMM page-protection tracking requires dma-buf-backed pages.** On Linux it is enabled automatically for alias
+  pages covered by the native dma-buf BO import (AMD/RADV). Drivers that fall back to the host-pointer/userptr import
+  cannot use `mprotect` (amdgpu's userptr pin fails with EFAULT on a read-only page), so they keep reading alias
+  pools in place unless `[memory] vamm_write_watch = 1` selects the slower shadow-snapshot + soft-dirty tracker in
+  `platform/linux/win32_compat_core.inc` (correct, exercised by `nxrt_tests`, but can hitch during its periodic
+  soft-dirty clear). At a 240 fps cap the extra per-frame write tracking and mirror capture cost ~18% compared with
+  the no-mirror baseline (~174 vs ~213 fps in the scripted field run); 120 fps and 60 fps holds its cap.
 - Linux host-frame symbolisation from ELF linker maps is not implemented yet; crash/thread dumps still carry
   addresses, module+offset and guest names (`guest-symbols.names` / `xc3_rt.map` available for lookup).
 - Hardware video decode (VA-API/Vulkan Video) and hardware telemetry are not implemented; CPU decoders (dav1d,

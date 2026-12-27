@@ -547,13 +547,23 @@ extern thread_local sigjmp_buf* t_fault_catch;   // C-level fault guard (runs af
 
 LONG dispatch_exception(EXCEPTION_RECORD& rec, CONTEXT& ctx) {
     EXCEPTION_POINTERS ep{&rec, &ctx};
-    std::vector<PVECTORED_EXCEPTION_HANDLER> handlers;
+    // The common path is a write-watch write fault: keep it allocation-free.
+    PVECTORED_EXCEPTION_HANDLER stack_handlers[16];
+    size_t n = 0;
+    std::vector<PVECTORED_EXCEPTION_HANDLER> extra;
     {
         std::lock_guard lk(g_veh_mu);
-        for (const auto& h : g_veh)
-            if (h.active) handlers.push_back(h.fn);
+        for (const auto& h : g_veh) {
+            if (!h.active) continue;
+            if (n < std::size(stack_handlers)) stack_handlers[n++] = h.fn;
+            else extra.push_back(h.fn);
+        }
     }
-    for (auto fn : handlers) {
+    for (size_t i = 0; i < n; ++i) {
+        const LONG r = stack_handlers[i](&ep);
+        if (r != EXCEPTION_CONTINUE_SEARCH) return r;
+    }
+    for (auto fn : extra) {
         const LONG r = fn(&ep);
         if (r != EXCEPTION_CONTINUE_SEARCH) return r;
     }

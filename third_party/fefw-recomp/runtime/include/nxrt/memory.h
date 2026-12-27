@@ -73,6 +73,7 @@ bool host_release_at(uint64_t addr, uint64_t size);                      // a wh
 bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd);
 bool host_dmabuf_unbind(uint64_t addr, uint64_t size);
 bool host_gpu_backed(uint64_t addr, uint64_t size);
+bool host_dmabuf_covers(uint64_t addr, uint64_t size);   // every page of [addr, addr + size) is remapped onto a dma-buf
 
 // ---- heap section ---------------------------------------------------------------------------------------------------
 // One pagefile-backed section (SEC_RESERVE, nothing is charged until committed) with a primary view at kHeapBase. Under Wine

@@ -1004,6 +1004,15 @@ bool host_gpu_backed(uint64_t addr, uint64_t size) {
 #endif
 }
 
+bool host_dmabuf_covers(uint64_t addr, uint64_t size) {
+#ifndef _WIN32
+    return nxrt_host_dmabuf_covers(addr, size) != 0;
+#else
+    (void)addr; (void)size;
+    return false;
+#endif
+}
+
 bool heap_alias_unmap(uint64_t view_addr) {
     std::lock_guard lk(g_heap_mu);
     auto it = g_aliases.find(view_addr);

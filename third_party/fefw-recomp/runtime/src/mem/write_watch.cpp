@@ -53,6 +53,11 @@ struct Region {
     uint64_t armed_lo = UINT64_MAX;   // conservative word range [armed_lo, armed_hi] containing all armed bits (protected by ExclusiveLock)
     uint64_t armed_hi = 0;
     bool vamm = false;
+    bool protect = false;   // VAMM pages mapped onto a dma-buf: track by page protection instead of the shadow snapshot
+    // Protected VAMM only: written-word summary (one bit per word of the written bitmap) so capture_poll
+    // only visits words that received writes.
+    std::unique_ptr<std::atomic<uint64_t>[]> wdirty;
+    uint64_t nwdirty = 0;
     std::atomic<uint64_t> losses{0};      // valid_losses(): raised after valid bits went, never before
     void lost() { losses.fetch_add(1, std::memory_order_acq_rel); }
 };
@@ -160,6 +165,14 @@ DWORD page_protect(uint64_t addr) {
     return mbi.Protect;
 }
 
+// Records a CPU write of page pg. Caller holds the region lock (shared or exclusive). Protected VAMM regions also mark
+// the word in wdirty so capture_poll only looks at words that received writes.
+void mark_written(Region* r, uint64_t pg) {
+    const uint64_t b = bit(pg), w = pg >> 6;
+    const uint64_t old = r->written[w].fetch_or(b, std::memory_order_acq_rel);
+    if (r->wdirty && !(old & b)) r->wdirty[w >> 6].fetch_or(uint64_t{1} << (w & 63), std::memory_order_acq_rel);
+}
+
 // One page of a region becomes writable and counts as written. True when the page is ours to handle (the faulting write may retry).
 // The caller holds the region's lock shared.
 bool release_page(Region* r, uint64_t page) {
@@ -171,11 +184,16 @@ bool release_page(Region* r, uint64_t page) {
     const bool armed = (r->prot[w].load(std::memory_order_acquire) & b) != 0;
     if (armed) rel.fetch_add(1, std::memory_order_seq_cst);
     const uint64_t old = r->prot[w].fetch_and(~b, std::memory_order_acq_rel);
-    r->valid[w].fetch_and(~b, std::memory_order_acq_rel);
-    r->lost();
-    r->written[w].fetch_or(b, std::memory_order_acq_rel);
+    if (!r->vamm || !r->protect) {
+        // A protected VAMM page stays valid: its copy still holds the bytes of the last submit capture and is updated by the
+        // next capture_poll that reports this write (the same contract as GetWriteWatch pages). Bindings of the frame already
+        // in flight must keep reading the older copy, not be re-filled from the pool while the CPU writes the next frame.
+        r->valid[w].fetch_and(~b, std::memory_order_acq_rel);
+        r->lost();
+    }
+    mark_written(r, page);
     const uint64_t addr = r->base + page * kPage;
-    if (r->vamm) {   // write-watched pages are never read-only: nothing to undo
+    if (r->vamm && !r->protect) {   // write-watched pages are never read-only: nothing to undo
         if (armed) rel.fetch_sub(1, std::memory_order_seq_cst);
         return (old & b) != 0;
     }
@@ -474,6 +492,7 @@ uint64_t query_written(Region* r, uint64_t w_first, uint64_t w_last, Hit hit, Lo
 // armed page (GetWriteWatch with reset). They lose their armed and valid bits and count as written, like a write fault elsewhere. Owner.
 std::atomic<uint64_t> g_ww_polls{0}, g_ww_poll_us{0}, g_ww_poll_hits{0};
 void poll_write_watch(Region* r) {
+    if (!r || !r->vamm || r->protect) return;
     NXFT_MIN("ww.poll", 1000000);
     const auto t0 = std::chrono::steady_clock::now();
     ExclusiveLock lk(r);
@@ -484,7 +503,7 @@ void poll_write_watch(Region* r) {
         r->prot[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
         r->valid[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
         r->lost();
-        r->written[pg >> 6].fetch_or(b, std::memory_order_acq_rel);
+        mark_written(r, pg);
         ++local_hits;
     };
     if (r->armed_lo > r->armed_hi || r->nwords == 0) return;
@@ -521,14 +540,10 @@ void poll_write_watch(Region* r) {
 // MapSharedMemory / MapTransferMemory view of the heap section in the same window is another view of heap pages and never armed), and
 // svc_memory.cpp forgets the pages of every Map/UnmapPhysicalMemory before it changes them.
 bool vamm_watch_on() {
-    // Linux: the portable write-watch emulation (soft-dirty bits) is correct but clears the whole process's bits
-    // through /proc/self/clear_refs, which costs milliseconds per clearance on a multi-GiB game process. Default off
-    // there (the pools are read in place, coherent host memory); [memory] vamm_write_watch = 1 opts in.
-#ifdef _WIN32
+    // Linux: dma-buf backed alias pages are tracked by page protection (their GPU BO is separate from the guest mapping,
+    // so mprotect cannot break an import); other alias pages use the portable shadow-snapshot tracker only when the key
+    // is set explicitly. Default on both platforms.
     static const bool on = config_get_bool("memory", "vamm_write_watch", true);
-#else
-    static const bool on = config_get_bool("memory", "vamm_write_watch", false);
-#endif
     return on;
 }
 bool in_alias_window(uint64_t start, uint64_t end) {
@@ -565,10 +580,25 @@ uint64_t reservation_end(uint64_t addr) {
 Region* region_create(uint64_t addr, uint64_t size) {
     if (!size) return nullptr;
     const uint64_t start = addr & ~(kPage - 1), end = (addr + size + kPage - 1) & ~(kPage - 1);
-    const bool vamm = vamm_watch_on() && in_alias_window(start, end);
-    if (!vamm && (!heap_exists() || start < kHeapBase || end > kHeapBase + heap_reserved())) return nullptr;
+    const bool alias = in_alias_window(start, end);
+    if (!vamm_watch_on() || !alias) {
+        if (!heap_exists() || start < kHeapBase || end > kHeapBase + heap_reserved()) return nullptr;
+    }
+    const bool vamm = alias && vamm_watch_on();
+    bool protect = false;
+#ifndef _WIN32
+    if (vamm) {
+        // Page protection is only safe while the GPU reaches these pages through its own BO (dma-buf), not a userptr
+        // import of the guest pages (amdgpu's userptr pin then fails with EFAULT on a read-only page). The protected
+        // path feeds mirror_capture's submit-time poll (set_capture_owns_vamm); without capture, keep the old
+        // shadow-only behaviour (only when the key was set explicitly).
+        if (mem::host_dmabuf_covers(start, end - start) && capture_owns_vamm()) protect = true;
+        else if (!config_has("memory", "vamm_write_watch")) return nullptr;
+    }
+#endif
     auto r = std::make_unique<Region>();
     r->vamm = vamm;
+    r->protect = protect;
     r->base = start;
     r->npages = (end - start) / kPage;
     r->nwords = (r->npages + 63) / 64;
@@ -578,6 +608,11 @@ Region* region_create(uint64_t addr, uint64_t size) {
     }
     r->releasing.reset(new std::atomic<uint16_t>[r->npages]);
     for (uint64_t i = 0; i < r->npages; ++i) r->releasing[i].store(0, std::memory_order_relaxed);
+    if (protect) {
+        r->nwdirty = (r->nwords + 63) / 64;
+        r->wdirty.reset(new std::atomic<uint64_t>[r->nwdirty]);
+        for (uint64_t i = 0; i < r->nwdirty; ++i) r->wdirty[i].store(0, std::memory_order_relaxed);
+    }
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_veh) g_veh = AddVectoredExceptionHandler(1, on_fault);
@@ -612,10 +647,14 @@ void region_destroy(Region* r) {
     // Writable again first (faults on armed pages wait for the lock and then find the page writable), then out of the table.
     {
     ExclusiveLock lk(r);
-    for (uint64_t p = 0; p < r->npages && !r->vamm;) {
+    for (uint64_t p = 0; p < r->npages && (!r->vamm || r->protect);) {
         if (!test(r->prot.get(), p)) { ++p; continue; }
         uint64_t q = p;
         while (q < r->npages && test(r->prot.get(), q)) ++q;
+        if (r->vamm && r->protect) {   // one host reservation at a time: mprotect/VirtualProtect does not cross them
+            const uint64_t lim = (reservation_end(r->base + p * kPage) - r->base) / kPage;
+            if (lim > p && lim < q) q = lim;
+        }
         set_bits(r->prot.get(), p, q - p, false);
         set_bits(r->guard.get(), p, q - p, false);
         DWORD was = 0;
@@ -651,7 +690,7 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     // releases pages under the shared lock, so either this sees it, or its release waits for this arm and undoes it.
     if (os_write_overlaps(a, a + n)) return false;
     if (table == 1 && heap_epoch() == epoch) {
-        if (!r->vamm) {
+        if (!r->vamm || r->protect) {
             // what the walk below checks besides the table: no page read-guarded here, or read-only because another region armed it
             if (any_set(r->guard.get(), first, count)) return false;
             bool other = false;
@@ -685,7 +724,7 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
             cur = std::min<uint64_t>(a + n, reinterpret_cast<uint64_t>(mbi.BaseAddress) + mbi.RegionSize);
         }
     }
-    if (r->vamm) {   // the pages' write-watch record from now on; the owner polls it (take_written / capture_poll)
+    if (r->vamm && !r->protect) {   // the pages' write-watch record from now on; the owner polls it (take_written / capture_poll)
         if (ResetWriteWatch(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n)) != 0) {
             for (uint64_t lo = a; lo < a + n;) {
                 const uint64_t hi = std::min(reservation_end(lo), a + n);
@@ -704,13 +743,45 @@ bool arm(Region* r, uint64_t first, uint64_t count) {
     // then releases the page. A write that lands before the protection does not fault, and the owner's copy (made later) still sees it.
     set_bits(r->prot.get(), first, count, true);
     set_bits(r->valid.get(), first, count, true);
-    DWORD was = 0;
-    if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
-        set_bits(r->valid.get(), first, count, false);
-        r->lost();
-        set_bits(r->prot.get(), first, count, false);
-        return false;
+    if (r->vamm && r->protect) {
+        // Host reservations are separate mappings: VirtualProtect must not cross one. If a later piece fails, undo the
+        // earlier ones (they must not stay read-only without their bits, or a write would be an unclaimed fault).
+        uint64_t done = first;
+        bool ok = true;
+        for (uint64_t p = first; p < first + count;) {
+            const uint64_t lim = (reservation_end(r->base + p * kPage) - r->base) / kPage;
+            const uint64_t q = std::min<uint64_t>(first + count, std::max<uint64_t>(p + 1, lim));
+            DWORD was = 0;
+            if (!VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READONLY, &was)) {
+                ok = false;
+                break;
+            }
+            done = q;
+            p = q;
+        }
+        if (!ok) {
+            for (uint64_t p = first; p < done;) {
+                const uint64_t lim = (reservation_end(r->base + p * kPage) - r->base) / kPage;
+                const uint64_t q = std::min<uint64_t>(done, std::max<uint64_t>(p + 1, lim));
+                DWORD was = 0;
+                VirtualProtect(reinterpret_cast<void*>(r->base + p * kPage), static_cast<SIZE_T>((q - p) * kPage), PAGE_READWRITE, &was);
+                p = q;
+            }
+            set_bits(r->valid.get(), first, count, false);
+            r->lost();
+            set_bits(r->prot.get(), first, count, false);
+            return false;
+        }
+    } else {
+        DWORD was = 0;
+        if (!VirtualProtect(reinterpret_cast<void*>(a), static_cast<SIZE_T>(n), PAGE_READONLY, &was)) {
+            set_bits(r->valid.get(), first, count, false);
+            r->lost();
+            set_bits(r->prot.get(), first, count, false);
+            return false;
+        }
     }
+    if (r->vamm && r->protect) set_bits(r->written.get(), first, count, false);   // fresh copy will reflect any earlier write
     const uint64_t aw0 = first >> 6, aw1 = (first + count - 1) >> 6;
     if (aw0 < r->armed_lo) r->armed_lo = aw0;
     if (aw1 > r->armed_hi) r->armed_hi = aw1;
@@ -741,10 +812,15 @@ bool page_banned(const Region* r, uint64_t page) { return !r || page >= r->npage
 void invalidate(Region* r, uint64_t first, uint64_t count) {
     if (!r || first >= r->npages) return;
     count = std::min(count, r->npages - first);
-    if (count) {
+    if (!count) return;
+    if (r->vamm && r->protect) {
+        ExclusiveLock lk(r);
         set_bits(r->valid.get(), first, count, false);
         r->lost();
+        return;
     }
+    set_bits(r->valid.get(), first, count, false);
+    r->lost();
 }
 
 void set_guard_handler(GuardHandler fn) { g_guard_fn.store(fn, std::memory_order_release); }
@@ -802,6 +878,7 @@ std::atomic<bool> g_capture_owns_vamm{false};
 std::atomic<uint64_t> g_cap_forgot{0}, g_cap_pollfail{0};
 void capture_stats(uint64_t* f, uint64_t* p) { *f = g_cap_forgot.exchange(0); *p = g_cap_pollfail.exchange(0); }
 void set_capture_owns_vamm(bool on) { g_capture_owns_vamm.store(on); }
+bool capture_owns_vamm() { return g_capture_owns_vamm.load(std::memory_order_relaxed); }
 bool region_is_vamm(const Region* r) { return r && r->vamm; }
 
 bool try_capture_parallel(const std::vector<CapturePoll>& polls) {
@@ -835,6 +912,66 @@ bool try_capture_parallel(const std::vector<CapturePoll>& polls) {
 
 void capture_poll(Region* r, std::vector<uint64_t>& out) {
     if (!r || !r->vamm) return;
+    if (r->protect) {
+        // dma-buf backed VAMM pages. CPU writes to armed pages faulted (release_page) and recorded the page in the
+        // written bitmap; the caller now copies every page capture_poll reports and keeps the mirror current (the
+        // same contract as the shadow-snapshot path below). Dirty pages are re-armed read-only, a contiguous run per
+        // host reservation in one VirtualProtect where possible.
+        ExclusiveLock lk(r);
+        std::vector<uint64_t> dirty;
+        for (uint64_t dw = 0; dw < r->nwdirty; ++dw) {
+            uint64_t wb = r->wdirty[dw].exchange(0, std::memory_order_acq_rel);
+            while (wb) {
+                const unsigned wi = static_cast<unsigned>(std::countr_zero(wb));
+                wb &= wb - 1;
+                const uint64_t w = dw * 64 + wi;
+                if (w >= r->nwords) continue;
+                uint64_t bits = r->written[w].exchange(0, std::memory_order_acq_rel);
+                while (bits) {
+                    const unsigned bp = static_cast<unsigned>(std::countr_zero(bits));
+                    bits &= bits - 1;
+                    const uint64_t pg = w * 64 + bp;
+                    if (pg < r->npages && !test(r->ban.get(), pg)) dirty.push_back(pg);
+                }
+            }
+        }
+        for (size_t i = 0; i < dirty.size();) {
+            const uint64_t p0 = dirty[i];
+            const uint64_t a0 = r->base + p0 * kPage;
+            // Only mapped pages can be armed again: a page forgotten by MapPhysicalMemory/UnmapPhysicalMemory (written
+            // set, no longer mapped) shares a run with real dirty pages otherwise, and one hole fails the whole run.
+            if (!all_mapped(a0, kPage)) {
+                r->valid[p0 >> 6].fetch_and(~bit(p0), std::memory_order_acq_rel);
+                r->lost();
+                ++i;
+                continue;
+            }
+            const uint64_t lim = (reservation_end(a0) - r->base) / kPage;
+            size_t j = i + 1;
+            while (j < dirty.size() && dirty[j] == dirty[j - 1] + 1 && dirty[j] < lim && all_mapped(r->base + dirty[j] * kPage, kPage)) ++j;
+            const uint64_t count = dirty[j - 1] + 1 - p0;
+            DWORD was = 0;
+            if (VirtualProtect(reinterpret_cast<void*>(a0), static_cast<SIZE_T>(count * kPage), PAGE_READONLY, &was)) {
+                set_bits(r->prot.get(), p0, count, true);
+                set_bits(r->valid.get(), p0, count, true);
+                for (size_t k = i; k < j; ++k) out.push_back(dirty[k]);
+            } else {
+                for (size_t k = i; k < j; ++k) {
+                    const uint64_t pg = dirty[k];
+                    if (VirtualProtect(reinterpret_cast<void*>(r->base + pg * kPage), kPage, PAGE_READONLY, &was)) {
+                        r->prot[pg >> 6].fetch_or(bit(pg), std::memory_order_acq_rel);
+                        r->valid[pg >> 6].fetch_or(bit(pg), std::memory_order_acq_rel);
+                        out.push_back(pg);
+                    } else {   // not current in the copy: the next bind copies it from the pool
+                        r->valid[pg >> 6].fetch_and(~bit(pg), std::memory_order_acq_rel);
+                        r->lost();
+                    }
+                }
+            }
+            i = j;
+        }
+        return;
+    }
     ExclusiveLock lk(r);
     if (r->armed_lo > r->armed_hi || r->nwords == 0) return;
     uint64_t w_first = r->armed_lo;
@@ -858,7 +995,7 @@ void capture_poll(Region* r, std::vector<uint64_t>& out) {
             r->prot[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
             r->valid[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
             r->lost();
-            r->written[pg >> 6].fetch_or(b, std::memory_order_acq_rel);
+            mark_written(r, pg);
         }
     });
 }
@@ -867,6 +1004,19 @@ void release_written(Region* r, uint64_t pg) {
     if (!r || pg >= r->npages) return;
     ExclusiveLock lk(r);
     const uint64_t b = bit(pg);
+    if (r->vamm && r->protect) {
+        if (test(r->prot.get(), pg)) release_page(r, pg);   // armed: undo the read-only protection and mark it written
+        r->valid[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
+        r->lost();
+        mark_written(r, pg);
+        return;
+    }
+    if (!r->vamm) {
+        if (test(r->prot.get(), pg)) {
+            release_page(r, pg);   // armed: undo the read-only protection and mark it written
+            return;
+        }
+    }
     r->prot[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
     r->valid[pg >> 6].fetch_and(~b, std::memory_order_acq_rel);
     r->lost();
@@ -875,7 +1025,7 @@ void release_written(Region* r, uint64_t pg) {
 
 void take_written(Region* r, std::vector<uint64_t>& out) {
     if (!r) return;
-    if (r->vamm && !g_capture_owns_vamm.load(std::memory_order_relaxed)) poll_write_watch(r);
+    if (r->vamm && !r->protect && !g_capture_owns_vamm.load(std::memory_order_relaxed)) poll_write_watch(r);
     for (uint64_t w = 0; w < r->nwords; ++w) {
         if (!r->written[w].load(std::memory_order_relaxed)) continue;
         uint64_t v = r->written[w].exchange(0, std::memory_order_acq_rel);
@@ -959,8 +1109,25 @@ void before_os_write(const void* p, uint64_t n) {
     });
 }
 
+template <class Fn>
+void for_regions_exclusive(uint64_t addr, uint64_t size, Fn&& fn) {
+    if (g_live.load(std::memory_order_acquire) == 0 || size == 0) return;
+    g_busy.fetch_add(1, std::memory_order_seq_cst);
+    const int hi = g_hi.load(std::memory_order_seq_cst);
+    for (int i = 0; i < hi; ++i) {
+        Region* r = g_slots[i].load(std::memory_order_seq_cst);
+        if (!r) continue;
+        const uint64_t lo = std::max(addr, r->base), end = std::min(addr + size, r->base + r->npages * kPage);
+        if (lo >= end) continue;
+        const uint64_t first = (lo - r->base) / kPage, last = (end - 1 - r->base) / kPage;
+        ExclusiveLock lk(r);
+        fn(r, first, last - first + 1);
+    }
+    g_busy.fetch_sub(1, std::memory_order_seq_cst);
+}
+
 void forget(uint64_t addr, uint64_t size, bool ban) {
-    for_regions(addr, size, [ban](Region* r, uint64_t first, uint64_t count) {
+    for_regions_exclusive(addr, size, [ban](Region* r, uint64_t first, uint64_t count) {
         if (ban) set_bits(r->ban.get(), first, count, true);
         if (!any_set(r->prot.get(), first, count) && !any_set(r->valid.get(), first, count)) return;
         for (uint64_t q = first; q < first + count; ++q)
@@ -976,6 +1143,10 @@ void forget(uint64_t addr, uint64_t size, bool ban) {
         set_bits(r->valid.get(), first, count, false);
         r->lost();
         set_bits(r->written.get(), first, count, true);
+        if (r->wdirty) {
+            const uint64_t w0 = first >> 6, w1 = (first + count - 1) >> 6;
+            for (uint64_t w = w0; w <= w1; ++w) r->wdirty[w >> 6].fetch_or(uint64_t{1} << (w & 63), std::memory_order_acq_rel);
+        }
     });
 }
 

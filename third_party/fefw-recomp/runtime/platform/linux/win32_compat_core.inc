@@ -198,6 +198,23 @@ BOOL nxrt_host_dmabuf_overlaps(uint64_t base, uint64_t size) {
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     return dmabuf_overlaps_locked(base, base + size) ? TRUE : FALSE;
 }
+BOOL nxrt_host_dmabuf_covers(uint64_t base, uint64_t size) {
+    if (!size || (base & 0xFFF) || (size & 0xFFF)) return FALSE;
+    std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
+    const uint64_t end = base + size;
+    if (end < base) return FALSE;
+    uint64_t cur = base;
+    while (cur < end) {
+        auto it = g_dmabuf_ranges.upper_bound(cur);
+        if (it != g_dmabuf_ranges.begin()) {
+            auto p = std::prev(it);
+            if (p->first + p->second > cur) it = p;
+        }
+        if (it == g_dmabuf_ranges.end() || it->first > cur || it->first + it->second <= cur) return FALSE;
+        cur = std::min(end, it->first + it->second);
+    }
+    return TRUE;
+}
 
 BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD protect, PDWORD old) {
     invalidate_maps();

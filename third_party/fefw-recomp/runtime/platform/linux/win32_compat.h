@@ -1404,6 +1404,7 @@ int nxrt_fault_catch(void (*fn)(void*), void* arg);
 BOOL nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd);
 BOOL nxrt_host_dmabuf_unbind(uint64_t base, uint64_t size);
 BOOL nxrt_host_dmabuf_overlaps(uint64_t base, uint64_t size);
+BOOL nxrt_host_dmabuf_covers(uint64_t base, uint64_t size);
 BOOL DeviceIoControl(HANDLE h, DWORD code, LPVOID in, DWORD in_size, LPVOID out, DWORD out_size, LPDWORD returned, LPOVERLAPPED ov);
 #define FSCTL_SET_SPARSE 0x000900C4u
 extern "C" void nxrt_linux_display_size(int* w, int* h) __attribute__((weak));
