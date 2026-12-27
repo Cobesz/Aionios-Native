@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // xc3_shortcuts: a key or a spare pad button for each thing the shortcuts under ZL can do (F1 menu, Key bindings, "Shortcuts").
 //
-// The game's shortcuts are a page of the field's menus (4 places, chosen from a table of 24 rows, 18 in Future Redeemed). It is updated 30
-// times a second whether it shows or not. A press of ours takes the way a press there takes, minus the page: the same question whether a
-// menu may open now, the same two about the row (known yet, usable here), the same sound if not, and the same step that opens it. So a page
-// the story has not given yet, or one that is closed in a fight, stays as it is under ZL.
-// Nothing here needs a lifter site: the update is called through a table and is wrapped in it.
+// The game's shortcuts are a page of the field's menus (4 places, chosen from a table of 24 rows, 18 in Future Redeemed). While no menu is open
+// it is updated 30 times a second, whether it shows or not. A press of ours takes the way a press there takes, minus the page: the same question
+// whether a menu may open now, the same two about the row (known yet, usable here), the same sound if not, and the same step that opens it. So a
+// page the story has not given yet, or one that is closed in a fight, stays as it is under ZL.
+// With a menu open that page rests, and the open menu's own step notices the press. The port then presses B until the menu is gone, as a player
+// would: every page knows how to leave that way, and a question is answered with No. Then it opens the page. The page that a press opened is
+// closed by the same press.
+// Nothing here needs a lifter site: both steps are called through a table and are wrapped in it.
 #include "xc3_shortcuts.h"
 
+#include <atomic>
 #include <chrono>
 #include <cstring>
 #include <iterator>
@@ -32,11 +36,17 @@ constexpr uint64_t kCloses   = 0x710066bd80ull;   // (&world, id): the shortcuts
 constexpr uint64_t kClose    = 0x7100b650a0ull;   // (page)
 constexpr uint64_t kNoSound  = 0x710073d660ull;   // (world)
 constexpr uint64_t kOpenStep = 0x7100b65160ull, kStepCall = 0x7100b657f0ull;      // the page's next step, and what calls such a step
+constexpr uint64_t kMenuStep = 0x7100e2f810ull, kMenuWorld = 0x7100e1cef0ull;     // (menu): is it gone yet, 30 times a second; its world
+constexpr uint64_t kFieldFlags = 0x7100f93220ull;               // (&world): +0xe8, what the field is busy with
+constexpr uint32_t kMenuFlag = 0x2000;                          // there: the main menu or a page of it is open
+constexpr uint32_t kOtherFlags = 0x02000d00 | 0x8058;           // there: things that keep a menu closed (0x7100e2f060)
+constexpr int kPressMs = 60, kPressEveryMs = 170, kCloseMs = 6000, kWaitMs = 1000;
 constexpr uint32_t kMainTable = 0x12a, kRedeemedTable = 0x1ff;
 constexpr uint32_t kMainRows = 24, kRedeemedRows = 18;
 
 uint64_t g_base = 0;
-nxrt::GuestFn g_update = nullptr;
+std::atomic<int64_t> g_b_until{0};           // B is down until then (presses_b)
+nxrt::GuestFn g_update = nullptr, g_menu_step = nullptr;
 
 uint64_t at(uint64_t guest) { return g_base + (guest - 0x7100000000ull); }
 uint8_t* ptr(uint64_t a) { return reinterpret_cast<uint8_t*>(static_cast<uintptr_t>(a)); }
@@ -66,12 +76,14 @@ const Page* pressed() {
     return p;
 }
 
-// False: no menu can open at the moment.
-bool open(Ctx* c, uint64_t page, const Page& p) {
+uint32_t field_flags(Ctx* c, uint64_t world) {
+    const uint64_t f = world ? call(c, kFieldFlags, reinterpret_cast<uintptr_t>(&world)) : 0;
+    return f ? rd<uint32_t>(f + 0xe8) : 0;
+}
+
+// The page's row in the game's table if it can be used here, else 0 and the game's error sound.
+uint32_t usable_row(Ctx* c, uint64_t world, const Page& p) {
     const char* name = nxrt::play::act_info(p.act).name;
-    uint64_t world = call(c, kWorld, page);
-    const bool showing = rd<uint8_t>(page + 0xb42) == 1;
-    if (!world || rd<int32_t>(page + 0xb28) > 0 || !(call(c, kMayOpen, world, 1, showing, 1) & 1)) return false;
     const bool redeemed = call(c, kRedeemed, world) & 1;
     const uint64_t table = call(c, kTable, call(c, kTables, world), redeemed ? kRedeemedTable : kMainTable);
     uint32_t id = 0;
@@ -83,8 +95,18 @@ bool open(Ctx* c, uint64_t page, const Page& p) {
     if (!id || !(call(c, kUsable, where, id) & 1)) {
         NXLOG_I("xc3", "shortcut %s: %s", name, id ? "not usable now" : "not in this story");
         call(c, kNoSound, world);
-        return true;
+        return 0;
     }
+    return id;
+}
+
+// False: no menu can open at the moment.
+bool open(Ctx* c, uint64_t world, uint64_t page, const Page& p, bool* opened) {
+    const bool showing = rd<uint8_t>(page + 0xb42) == 1;
+    if (!world || rd<int32_t>(page + 0xb28) > 0 || !(call(c, kMayOpen, world, 1, showing, 1) & 1)) return false;
+    const uint32_t id = usable_row(c, world, p);
+    if (!id) return true;
+    const uint64_t where = reinterpret_cast<uintptr_t>(&world);
     if (showing && (call(c, kCloses, where, id) & 1)) call(c, kClose, page);
     wr<uint32_t>(page + 0xb28, id);             // what 0x7100b65250 does with a press on the page
     wr<uint32_t>(page + 0xb2c, 0);
@@ -92,33 +114,100 @@ bool open(Ctx* c, uint64_t page, const Page& p) {
     wr<uint64_t>(page + 0x50, 0);
     wr<uint64_t>(page + 0x38, page);
     wr<uint64_t>(page + 0x40, at(kStepCall));
-    NXLOG_I("xc3", "shortcut %s", name);
+    NXLOG_I("xc3", "shortcut %s", nxrt::play::act_info(p.act).name);
+    *opened = true;
     return true;
+}
+
+// What a press waits for. Pressed in the middle of a jump, say: a moment for the first time a menu can open.
+struct {
+    const Page* page = nullptr;         // to open; null while `closing`: only close
+    bool closing = false;
+    int64_t until = 0, next_b = 0;
+    const Page* shown = nullptr;        // opened by a press of ours, with `shown_seen` once its menu was there; null when that is gone
+    bool shown_seen = false;
+    int64_t shown_at = 0;
+} g_want;
+
+// `page`: the shortcuts page, 0 from the open menu's step (which only closes).
+void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
+    auto& w = g_want;
+    const int64_t now = ms();
+    const uint32_t flags = field_flags(c, world);
+    const bool menu = flags & kMenuFlag;
+    if (menu) w.shown_seen = true;
+    else if (w.shown && (w.shown_seen || now - w.shown_at > 3000)) w.shown = nullptr;
+    if (press) {
+        const char* name = nxrt::play::act_info(press->act).name;
+        w.page = press;
+        w.closing = false;
+        w.until = now + kWaitMs;
+        if (menu && (flags & kOtherFlags)) {
+            NXLOG_I("xc3", "shortcut %s: this menu stays (flags %x)", name, flags);
+            w.page = nullptr;
+        } else if (menu && press == w.shown) {
+            NXLOG_I("xc3", "shortcut %s: closes its page", name);
+            w.page = nullptr;
+            w.closing = true;
+        } else if (menu) {
+            if (usable_row(c, world, *press)) w.closing = true;
+            else w.page = nullptr;
+        }
+        if (w.closing) { w.until = now + kCloseMs; w.next_b = now; }
+    }
+    if (w.closing) {
+        if (menu && now < w.until) {
+            if (now >= w.next_b) { g_b_until = now + kPressMs; w.next_b = now + kPressEveryMs; }
+            return;
+        }
+        w.closing = false;
+        g_b_until = 0;                          // up again before the field listens: B jumps there
+        if (menu) NXLOG_I("xc3", "shortcut: the open menu did not close");
+        if (now >= w.until) w.page = nullptr;
+        w.until = now + kWaitMs;
+    }
+    if (!w.page || menu || !page) return;
+    bool opened = false;
+    const bool done = open(c, world, page, *w.page, &opened);
+    if (!done && now < w.until) return;
+    if (!done) NXLOG_I("xc3", "shortcut %s: no menu can open now", nxrt::play::act_info(w.page->act).name);
+    if (opened) { w.shown = w.page; w.shown_seen = false; w.shown_at = now; }
+    w.page = nullptr;
+}
+
+void run(Ctx* c, uint64_t world_of, uint64_t object, uint64_t page) {
+    const Page* press = pressed();
+    if (!press && !g_want.page && !g_want.closing && !g_want.shown) return;
+    Ctx saved;
+    std::memcpy(&saved, c, sizeof saved);
+    if (const uint64_t world = call(c, world_of, object)) step(c, world, page, press);
+    std::memcpy(c, &saved, sizeof saved);
 }
 
 void update(Ctx* c) {
     const uint64_t page = c->x[0];
     g_update(c);
-    // Pressed in the middle of a jump, say: it waits a moment for the first time a menu can open.
-    static const Page* waiting = nullptr;
-    static int64_t until = 0;
-    if (!page) return;
-    if (const Page* p = pressed()) { waiting = p; until = ms() + 1000; }
-    if (!waiting) return;
-    Ctx saved;
-    std::memcpy(&saved, c, sizeof saved);
-    const bool done = open(c, page, *waiting);
-    std::memcpy(c, &saved, sizeof saved);
-    if (!done && ms() < until) return;
-    if (!done) NXLOG_I("xc3", "shortcut %s: no menu can open now", nxrt::play::act_info(waiting->act).name);
-    waiting = nullptr;
+    if (page) run(c, kWorld, page, page);
+}
+
+void menu_step(Ctx* c) {
+    const uint64_t menu = c->x[0];
+    if (menu) run(c, kMenuWorld, menu, 0);
+    g_menu_step(c);
 }
 }  // namespace
+
+bool presses_b() { return ms() < g_b_until; }
 
 void install(uint64_t main_base) {
     g_base = main_base;
     g_update = nxrt::fn_lookup(at(kUpdate));
-    if (g_update) nxrt::fn_register(at(kUpdate), update);
-    else NXLOG_W("xc3", "shortcuts: no function at 0x%llx", static_cast<unsigned long long>(kUpdate));
+    g_menu_step = nxrt::fn_lookup(at(kMenuStep));
+    if (!g_update || !g_menu_step) {
+        NXLOG_W("xc3", "shortcuts: a function of the game is missing");
+        return;
+    }
+    nxrt::fn_register(at(kUpdate), update);
+    nxrt::fn_register(at(kMenuStep), menu_step);
 }
 }  // namespace xc3::shortcuts

@@ -502,6 +502,8 @@ class LiveInput final : public nxrt::hid::ManualInputSource {
 public:
     void poll(nxrt::hid::InputSnapshot &out) override {
         nxrt::hid::ManualInputSource::poll(out);   // scripted presses / connected pads from the harness
+        if (xc3::shortcuts::presses_b())        // a shortcut closes the open menu, also while another window has the focus
+            for (uint32_t slot : {0u, 9u}) out.npad[slot].buttons |= nxrt::hid::btn(nxrt::hid::kBtnB);
         live(out);
         route_record(out);                         // what the game saw, for XC2_ROUTE_OUT
     }

@@ -256,6 +256,9 @@ Party Skills, Party Formation, Hero Roster, Training Drills, Tips, Control Guide
 Redeemed's Affinity Goals, Unity, Collectopaedia, Enemypaedia and Community. None is bound at first. The game's own rules hold: a page
 the story has not given yet, or one that cannot be opened in a fight, stays closed.
 
+They work from inside the main menu and its pages too: the open page closes by itself and the other one opens, usually within a second. The
+button that opened a page closes it again. A question on the screen is answered with No, as with B, so nothing is saved or changed by it.
+
 These buttons of a controller can be bound, to a shortcut or to any other action of that list: paddles, the extra buttons some
 controllers have (M buttons, share, capture), the touchpad's click, both stick clicks and View / -. A stick click or View / - that is
 bound no longer does what it did before; View / - with Menu / + still opens the F1 menu. The controller has to send its extra buttons

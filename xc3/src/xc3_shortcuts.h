@@ -37,4 +37,5 @@ constexpr Page kPages[] = {
 };
 
 void install(uint64_t main_base);
+bool presses_b();       // B is to be down now: an open menu is being closed (read by the input source at every poll)
 }  // namespace xc3::shortcuts
