@@ -276,27 +276,67 @@ void invalidate_maps() { g_maps_gen.fetch_add(1, std::memory_order_acq_rel); }
 
 void load_maps_locked() {
     g_maps_entries.clear();
-    FILE* f = std::fopen("/proc/self/maps", "r");
-    if (f) {
-        char line[1024];
-        while (std::fgets(line, sizeof line, f)) {
-            unsigned long long s = 0, e = 0;
-            char perms[8] = {}, dev[16] = {}, path[512] = {};
-            unsigned long long off = 0, inode = 0;
-            int n = std::sscanf(line, "%llx-%llx %4s %llx %15s %llu %511[^\n]", &s, &e, perms, &off, dev, &inode, path);
-            if (n >= 6) {
-                MapEntry m{s, e, {}, {}};
-                std::memcpy(m.perms, perms, 4);
-                m.perms[4] = 0;
-                if (n >= 7) {
-                    const char* p = path;
-                    while (*p == ' ') ++p;
-                    m.path = p;
-                }
-                g_maps_entries.push_back(std::move(m));
-            }
+    const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        // Read the file in one go and parse the lines by hand: this runs again for external mappings and on the
+        // periodic refresh, and per-line fopen/sscanf cost milliseconds with a fragmented address map.
+        std::string data;
+        char buf[65536];
+        for (;;) {
+            const ssize_t n = ::read(fd, buf, sizeof buf);
+            if (n <= 0) break;
+            data.append(buf, static_cast<size_t>(n));
         }
-        std::fclose(f);
+        ::close(fd);
+        const auto hexval = [](char c) -> int {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+            return -1;
+        };
+        const char* p = data.data();
+        const char* const end = p + data.size();
+        while (p < end) {
+            const char* line = p;
+            const char* nl = static_cast<const char*>(std::memchr(p, '\n', static_cast<size_t>(end - p)));
+            const char* le = nl ? nl : end;
+            p = nl ? nl + 1 : end;
+            const char* q = line;
+            uint64_t s = 0, e = 0;
+            bool any = false;
+            while (q < le) {
+                const int h = hexval(*q);
+                if (h < 0) break;
+                s = (s << 4) | static_cast<uint64_t>(h);
+                any = true;
+                ++q;
+            }
+            if (!any || q >= le || *q != '-') continue;
+            ++q;
+            any = false;
+            while (q < le) {
+                const int h = hexval(*q);
+                if (h < 0) break;
+                e = (e << 4) | static_cast<uint64_t>(h);
+                any = true;
+                ++q;
+            }
+            if (!any || q >= le || *q != ' ' || q + 5 > le) continue;
+            ++q;
+            MapEntry m{s, e, {q[0], q[1], q[2], q[3], 0}, {}};
+            q += 4;
+            for (int tok = 0; tok < 3; ++tok) {   // offset, dev, inode
+                while (q < le && *q == ' ') ++q;
+                while (q < le && *q != ' ') ++q;
+            }
+            if (q < le) {
+                while (q < le && *q == ' ') ++q;
+                const char* pe = le;
+                while (pe > q && (pe[-1] == '\r' || pe[-1] == ' ')) --pe;
+                if (pe > q) m.path.assign(q, static_cast<size_t>(pe - q));
+            }
+            g_maps_entries.push_back(std::move(m));
+        }
     }
     g_maps_loaded_gen = g_maps_gen.load(std::memory_order_acquire);
     g_maps_loaded_at = std::chrono::steady_clock::now();
@@ -316,6 +356,34 @@ const std::vector<MapEntry>& maps_locked_refresh() {
 std::vector<MapEntry> read_maps() {
     std::lock_guard<std::recursive_mutex> lk(g_maps_mu);
     return maps_locked_refresh();
+}
+
+// Removes [base, base + size) from the cached maps snapshot after a registered mapping is released. Avoiding a full
+// /proc/self/maps reload for every UnmapPhysicalMemory keeps VirtualQuery cheap while many small mappings come and go.
+void maps_remove_range(uint64_t base, uint64_t size) {
+    std::lock_guard<std::recursive_mutex> lk(g_maps_mu);
+    if (g_maps_loaded_at.time_since_epoch().count() == 0) return;
+    const uint64_t end = base + size;
+    if (end < base) return;
+    std::vector<MapEntry> out;
+    out.reserve(g_maps_entries.size() + 1);
+    for (MapEntry e : g_maps_entries) {
+        if (e.end <= base || e.start >= end) {
+            out.push_back(std::move(e));
+            continue;
+        }
+        if (e.start < base) {
+            MapEntry l = e;
+            l.end = base;
+            out.push_back(std::move(l));
+        }
+        if (e.end > end) {
+            MapEntry r = e;
+            r.start = end;
+            out.push_back(std::move(r));
+        }
+    }
+    g_maps_entries.swap(out);
 }
 
 MemRegion* find_region_locked(uint64_t addr, uint64_t* page_index = nullptr) {
@@ -468,7 +536,8 @@ bool dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
         if (got != MAP_FAILED) ::munmap(got, size);
         return false;
     }
-    invalidate_maps();
+    // Same address range, still registered: VirtualQuery reads r->prot, and no protection change invalidates the
+    // /proc/self/maps cache here.
     g_dmabuf_ranges[base] = size;
     dmabuf_apply_perms_locked(base, end - base);
     return true;
@@ -503,7 +572,6 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
     }
     ::munmap(tmp, size);
     g_dmabuf_ranges.erase(it);
-    invalidate_maps();
     dmabuf_apply_perms_locked(base, size);
     return true;
 }

@@ -19,7 +19,6 @@ ThreadObj* peek_thread(HANDLE h) {
 void register_write_watch(uint64_t base, uint64_t size);
 void unregister_write_watch(uint64_t base);
 LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) {
-    invalidate_maps();
     if (size == 0) return nullptr;
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     const uint64_t a = reinterpret_cast<uint64_t>(addr);
@@ -65,6 +64,8 @@ LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) {
             MemRegion& r = g_mem[base];
             for (auto& b : r.prot) b = static_cast<uint8_t>(protect);
         }
+        // No maps-cache invalidation: VirtualQuery answers this region from g_mem and stops free gaps at the next
+        // registered region, so mapping guest memory does not force every other thread to re-read /proc/self/maps.
         return reinterpret_cast<void*>(base);
     }
     if (type & MEM_COMMIT) {
@@ -75,6 +76,7 @@ LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) {
         if (!region) {
             // Not ours (a mapping the C runtime made): mprotect directly if it is mapped.
             if (::mprotect(reinterpret_cast<void*>(start), end - start, posix_from_prot(protect)) == 0) {
+                invalidate_maps();   // protection changed outside the registry
                 return reinterpret_cast<void*>(start);
             }
             set_error_from_errno();
@@ -103,7 +105,6 @@ LPVOID VirtualAlloc(LPVOID addr, SIZE_T size, DWORD type, DWORD protect) {
 LPVOID VirtualAllocEx(HANDLE, LPVOID addr, SIZE_T size, DWORD type, DWORD protect) { return VirtualAlloc(addr, size, type, protect); }
 
 BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
-    invalidate_maps();
     if (!addr) return FALSE;
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     const uint64_t base = reinterpret_cast<uint64_t>(addr);
@@ -116,21 +117,28 @@ BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
                 MemRegion copy = *r;
                 g_mem.erase(r->base);
                 section_remove_view_locked(copy);
+                maps_remove_range(base, copy.size);
                 return TRUE;
             }
             // Erase every region belonging to this reservation (committed sub-regions are stored inside one record).
+            const uint64_t released_base = r->base;
             ::munmap(reinterpret_cast<void*>(alloc_base), alloc_size);
             unregister_write_watch(alloc_base);
             static thread_local bool in_erase = false;
             (void)in_erase;
-            g_mem.erase(r->base);
+            g_mem.erase(released_base);
+            maps_remove_range(alloc_base, alloc_size);
             return TRUE;
         }
         // A mapping created by VirtualAlloc(MEM_COMMIT) without a reservation, or a view the registry does not know.
+        invalidate_maps();
         const auto maps = read_maps();
         for (const auto& m : maps) {
             if (m.start == base) {
-                if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) return TRUE;
+                if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) {
+                    invalidate_maps();
+                    return TRUE;
+                }
                 set_error_from_errno();
                 return FALSE;
             }
@@ -184,12 +192,11 @@ BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
 }
 
 BOOL nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd) {
-    invalidate_maps();
+    // The range stays registered: its VirtualQuery answer comes from g_mem, not from a /proc/self/maps reload.
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     return dmabuf_bind_locked(base, size, fd) ? TRUE : FALSE;
 }
 BOOL nxrt_host_dmabuf_unbind(uint64_t base, uint64_t size) {
-    invalidate_maps();
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     return dmabuf_unbind_locked(base, size) ? TRUE : FALSE;
 }
@@ -217,7 +224,6 @@ BOOL nxrt_host_dmabuf_covers(uint64_t base, uint64_t size) {
 }
 
 BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD protect, PDWORD old) {
-    invalidate_maps();
     if (!addr || size == 0) { SetLastError(ERROR_INVALID_PARAMETER); return FALSE; }
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
     const uint64_t start = reinterpret_cast<uint64_t>(addr) & ~uint64_t{0xFFF};
@@ -240,8 +246,11 @@ BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD protect, PDWORD old) {
             r->prot[p] = (protect == PAGE_NOACCESS && !r->view) ? 0 : static_cast<uint8_t>(protect);
         return TRUE;
     }
-    // A mapping outside our registry: ask /proc/self/maps for the current protection.
+    // A mapping outside our registry: ask /proc/self/maps for the current protection. Inside registered regions
+    // protection changes do not touch the maps cache: VirtualQuery answers them from the region's page table, and the
+    // write tracker makes many of these changes per frame.
     if (old) {
+        invalidate_maps();
         *old = PAGE_READWRITE;
         for (const auto& m : read_maps()) {
             if (start >= m.start && start < m.end) {
@@ -252,6 +261,7 @@ BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD protect, PDWORD old) {
         }
     }
     if (!page_protect_range(start, end - start, protect)) { set_error_from_errno(); return FALSE; }
+    invalidate_maps();
     return TRUE;
 }
 
@@ -283,11 +293,33 @@ SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
         }
     }
     // Not in our registry: consult the cached /proc/self/maps snapshot. A gap is MEM_FREE until the next mapping (or the
-    // address limit). A binary search over the sorted entries keeps the VAMM granule scan fast.
+    // address limit). A binary search over the sorted entries keeps the VAMM granule scan fast. Registered regions
+    // created after the snapshot are not in it (their creation does not invalidate it), so the gap also stops at the
+    // next region in g_mem.
+    const uint64_t kLimit = 0x7FFFFFFFFFFFull;
+    uint64_t next_reg = kLimit;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
+        if (MemRegion* r = find_region_locked(a)) {
+            const uint64_t p = (a - r->base) / 4096;
+            const uint8_t cur = p < r->prot.size() ? r->prot[p] : 0;
+            uint64_t q = p + 1;
+            while (q < r->prot.size() && r->prot[q] == cur) ++q;
+            mbi->BaseAddress = reinterpret_cast<PVOID>(r->base + p * 4096);
+            mbi->AllocationBase = reinterpret_cast<PVOID>(r->alloc_base);
+            mbi->AllocationProtect = r->prot.empty() ? PAGE_NOACCESS : (r->prot[0] ? r->prot[0] : PAGE_NOACCESS);
+            mbi->RegionSize = (q - p) * 4096;
+            mbi->Protect = cur ? cur : PAGE_NOACCESS;
+            mbi->State = cur ? MEM_COMMIT : MEM_RESERVE;
+            mbi->Type = r->type;
+            return sizeof *mbi;
+        }
+        auto next = g_mem.lower_bound(a);
+        if (next != g_mem.end()) next_reg = next->first;
+    }
     {
         std::lock_guard<std::recursive_mutex> lk(g_maps_mu);
         const std::vector<MapEntry>& maps = maps_locked_refresh();
-        const uint64_t kLimit = 0x7FFFFFFFFFFFull;
         size_t lo = 0, hi = maps.size();
         while (lo < hi) {
             const size_t mid = (lo + hi) / 2;
@@ -306,8 +338,11 @@ SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
             mbi->Type = (m.perms[3] == 's' || !m.path.empty()) ? MEM_MAPPED : MEM_PRIVATE;
             return sizeof *mbi;
         }
+        uint64_t next = lo < maps.size() ? maps[lo].start : kLimit;
+        if (next_reg < next) next = next_reg;
+        if (next < a) next = kLimit;
         mbi->BaseAddress = reinterpret_cast<PVOID>(a);
-        mbi->RegionSize = (lo < maps.size() ? maps[lo].start : kLimit) - a;
+        mbi->RegionSize = next - a;
         mbi->State = MEM_FREE;
         mbi->Protect = PAGE_NOACCESS;
         mbi->Type = 0;
@@ -601,6 +636,7 @@ BOOL UnmapViewOfFile(LPCVOID addr) {
         MemRegion copy = *r;
         g_mem.erase(r->base);
         section_remove_view_locked(copy);
+        invalidate_maps();
         return TRUE;
     }
     for (const auto& m : read_maps()) {

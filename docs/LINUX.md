@@ -96,6 +96,18 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   player-side test.
 - `nxrt_tests` on Linux covers the new tracker: `svc_memory.vamm_dmabuf_write_protection_tracks_writes` checks
   dma-buf detection, write faults (including a same-value write), `capture_poll` re-arm/report and validity.
+- Linux `VirtualQuery`/`/proc/self/maps` cache fix (2026-12-28): `MapPhysicalMemory` validates each 64 KiB granule
+  through `VirtualQuery`, and every `VirtualProtect` write-tracking change, `VirtualAlloc` reservation and `VirtualFree`
+  release bumped the maps generation, forcing every following `VirtualQuery` to re-read and parse `/proc/self/maps`
+  (20-26 ms per check, bursts of them in field/menu content loads, producing 0.5-5 s freezes and fps swings).
+  Registered protection changes and new reservations now leave the maps cache alone, `VirtualQuery` answers registered
+  ranges from `g_mem` and stops free gaps at the next registered region, released registered ranges are removed from
+  the cached snapshot in place, and the maps file is parsed from one buffered read. `memory.virtual_query_tracks_registered_mappings_without_map_reload`
+  covers it. A scripted 240 fps field/menu run with the player's save (title → field → movement → attack → menu) now
+  shows no watchdog freeze after boot (was 0.5-1.2 s freezes on movement and on opening the main menu), steady
+  192-207 fps in field (was 151-194 with repeated stalls) and no slow frame over 300 ms after the save load. The
+  boot-time title asset load pause remains (~1.9 s on this machine, down from ~3.4 s once the maps reload storm was
+  removed) while the game's own CPU loading code runs.
 - The runtime and launcher are built in the Ubuntu 22.04 / glibc 2.35 environment; `libxc3_rt.so` requires at most
   GLIBC_2.35 and only libc, libm and libz at run time (libvpx, libvorbis, ogg, SDL3, dav1d, libstdc++ and libgcc are
   linked in; SDL3 dlopens the host's `libudev.so.1`, and `libusb-1.0.so.0` for controllers that need libusb, at
