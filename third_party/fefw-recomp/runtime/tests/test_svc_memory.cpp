@@ -482,6 +482,56 @@ NXTEST(capture_parallel_tracks_each_pool_and_preserves_overlapping_polls) {
     teardown();
 }
 
+NXTEST(physical_import_survives_until_last_chunk_is_freed) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x4000000;
+    CHECK_EQ(svc(0x2C, addr, 4 * kPg).rc, 0u);
+    *word_at(addr + kPg) = 123;
+    static std::shared_ptr<mem::PhysicalImport> pool, chunk;
+    static int calls;
+    calls = 0;
+    pool = mem::hold_physical_import(addr + kPg, 2 * kPg, [](uint64_t a, uint64_t n) {
+        CHECK_EQ(n, kPg);
+        CHECK(mem::is_mapped(a, n));
+        CHECK_EQ(*word_at(a), 123ull);
+        if (++calls == 1) pool.reset();
+        else chunk.reset();    // a deferred chunk survives the first retirement
+    });
+    chunk = pool;
+    CHECK(pool != nullptr);
+    CHECK_EQ(svc(0x2D, addr, kPg).rc, 0u);   // adjacent, same reservation
+    CHECK_EQ(svc(0x2D, addr + 3 * kPg, kPg).rc, 0u);
+    CHECK_EQ(calls, 0);
+    CHECK_EQ(svc(0x2D, addr + kPg, kPg).rc, 0u);
+    CHECK_EQ(calls, 2);
+    CHECK(!mem::is_mapped(addr + kPg, kPg));
+    CHECK_EQ(svc(0x2C, addr + kPg, kPg).rc, 0u);
+    CHECK_EQ(*word_at(addr + kPg), 0ull);
+    CHECK_EQ(svc(0x2D, addr + kPg, 2 * kPg).rc, 0u);
+    chunk.reset();
+    pool.reset();
+    teardown();
+}
+
+NXTEST(physical_memory_cannot_be_released_under_a_live_import) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x4000000, size = 5 * kMiB;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    *word_at(addr) = 456;
+    auto first = mem::hold_physical_import(addr, size, [](uint64_t, uint64_t) {});
+    auto second = mem::hold_physical_import(addr, kPg, [](uint64_t, uint64_t) {});
+    first.reset();
+    CHECK_EQ(svc(0x2D, addr, size).rc, kernel::kInvalidMemoryState);
+    CHECK(mem::is_mapped(addr, size));
+    CHECK_EQ(*word_at(addr), 456ull);
+    second.reset();
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    CHECK_EQ(*word_at(addr), 0ull);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    teardown();
+}
+
 // A large map shares host reservations of up to 2 MiB: holes in them, a remap of a hole, the write record across them, and their release.
 NXTEST(map_physical_memory_runs) {
     namespace ww = nxrt::mem::ww;

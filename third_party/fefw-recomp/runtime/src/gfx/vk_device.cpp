@@ -1567,8 +1567,13 @@ bool Device::note_device_lost(VkResult r, const char* where) {
     if (!impl_) return r == VK_ERROR_DEVICE_LOST;
     if (r != VK_ERROR_DEVICE_LOST) return impl_->device_lost.load(std::memory_order_acquire);
     if (!impl_->device_lost.exchange(true, std::memory_order_acq_rel)) {
+        // Querying the driver can take seconds. Preserve the first observer even if the query stalls.
+        const auto detected = std::chrono::steady_clock::now();
+        NXLOG_E(kTag, "first device loss detected at %s, collecting fault data", where ? where : "(unknown)");
         const std::string why = query_device_fault();
         const std::string cps = query_checkpoints();
+        const double query_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - detected).count();
+        NXLOG_E(kTag, "device fault and checkpoint queries took %.1f ms", query_ms);
         NXLOG_E(kTag, "VK_ERROR_DEVICE_LOST observed at %s%s%s%s%s", where ? where : "(unknown)",
                 why.empty() ? "" : "; device fault: ", why.empty() ? "" : why.c_str(),
                 cps.empty() ? "" : "; checkpoints: ", cps.empty() ? "" : cps.c_str());
@@ -1596,7 +1601,9 @@ bool Device::note_device_lost(VkResult r, const char* where) {
 }
 
 std::string Device::query_device_fault() const {
-    if (!impl_ || !features_.device_fault || !device_) return {};
+    // The watchdog can ask for a report on a healthy device. VK_EXT_device_fault is
+    // only valid after loss, and querying early can cache an empty report.
+    if (!device_lost() || !features_.device_fault || !device_) return {};
     std::unique_lock<std::mutex> lk(impl_->fault_mu, std::try_to_lock);
     if (!lk.owns_lock()) return {};
     if (impl_->fault_queried && !impl_->fault_text.empty()) return impl_->fault_text;
@@ -1608,7 +1615,7 @@ std::string Device::query_device_fault() const {
     VkDeviceFaultCountsEXT counts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};
     VkResult cr = pfn(device_, &counts, nullptr);
     // The driver has its account ready a moment after the loss: asked at once, NVIDIA's had none in about half of the losses. The picture is
-    // gone for good by now, so waiting costs nothing. (The freeze report asks too, of a device that is still fine: no waiting then.)
+    // gone for good by now, so waiting costs nothing.
     for (int i = 0; i < 20 && device_lost() && (cr != VK_SUCCESS || !(counts.addressInfoCount || counts.vendorInfoCount || counts.vendorBinarySize)); ++i) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
         counts = {VK_STRUCTURE_TYPE_DEVICE_FAULT_COUNTS_EXT};

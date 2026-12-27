@@ -224,7 +224,7 @@ void save_cache() {
     std::string path;
     {
         std::unique_lock<std::shared_mutex> lk(g_cache_rw_mu);
-        if (!g_cache || g_cache_path.empty() || !g_cache_save_on.load(std::memory_order_relaxed)) return;
+        if (!g_cache || g_cache_path.empty() || !g_cache_save_on.load(std::memory_order_relaxed) || device().device_lost()) return;
         g_cache_dirty.store(false);
         g_new_since_save.store(0);
         if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) return;
@@ -240,6 +240,11 @@ void save_cache() {
         if (!f) return;
         f.write(data.data(), static_cast<std::streamsize>(n));
         if (!f) return;
+    }
+    if (device().device_lost()) {
+        std::error_code ignored;
+        std::filesystem::remove(tmp, ignored);
+        return;
     }
     if (n >= (64u << 20)) g_cache_big.store(true, std::memory_order_relaxed);
     std::error_code ec;
@@ -1227,9 +1232,13 @@ VkResult create_graphics_pipeline_tracked(VkDevice dev, VkPipelineCache cache, c
     info.pStages = stages.data();
     std::shared_lock<std::shared_mutex> cache_lk(g_cache_rw_mu, std::defer_lock);
     if (cache != VK_NULL_HANDLE) cache_lk.lock();
-    const VkResult r = vkCreateGraphicsPipelines(dev, cache, 1, &info, nullptr, out);
+    const VkResult r = device().device_lost() ? VK_ERROR_DEVICE_LOST : vkCreateGraphicsPipelines(dev, cache, 1, &info, nullptr, out);
     if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - t0);
     compiles_in_flight().fetch_sub(1, std::memory_order_relaxed);
+    if (r == VK_ERROR_DEVICE_LOST) {
+        if (cache_lk.owns_lock()) cache_lk.unlock();
+        device().note_device_lost(r, "vkCreateGraphicsPipelines");
+    }
     return r;
 }
 
@@ -1238,9 +1247,13 @@ VkResult create_compute_pipeline_tracked(VkDevice dev, VkPipelineCache cache, co
     const uint64_t t0 = nxrt::hitch_ticks();
     std::shared_lock<std::shared_mutex> cache_lk(g_cache_rw_mu, std::defer_lock);
     if (cache != VK_NULL_HANDLE) cache_lk.lock();
-    const VkResult r = vkCreateComputePipelines(dev, cache, 1, ci, nullptr, out);
+    const VkResult r = device().device_lost() ? VK_ERROR_DEVICE_LOST : vkCreateComputePipelines(dev, cache, 1, ci, nullptr, out);
     if (nxrt::hitch_on_render_thread()) nxrt::hitch_phase_add(nxrt::kHpRenderPipeline, nxrt::hitch_ticks() - t0);
     compiles_in_flight().fetch_sub(1, std::memory_order_relaxed);
+    if (r == VK_ERROR_DEVICE_LOST) {
+        if (cache_lk.owns_lock()) cache_lk.unlock();
+        device().note_device_lost(r, "vkCreateComputePipelines");
+    }
     return r;
 }
 
@@ -1263,6 +1276,7 @@ void configure_guest_subgroup(VkPipelineShaderStageCreateInfo& stage,
 }
 
 VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& layout) {
+    if (device().device_lost()) return VK_NULL_HANDLE;
     ensure_cache();
     const auto t0 = std::chrono::steady_clock::now();
 
