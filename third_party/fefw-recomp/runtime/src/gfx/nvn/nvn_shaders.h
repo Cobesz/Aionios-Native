@@ -164,6 +164,7 @@ struct ShaderReflection {
     std::vector<uint32_t> builtins_in, builtins_out;  // SPIR-V BuiltIn values (on variables or block members)
     std::vector<uint32_t> builtins_used_in, builtins_used_out;  // built-in block members an access chain reaches (used, not only declared)
     bool uses_support_buffer = false;
+    bool split_depth = false;                      // vertex: writes (w - z) / 2 as gl_Position.z (exact_depth), for a reversed 0..1 depth range
 
     const DescriptorBinding* find(uint32_t set, uint32_t binding) const;
     // Vertex: the attribute locations the shader reads. Fragment: the render targets it writes.
@@ -215,6 +216,7 @@ enum PoolBinding : uint32_t { kPoolSamplers = 0, kPoolTex2D = 1, kPoolTexCube = 
 int pool_binding_of(const DescriptorBinding& b);    // its binding in kPoolSet; -1 when the shape has none
 // [nvn] quad_slopes, `auto` settled by the card in use (false before one is chosen).
 bool quad_slopes_on();
+bool split_depth_on();
 // Moves the pool arrays of a module to kPoolSet: rewrites their DescriptorSet / Binding decorations, found by the translator's numbers
 // (declared_set / declared_binding, so words read again can be moved with a reflection moved before), and the reflection. False with a
 // reason when an array has a shape or length the set does not have.

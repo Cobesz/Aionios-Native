@@ -1831,6 +1831,7 @@ float g_vp_widen = 1.0f;
 float g_vp_shift = 0.0f;
 float g_vp_shift_y = 0.0f;
 
+bool g_vp_split = false;   // the bound vertex shader writes its depth apart (ShaderReflection::split_depth)
 void set_viewports_and_scissors() {
     VkCommandBuffer cb = F->cb;
     VkViewport vp[16];
@@ -2119,6 +2120,8 @@ void set_viewports_and_scissors() {
             sc[i] = {{0, 0}, P.extent};
         }
     }
+    if (g_vp_split)   // exact_depth: gl_Position.z holds (w - z) / 2, and 1 - that / w is the same depth (nvn_spirv_exact_depth.h)
+        for (uint32_t i = 0; i < nvp; ++i) std::swap(vp[i].minDepth, vp[i].maxDepth);
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
     if (!g_bound_dyn.vp_valid || g_bound_dyn.vp_count != nvp || std::memcmp(g_bound_dyn.vp, vp, nvp * sizeof(VkViewport)) != 0) {
         vkCmdSetViewportWithCount(cb, nvp, vp);
@@ -4868,7 +4871,10 @@ EffectiveDepth effective_depth(const Pass& P) {
 void set_dynamic_state(uint32_t dirty, VkPrimitiveTopology topo, bool indexed, int index_type) {
     VkCommandBuffer cb = F->cb;
     if (g_bound_dyn.cb != cb) g_bound_dyn.invalidate(cb);
-    if (dirty & kDynVp) set_viewports_and_scissors();
+    const bool split = S.stage[kVertex] && S.stage[kVertex]->refl.split_depth;
+    if (split && S.depth_mode != NVN_DEPTH_MODE_NEAR_IS_MINUS_W)
+        log_once("split-depth", "[nvn] split_depth: a draw with a 0..1 depth range, which it does not know: its depth is wrong");
+    if ((dirty & kDynVp) || split != g_vp_split) { g_vp_split = split; set_viewports_and_scissors(); }
     const bool cull_off = cull_off_for_current_draw();
     // [nvn] cull_off_all (NXRT_NVN_CULL_OFF_ALL, default 0): rasterise every draw with both faces. The probe for "this prop is not
     // culled by the wrong side": XC2 leaves pieces of geometry (a prop on the brazier, structures in the dock) with no pixels at all,

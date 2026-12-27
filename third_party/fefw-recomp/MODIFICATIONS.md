@@ -987,3 +987,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   (vk_device.cpp, nvn_pipeline.cpp, nvn_gpl.cpp, gfx.h). Regenerated runtime/docs/CONFIG.md.
 - 2026-12-27: `[media] film_pace`: a film's pictures are finished between two of the moments at which the game looks for them, so that each stays for the same number of
   frames (new film_pace.h, test_film_pace.cpp; video_codec.cpp/.h: `film_picture_taken`, called by the game module). Regenerated runtime/docs/CONFIG.md.
+- 2026-12-27: `[nvn] split_depth`: with `exact_depth`, a vertex shader writes (w - z) / 2 as its z and the draw has a depth range from 1 to 0 in a 0..1 clip space: the same
+  depth without the rounding step of a z next to a large w (nvn_spirv_exact_depth.h, nvn_shaders.cpp/.h, nvn_replay.cpp, nvn_gpl.cpp, nvn_pipeline.cpp; on NVIDIA's and Intel's cards).
+  A case for it in runtime/tests/gfx/test_exact_depth.cpp. Regenerated runtime/docs/CONFIG.md.

@@ -16,9 +16,14 @@ namespace nxrt::nvn {
 // replaced (`tolerance`, a share of w), so another camera, a shadow map or the HUD keeps its own, and nothing on the screen moves.
 // `planes`: the near and far planes of the cameras, 1 to 4 pairs. Every vertex shader that writes gl_Position.z and .w has to be given to this, as passes that draw the
 // same model twice compare for equal depth. True if the words were changed.
+// `split`: that z still has to be written as a number next to w, in steps of 0.2 % of the difference at 5 km, and where it goes from one step to
+// the next a corner moves by several metres. Large triangles then tilt through what lies just before them (GitHub issue #61). With `split` the shader writes
+// the small part alone, (w - z) / 2, and the draw has a depth range from 1 down to 0 (set_viewports_and_scissors) without the -1..1 clip
+// space (nvn_gpl.cpp, nvn_pipeline.cpp): 1 - (w - z) / 2 / w is the same depth and clips at the same planes, but nothing is rounded before the card
+// divides. It holds for every camera, the known ones only lose the shader's own rounding too.
 struct DepthPlanes { float near_plane, far_plane; };
 
-inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes, size_t count, float tolerance) {
+inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes, size_t count, float tolerance, bool split = false) {
     enum : uint32_t {
         OpExtInstImportOp = 11, OpExtInstOp = 12, OpEntryPointOp = 15, OpTypeVoidOp = 19, OpTypeIntOp = 21, OpTypeFloatOp = 22,
         OpTypeForwardPointerOp = 39, OpConstantOp = 43, OpFunctionOp = 54, OpFunctionEndOp = 56, OpLoadOp = 61, OpStoreOp = 62, OpAccessChainOp = 65,
@@ -87,7 +92,7 @@ inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes,
         if (!(n > 0 && f > n)) return false;
         row[k] = {constant(static_cast<float>(2 * n / (f - n))), constant(static_cast<float>(-2 * f * n / (f - n)))};   // z = w + (w * a + b)
     }
-    const uint32_t tol = constant(tolerance);
+    const uint32_t tol = constant(tolerance), one = split ? constant(1.0f) : 0, half = split ? constant(0.5f) : 0;
 
     std::vector<uint32_t> out;
     out.reserve(in.size() + 64 + returns.size() * 200);
@@ -105,15 +110,20 @@ inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes,
         auto part = [&](const uint32_t* chain) { const uint32_t id = bound++; t.insert(t.end(), {(6u << 16) | OpAccessChainOp, chain[1], id, chain[3], chain[4], chain[5]}); return id; };
         auto load = [&](uint32_t ptr) { const uint32_t id = bound++; t.insert(t.end(), {(4u << 16) | OpLoadOp, f32, id, ptr}); return id; };
         const uint32_t pz = part(z_chain), pw = part(w_chain), z = load(pz), w = load(pw);
+        const uint32_t apart = split ? op2(OpFSubOp, w, z) : 0;
+        uint32_t own = 0;                                      // split: z - w of the camera that fits best
         uint32_t off = 0;                                      // the smallest difference between an exact z and the shader's
         for (size_t k = 0; k < count; ++k) {
-            const uint32_t d = op2(OpFSubOp, op2(OpFAddOp, w, ext(GlslFma, {w, row[k].a, row[k].b})), z);
-            if (!off) { off = d; continue; }
+            const uint32_t less = ext(GlslFma, {w, row[k].a, row[k].b});
+            const uint32_t d = op2(OpFSubOp, op2(OpFAddOp, w, less), z);
+            if (!off) { off = d; own = less; continue; }
             const uint32_t nearer = ext(GlslStep, {ext(GlslFAbs, {d}), ext(GlslFAbs, {off})});        // 1 if |d| <= |off|
             off = op2(OpFAddOp, off, op2(OpFMulOp, op2(OpFSubOp, d, off), nearer));
+            if (split) own = op2(OpFAddOp, op2(OpFMulOp, own, op2(OpFSubOp, one, nearer)), op2(OpFMulOp, less, nearer));
         }
         const uint32_t same = ext(GlslStep, {ext(GlslFAbs, {off}), op2(OpFMulOp, w, tol)});           // 1 if |off| <= w * tolerance
-        const uint32_t result = op2(OpFAddOp, z, op2(OpFMulOp, off, same));
+        const uint32_t result = !split ? op2(OpFAddOp, z, op2(OpFMulOp, off, same))
+            : op2(OpFMulOp, half, op2(OpFSubOp, op2(OpFMulOp, apart, op2(OpFSubOp, one, same)), op2(OpFMulOp, own, same)));
         t.insert(t.end(), {(3u << 16) | OpStoreOp, pz, result});
     }
     out.insert(out.end(), in.begin(), in.begin() + 5);

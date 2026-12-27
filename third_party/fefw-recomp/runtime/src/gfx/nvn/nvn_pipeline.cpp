@@ -1296,7 +1296,7 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
     ts.patchControlPoints = key.patch_control_points;
 
     VkPipelineViewportDepthClipControlCreateInfoEXT dcc = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_DEPTH_CLIP_CONTROL_CREATE_INFO_EXT};
-    dcc.negativeOneToOne = key.depth_neg_one ? VK_TRUE : VK_FALSE;
+    dcc.negativeOneToOne = key.depth_neg_one && !(key.stage[0] && key.stage[0]->refl.split_depth) ? VK_TRUE : VK_FALSE;
     VkPipelineViewportStateCreateInfo vp = {VK_STRUCTURE_TYPE_PIPELINE_VIEWPORT_STATE_CREATE_INFO};
     if (device().features().depth_clip_control) vp.pNext = &dcc;   // viewport and scissor counts are dynamic
 

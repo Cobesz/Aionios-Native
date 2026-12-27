@@ -65,7 +65,47 @@ float exact_z(float z, float w, float tolerance) {
     return z + off * (std::fabs(off) <= w * tolerance ? 1.0f : 0.0f);
 }
 
+// The same with `split`: what is written is half of w - z, worked out without going through z.
+float split_z(float z, float w, float tolerance) {
+    float off = 0, own = 0;
+    bool first = true;
+    for (const auto& p : kPlanes) {
+        const double n = p.near_plane, f = p.far_plane;
+        const float less = std::fma(w, float(2 * n / (f - n)), float(-2 * f * n / (f - n))), d = (w + less) - z;
+        if (first || std::fabs(d) <= std::fabs(off)) off = d, own = less;
+        first = false;
+    }
+    return 0.5f * (std::fabs(off) <= w * tolerance ? -own : w - z);
+}
+
 }  // namespace
+
+NXTEST(split_depth_is_the_same_depth_without_steps) {
+    std::vector<uint32_t> w = test_shader();
+    REQUIRE(nxrt::nvn::exact_depth(w, kPlanes, 2, 1e-6f, true));
+    CHECK(valid(w));
+    CHECK(!nxrt::nvn::exact_depth(w = {}, kPlanes, 2, 1e-6f, true));
+    // two surfaces 5 km away, one 1 m behind the other: the nearer one keeps the larger part at every place
+    const double a = 40000.1 / 39999.9, b = -2 * 40000.0 * 0.1 / 39999.9;
+    double joined = 0, apart = 0;
+    for (int i = 0; i < 20000; ++i) {
+        const float dist = float(4900.0 + i * 0.01), z = float(double(dist) * a + b);
+        const double want = -(double(dist) * (a - 1) + b) / 2;
+        joined = std::max(joined, std::fabs(double(dist - exact_z(z, dist, 1e-6f)) / 2 - want) / want);
+        apart = std::max(apart, std::fabs(split_z(z, dist, 1e-6f) - want) / want);
+        CHECK(split_z(z, dist, 1e-6f) >= split_z(float(double(dist + 1) * a + b), dist + 1, 1e-6f));
+    }
+    CHECK(joined > 1e-3);                                    // several metres at that distance
+    CHECK(apart < 1e-6);
+    // every other z: the card's 1 - q / w is z / w * 0.5 + 0.5, and it clips at the same planes
+    for (const float zz : {-1.0f, -0.5f, 0.0f, 0.25f, 0.9f, 1.0f}) {
+        const float q = split_z(zz, 1.0f, 1e-6f);
+        CHECK_EQ(1.0f - q, zz * 0.5f + 0.5f);
+        CHECK(q >= 0.0f && q <= 1.0f);
+    }
+    CHECK(split_z(-1.01f, 1.0f, 1e-6f) > 1.0f);
+    CHECK(split_z(1.01f, 1.0f, 1e-6f) < 0.0f);
+}
 
 NXTEST(z_is_stored_once_more_before_every_return) {
     const std::vector<uint32_t> in = test_shader();
@@ -137,7 +177,7 @@ NXTEST(every_vertex_shader_of_the_game_with_a_camera) {
         for (size_t i = 5; i < w.size() && (w[i] >> 16) && !vertex; i += w[i] >> 16) vertex = (w[i] & 0xffffu) == 15 && w[i + 1] == 0;
         if (!vertex) continue;
         ++tried;
-        if (nxrt::nvn::exact_depth(w, kPlanes, 2, 1e-6f) && ++hits % 200 == 1 && !valid(w)) ++bad;
+        if (nxrt::nvn::exact_depth(w, kPlanes, 2, 1e-6f, hits % 400 < 200) && ++hits % 200 == 1 && !valid(w)) ++bad;
     }
     std::printf("  exact_depth: %d of %d vertex shaders\n", hits, tried);
     CHECK_EQ(bad, 0);

@@ -774,7 +774,7 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     RasterKey r;
     r.poly = key.polygon_mode;
     r.clamp = key.depth_clamp;
-    r.neg = key.depth_neg_one;
+    r.neg = key.depth_neg_one && !key.stage[0]->refl.split_depth;
     learn_raster(r);
     for (const SpvIntSlot& sl : key_int_slots(key))
         if (!sl.split) { g_pred_signed.store(sl.is_signed, std::memory_order_relaxed); break; }
@@ -919,7 +919,7 @@ RasterKey raster_of(const GraphicsKey& key) {
     RasterKey r;
     r.poly = key.polygon_mode;
     r.clamp = key.depth_clamp;
-    r.neg = key.depth_neg_one;
+    r.neg = key.depth_neg_one && !key.stage[0]->refl.split_depth;
     return r;
 }
 // Background thread: the four parts of a key, each unless it is built, being built or queued for a draw already.
@@ -1123,6 +1123,7 @@ std::string prepare_options() {
         s += std::string(s.empty() ? "" : " ") + k + "=" + config_get_str("nvn", k, "");
     if (robust_storage()) s += " robust_storage=true";
     if (device().features().robust_device) s += " robust_device=true";
+    if (split_depth_on()) s += " split_depth=true";
     if (quad_slopes_on()) s += " quad_slopes=true";   // named only where it is on: an NVIDIA card need not prepare again for it
     return s;
 }

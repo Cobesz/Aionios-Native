@@ -890,6 +890,14 @@ bool quad_slopes_on() {
     return by_card ? vendor != 0 && vendor != 0x10DE : on;
 }
 
+// [nvn] split_depth = auto (NVIDIA's and Intel's cards) | true | false
+bool split_depth_on() {
+    static const bool by_card = nxrt::config_get_str("nvn", "split_depth", "auto") == "auto";
+    static const bool on = !by_card && nxrt::config_get_bool("nvn", "split_depth", true);
+    const uint32_t vendor = by_card ? nxrt::gfx::render_gpu_info().vendor_id : 0;
+    return by_card ? vendor == 0x10DE || vendor == 0x8086 : on;
+}
+
 bool move_pool_arrays(std::vector<uint32_t>& w, ShaderReflection& refl, std::string* error) {
     nxrt::nvn::fix_nan_minmax(w);
     static const bool fine_dither = nxrt::config_get_bool("nvn", "dither_per_pixel", false);
@@ -916,7 +924,10 @@ bool move_pool_arrays(std::vector<uint32_t>& w, ShaderReflection& refl, std::str
             if (n > 0 && f > n) v.push_back({n, f});
         return v;
     }();
-    if (!planes.empty() && refl.stage == ShaderStage::Vertex) nxrt::nvn::exact_depth(w, planes.data(), planes.size(), 1e-6f);
+    if (!planes.empty() && refl.stage == ShaderStage::Vertex) {
+        const bool split = split_depth_on();
+        refl.split_depth = nxrt::nvn::exact_depth(w, planes.data(), planes.size(), 1e-6f, split) && split;
+    }
     auto fail = [&](std::string why) {
         if (error) *error = std::move(why);
         return false;
