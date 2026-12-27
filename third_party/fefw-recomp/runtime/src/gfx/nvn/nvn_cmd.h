@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <type_traits>
 #include <vector>
 
 #include "nvn_core.h"
@@ -156,6 +157,22 @@ public:
     static constexpr Kind kKind = Kind::CmdList;
     CmdList() : Obj(kKind) {}
     CmdBytes bytes;
+    // Byte offsets just past the most recent counter boundaries and stream
+    // start in this list. Offsets survive reallocation. A call or a copy
+    // could hide another boundary, so discard the hint there.
+    struct StreamHint {
+        size_t generated = 0, written = 0, start = 0;
+        template<class P> void note(Op op, const P& payload, size_t end) {
+            if (op == Op::CallCommands) *this = {};
+            if (op == Op::BeginXfb || op == Op::ResumeXfb) start = end;
+            if constexpr (std::is_same_v<P, P_Counter>) {
+                if (op != Op::ReportCounter && op != Op::ResetCounter) return;
+                if (payload.type == NVN_COUNTER_TYPE_PRIMITIVES_GENERATED) generated = end;
+                if (payload.type == NVN_COUNTER_TYPE_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN) written = end;
+            }
+        }
+    } stream_hint;
+
     std::vector<Ref<Obj>> held;           // objects the payloads point to
     uint64_t handle = 0;                  // NVNcommandHandle (0 until EndRecording)
     uint32_t record_count = 0;
@@ -180,6 +197,7 @@ public:
         if constexpr (p > sizeof(P)) std::memset(dst + sizeof h + sizeof(P), 0, p - sizeof(P));
         ++record_count;
         if (op == Op::DrawIndirect || op == Op::DrawXfb) ++gpu_draw_count;
+        stream_hint.note(op, payload, bytes.size());
     }
     // Appends one record with an optional blob copied after the payload.
     template <class P>
@@ -200,6 +218,7 @@ public:
         }
         ++record_count;
         if (op == Op::DrawIndirect || op == Op::DrawXfb) ++gpu_draw_count;
+        stream_hint.note(op, payload, bytes.size());
     }
     void emit_empty(Op op) { append(op, nullptr, 0, nullptr, 0); }
     void hold(Obj* o) {
@@ -207,7 +226,7 @@ public:
         o->ref();
         held.emplace_back(o);
     }
-    void reset() { bytes.clear(); held.clear(); record_count = draw_count = gpu_draw_count = 0; handle = 0; }
+    void reset() { stream_hint = {}; bytes.clear(); held.clear(); record_count = draw_count = gpu_draw_count = 0; handle = 0; }
 
 private:
     inline void charge_fast(Op op, uint32_t blob_size);
@@ -234,7 +253,8 @@ private:
 // Walks the records of a list: for (RecordReader r(list); r.next(); ) { r.op(); r.payload<P>(); r.blob(); }
 class RecordReader {
 public:
-    explicit RecordReader(const CmdList& l) : data_(l.bytes.data()), end_(l.bytes.data() + l.bytes.size()) {}
+    explicit RecordReader(const CmdList& l, size_t offset = 0) : data_(l.bytes.data() + offset), end_(l.bytes.data() + l.bytes.size()) {}
+    size_t end_offset() const { return cur_ ? static_cast<size_t>(cur_ - data_) + hdr().size : 0; }
     bool next() {
         if (cur_ == nullptr) cur_ = data_; else cur_ += hdr().size;
         return cur_ < end_;

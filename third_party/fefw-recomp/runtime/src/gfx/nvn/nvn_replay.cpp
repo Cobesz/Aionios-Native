@@ -9005,11 +9005,16 @@ void run_list(const CmdList& list, int depth, const CounterCaller* caller,
                         g_cw[1].active = -1;
                     }
                     CounterScan scan{p.type, g_xfb_active, S.stage[kGeometry] != nullptr};
-                    scan.remaining(r, depth, caller, lists, next_list);
+                    const auto& features = device().features();
+                    // Without native generated queries, choosing a statistics query
+                    // also requires the geometry stages of the entire window.
+                    if ((!gen || features.primitives_generated) && CounterScan::stream_draw(list, r, gen))
+                        scan.stream = true;
+                    else
+                        scan.remaining(r, depth, caller, lists, next_list);
                     if (!scan.needs_query()) break;
                     // Independent statistics keep staggered windows independent on older devices too.
                     // A homogeneous GS window counts GS output, not input assembly primitives.
-                    const auto& features = device().features();
                     const bool stats = features.pipeline_statistics_query && !(scan.gs_draw && scan.plain_draw);
                     const bool stream = !gen || (scan.stream && !features.primitives_generated && !stats &&
                                                  cw_ready(g_cw[1], true) && stream_results_ready());

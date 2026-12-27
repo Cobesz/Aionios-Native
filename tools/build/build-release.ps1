@@ -198,6 +198,7 @@ $flags = @('-target', 'x86_64-windows-gnu', "-mcpu=$($variants[$Cpu].mcpu)", '-s
 $queryHeader = Get-Item -LiteralPath (Join-Path $root 'src\xc3_query.h') -ErrorAction Stop
 $vectorHeader = Get-Item -LiteralPath (Join-Path $root 'src\xc3_vector.h') -ErrorAction Stop
 $occlusionHeader = Get-Item -LiteralPath (Join-Path $root 'src\xc3_occlusion.h') -ErrorAction Stop
+$grassHeader = Get-Item -LiteralPath (Join-Path $root 'src\xc3_grass_cells.h') -ErrorAction Stop
 # Every object depends on the helper headers and on the flags.
 $shared = (Get-ChildItem (Join-Path $inc 'nxrecomp') -Filter '*.h' | Measure-Object LastWriteTime -Maximum).Maximum
 $flagsFile = Join-Path $objRoot 'flags.txt'
@@ -225,6 +226,10 @@ foreach ($m in $modules) {
             $extra = @('-include', $occlusionHeader.FullName)
             if ($occlusionHeader.LastWriteTime -gt $changed) { $changed = $occlusionHeader.LastWriteTime }
         }
+        if ($m -eq 'main' -and $s.BaseName -eq 'c_0158') {
+            $extra = @('-include', $grassHeader.FullName)
+            if ($grassHeader.LastWriteTime -gt $changed) { $changed = $grassHeader.LastWriteTime }
+        }
         if ($m -eq 'main' -and $s.BaseName -eq 'c_0168') {
             $extra = @('-O3')
             if ($PSCommandPath -and (Get-Item $PSCommandPath).LastWriteTime -gt $changed) {
@@ -233,7 +238,7 @@ foreach ($m in $modules) {
         }
         if ((Test-Path $o) -and ((Get-Item $o).LastWriteTime -gt $changed)) { continue }
         $src = $s.FullName
-        if ($m -eq 'main' -and $s.BaseName -in 'c_014d', 'c_0150') {
+        if ($m -eq 'main' -and $s.BaseName -in 'c_014d', 'c_0150', 'c_0158') {
             $src = Join-Path $od $s.Name
             $py = if ($env:XC2_PYTHON) { $env:XC2_PYTHON } else { 'python' }
             & $py -B -c 'import sys; sys.path.insert(0,sys.argv[1]); from pathlib import Path; from xc3_setup import unit_source; unit_source(sys.argv[4],Path(sys.argv[2]),Path(sys.argv[3]))' (Join-Path $repo 'tools/setup') $s.FullName $src "$m/$($s.BaseName)"

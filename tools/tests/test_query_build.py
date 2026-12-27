@@ -14,6 +14,36 @@ class QueryBuildTests(unittest.TestCase):
         self.check_unit("c_016c", "xc3_query.h", ["-O3"])
         self.check_unit("c_014d", "xc3_vector.h", [])
         self.check_unit("c_0150", "xc3_occlusion.h", [])
+        self.check_unit("c_0158", "xc3_grass_cells.h", [])
+
+    def test_grass_prefetch_only_in_matching_walk(self):
+        entry = b"void f_7101025820(Ctx *__restrict c) {"
+        loop = b"L_71010258ec:"
+        body = entry + b"\n" + loop + b" step();\n}\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "original.cpp"
+            out = Path(tmp) / "private.cpp"
+            src.write_bytes(body)
+            self.assertEqual(setup.unit_source("main/c_0158", src, out), out)
+            self.assertEqual(src.read_bytes(), body)
+            self.assertIn(b"Xc3GrassPrefetch grass;", out.read_bytes())
+            self.assertIn(loop + b" grass.visit(c->x[22]); step();", out.read_bytes())
+        self.assertEqual(setup.unit_code("sdk/c_0158", body), body)
+        for other in (entry, loop, body + body, entry + b"\n}\n" + loop):
+            self.assertEqual(setup.unit_code("main/c_0158", other), other)
+
+    def test_grass_rotations_are_scoped_and_fall_back_together(self):
+        unit = "main/c_0158"
+        walk = b"void f_7101025820(Ctx *__restrict c) {\nL_71010258ec: visit();\n}\n"
+        calls = [f"0x710102{lr}ULL; f_7101492a{fn}0(c);".encode()
+                 for lr, fn in zip(("a654", "a664", "a8a4", "a8b4", "aa80", "aa90"), "efefef")]
+        body = walk + b"\n".join(calls)
+        patched = setup.unit_code(unit, body)
+        self.assertEqual(patched.count(b"xc3_grass_trig<false>(c, f_7101492ae0)"), 3)
+        self.assertEqual(patched.count(b"xc3_grass_trig<true>(c, f_7101492af0)"), 3)
+        self.assertEqual(setup.unit_code("sdk/c_0158", body), body)
+        for incomplete in (body + calls[0], body.replace(calls[4], b"")):
+            self.assertNotIn(b"xc3_grass_trig", setup.unit_code(unit, incomplete))
 
     def test_traversal_flags(self):
         with tempfile.TemporaryDirectory() as tmp:

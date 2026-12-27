@@ -993,3 +993,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-27: A film gets its 16:9 fit when the game draws the converted picture to the window. The decoder can open while a live
   scene still fills the screen. Track the picture texture, its draw and the last presentation for repeats and subtitle placement
   (nvn_core.h, nvn_replay.cpp, nvn_hudless.cpp/.h, nvn_present.cpp, gfx_tuning.h). Frame transitions tested in test_nvn_texgpu.cpp.
+- 2026-12-27: Publish the Vulkan command ring in batches, draining at the same synchronization points (vk_cmd_thread.cpp).
+  For primitive counters, remember the last stream start and counter boundaries in the list and check for a draw under
+  transform feedback there before scanning the whole window (nvn_cmd.h, api_cmdbuf.cpp, nvn_counter_scan.h, nvn_replay.cpp).

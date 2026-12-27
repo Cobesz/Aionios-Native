@@ -18,6 +18,26 @@ struct CounterScan {
     bool feedback, geometry;
     bool indirect = false, stream = false, gs_draw = false, plain_draw = false, closed = false;
 
+    // A draw under transform feedback proves a query is needed for either
+    // counter. Look just after the last start if this reset is still the
+    // last boundary for its type and there is no intervening call or copy.
+    // A miss proves nothing: the general scan can cross lists and callers.
+    static bool stream_draw(const CmdList& list, const RecordReader& reset, bool generated) {
+        const auto& hint = list.stream_hint;
+        const size_t after = generated ? hint.generated : hint.written;
+        if (!after || after >= hint.start || reset.end_offset() != after) return false;
+        for (RecordReader r(list, hint.start); r.next();) {
+            switch (r.op()) {
+                case Op::DrawArrays: case Op::DrawElements: case Op::DrawIndirect: case Op::DrawXfb:
+                    return true;
+                case Op::EndXfb: case Op::PauseXfb: case Op::CallCommands:
+                    return false;
+                default: break;
+            }
+        }
+        return false;
+    }
+
     bool needs_query() const {
         return type == NVN_COUNTER_TYPE_PRIMITIVES_GENERATED ? indirect || gs_draw || stream : stream;
     }

@@ -515,6 +515,7 @@ void nvnCommandBufferCopyCommands(NVNcommandBuffer* c, int count, const NVNcomma
         if (!src) continue;
         cmd_need(cb, src->hw_bytes);   // the console copies the command words
         cb->rec->hw_bytes += src->hw_bytes;
+        cb->rec->stream_hint = {};
         cb->rec->bytes.append_bytes(src->bytes.data(), src->bytes.size());
         cb->rec->record_count += src->record_count;
         cb->rec->draw_count += src->draw_count;
