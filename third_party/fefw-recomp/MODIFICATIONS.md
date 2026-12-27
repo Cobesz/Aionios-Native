@@ -980,3 +980,5 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   buttons, the touchpad's click, both stick clicks and View / -, bound and captured in the F1 page like keys. 23 actions without a Switch output (`Act::OpenCharacters` to
   `Act::OpenCommunity`), which the game's own code reads through `act_activations` (now it steps the engine first); the F1 page lists them where the game names them. The
   virtual test pad has paddles and extra buttons too.
+- 2026-12-27: `[sched] priority_class = auto` is above normal, no longer high, and the threads that build pipelines in the background run in the lowest band
+  (`[nvn] compile_priority = lowest`): other programs, a voice chat for one, get processor time beside them (sched.cpp, nvn_gpl.cpp, kernel.h). Regenerated runtime/docs/CONFIG.md.

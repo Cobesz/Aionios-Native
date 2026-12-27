@@ -378,7 +378,7 @@ void sched_set_process_priority(bool interactive) {
     if (v == "high") cls = HIGH_PRIORITY_CLASS;
     else if (v == "above_normal" || v == "above") cls = ABOVE_NORMAL_PRIORITY_CLASS;
     else if (v == "normal") cls = NORMAL_PRIORITY_CLASS;
-    else if (v == "auto") cls = interactive ? HIGH_PRIORITY_CLASS : 0;
+    else if (v == "auto") cls = interactive ? ABOVE_NORMAL_PRIORITY_CLASS : 0;
     else NXLOG_W("sched", "[sched] priority_class = %s is not auto, high, above_normal or normal: left alone", v.c_str());
     if (!cls) return;
     if (SetPriorityClass(GetCurrentProcess(), cls)) NXLOG_I("sched", "process priority class: %s", cls == HIGH_PRIORITY_CLASS ? "high" : cls == ABOVE_NORMAL_PRIORITY_CLASS ? "above normal" : "normal");

@@ -635,8 +635,10 @@ void learn_raster(const RasterKey& r) {
 
 void set_compile_thread_priority(bool background) {
 #if defined(_WIN32)
-    static const std::string mode = config_get_str("nvn", "compile_priority", "below");
-    int p = THREAD_PRIORITY_BELOW_NORMAL;
+    static const std::string mode = config_get_str("nvn", "compile_priority", "lowest");
+    // In the background: the lowest band, which in an above-normal process is level with other programs' ordinary threads. One band higher, eight
+    // compiling threads kept every processor from them for a second at a time, and a voice chat beside the game broke up.
+    int p = background && mode != "below" ? THREAD_PRIORITY_LOWEST : THREAD_PRIORITY_BELOW_NORMAL;
     if (mode == "normal") p = THREAD_PRIORITY_NORMAL;
     else if (mode == "idle") p = THREAD_PRIORITY_IDLE;
     SetThreadPriority(GetCurrentThread(), p);
