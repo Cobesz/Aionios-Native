@@ -62,6 +62,16 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   `platform: gamepad 6 added: "Steam Controller" ... rumble=1 gyro=1` for the Valve Steam Controller Puck
   (`28de:1304`), opens the pad and enables its sensors; an SDL3 open/poll test confirms the pad opens with its
   buttons and axes.
+- Steam Input (`runtime/src/gfx/platform.cpp`, `runtime/src/gfx/steam_input.h`, tested by
+  `runtime/tests/test_steam_input.cpp`): a process launched by Steam sets `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`
+  before SDL initialises, accepts Steam's virtual gamepad (`28DE:11FF`) and, while it is open, ignores physical
+  gamepads so Steam Input's mappings and Steam Deck/Game Mode controls are authoritative; if no virtual pad exists
+  (Steam Input off), physical controllers via SDL HIDAPI remain in use. Outside Steam the native HIDAPI path keeps
+  gyro and rumble. `SDL_GAMEPAD_TYPE_STEAM` uses Xbox-style prompts. On desktop KDE Wayland a native-Wayland window
+  is invisible to Steam's X11 focus tracking, so Steam can stay on its Desktop Configuration and inject
+  keyboard/mouse; launching the shortcut through Steam with `SDL_VIDEODRIVER=x11` (the local desktop shortcut
+  wrapper does this) lets Steam focus the game window and load its gamepad template. Game Mode / Gamescope uses
+  Steam's normal focus handling. Steam Deck and Steam Machine interactive validation is still pending.
 - AMD/RADV pool imports on Linux use **native dma-buf BOs** instead of `VK_EXT_external_memory_host` userptr BOs
   (`nvn_gpu_pool.cpp`, `platform/linux/win32_compat*.cpp`, `nxrt/memory.h`). amdgpu's submission path re-pins
   every page of every userptr BO in the command buffer's BO list on every submit; the game's multi-GiB pools cost
@@ -86,8 +96,9 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   tree; no game-derived image is tracked. The route was repeated after merging upstream v0.1.144 (`AppImage` prepared
   with the patched lifter and new runtime, then `play --headless` with the same scripted presses): the battle frames
   still show the party, enemies, HUD and effects, the fight window holds 59.9-60.0 fps, and the log has no
-  `VK_ERROR`/device-lost lines. Known rough edge reported on the desktop test session: the controller is accompanied
-  by pointer/keyboard-style input and pushing the right stick moves the desktop pointer as well as the camera.
+  `VK_ERROR`/device-lost lines. The earlier desktop rough edge (controller accompanied by pointer/keyboard-style
+  input; right stick moving the desktop pointer as well as the camera) was Steam's Desktop Configuration staying
+  active because Steam could not see the native-Wayland game window; see the Steam Input bullet above.
 
 **Not yet verified here / known gaps:**
 
@@ -218,7 +229,7 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 | HDR | Win32 display metadata + Vulkan HDR swapchain | Vulkan HDR swapchain along the SDL3 Wayland/`Gamescope` path (KDE Plasma HDR on Bazzite, Gamescope on Steam Deck OLED); SDR fallback on X11 |
 | Audio (game, film, voice) | XAudio2 / WASAPI, audren HLE, libvorbis/dav1d/libvpx | SDL3 audio or PipeWire/PulseAudio output backend; keep HLE core and CPU decoders |
 | Hardware video decode | FFmpeg D3D11VA (optional download) | FFmpeg VA-API / Vulkan Video; CPU decoders remain the fallback |
-| Input: controller, keyboard/mouse, Steam Deck controls | SDL3 gamepad/keyboard | SDL3 on Wayland/X11; verify Steam Deck built-in pad, gyro/touch if exposed |
+| Input: controller, keyboard/mouse, Steam Deck controls | SDL3 gamepad/keyboard | SDL3 on Wayland/X11; Steam Input virtual gamepad under Steam/Deck/Game Mode, native HIDAPI outside Steam; verify Steam Deck built-in pad, gyro/touch if exposed |
 | HD rumble | `renhdrum.dll`, `hidsdi` | SDL3 rumble / `/dev/hidraw` backend; degrade gracefully when a pad has none |
 | HW telemetry overlay | DXGI/PDH/NVML queries | sysfs/DRM (`amdgpu`) and `libnvidia-ml.so`; same F1 display |
 | F1 menu, HUD editor, F8 bug report | ImGui overlay, PNG capture, log bundle | Same UI; screenshot via SDL3/portal; bundle uses Linux paths |
