@@ -974,3 +974,5 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   and made again when a draw wants them (new runtime/src/gfx/nvn/nvn_idle_copies.h, used in nvn_gpu_pool.cpp). The warning about full video memory now also comes where the driver reports
   exactly what is held as the limit (AMD). Regenerated runtime/docs/CONFIG.md.
 - 2026-12-26: Regenerated runtime/docs/CONFIG.md for `[xc3] steady_nav_line` (the work is done in xc3/src).
+- 2026-12-26: `gfx::Tuning::full_scene`: a game that draws its 3D scene smaller when the card was busy for long never sees more than 10 ms between its timestamps
+  (`flush_stamps` in nvn_replay.cpp); Xenoblade 3's `[xc3] scene_scaling = false` sets it. A card for it in the F1 menu. Regenerated runtime/docs/CONFIG.md.

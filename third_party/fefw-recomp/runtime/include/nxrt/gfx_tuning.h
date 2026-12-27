@@ -62,6 +62,9 @@ struct Tuning {
     // radians. 0 = not known, the upscaler then gets stand-ins.
     std::atomic<float> camera_near{0.0f}, camera_far{0.0f}, camera_fov_y{0.0f};
     std::atomic<float> render_scale{0.0f};  // the NVN back end's resolution scale from the game's play settings ([display] render_scale); 0 = not set
+    // A game that draws its 3D scene smaller when the card was busy for long (it reads that from its own timestamps): never let it see a
+    // long time, so the scene keeps its full size.
+    std::atomic<bool> full_scene{false};
     std::atomic<bool> game_handles_render_quality{false};   // true when the game module implements [upscale] render_quality in-engine; NVN stays 1.0x
     // A game's live scale on some floats of one fragment shader's uniform block (Pokopia: the fog strength on its height-fog pass). When the
     // scale is not 1, that block is bound from a copy in the upload ring with the chosen floats multiplied; the game's memory is left alone.

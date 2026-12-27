@@ -1250,9 +1250,9 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
         const char* const* mzh = is_dlss ? kModeDlssZh : is_off ? kModeOffZh : kModeTemporalZh;
         const char* const* men = is_dlss ? kModeDlssEn : is_off ? kModeOffEn : kModeTemporalEn;
         if (card_choice("game_res", "渲染质量", "Render quality",
-                        "3D 场景按输出分辨率的百分比渲染，再放大到输出；百分比越低越快、越模糊。分辨率固定，不会动态下降。「主机原版」= 游戏自己的动态 720p。重启后生效。",
-                        "The 3D scene renders at this share of the output and is brought up to it: lower is faster and softer. The resolution "
-                        "stays fixed (no dynamic drops). Console = the game's own dynamic 720p. Takes effect after a restart.",
+                        "3D 场景按输出分辨率的百分比渲染，再放大到输出；百分比越低越快、越模糊。「主机原版」= 游戏自己的动态 720p。重启后生效。",
+                        "The 3D scene renders at this share of the output and is brought up to it: lower is faster and softer. "
+                        "Console = the game's own dynamic 720p. Takes effect after a restart.",
                         &g3d.res_preset, mzh, men, kGameResCount, true)) {
             mark(p);
         }
@@ -1272,6 +1272,16 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
         // A hint, not a gate: native 4K plus the capture's copies is what runs out of video memory first on small cards.
         if (g3d.res_preset == 0 && render_output_height() >= 2160 && nvn::mirror_device_vram() < (10ull << 30)) {
             ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+        static constexpr const char* kSceneScale[] = {"true", "false"};
+        static constexpr const char* kSceneScaleZh[] = {"开启", "关闭（始终全尺寸）"};
+        static constexpr const char* kSceneScaleEn[] = {"On", "Off (always full size)"};
+        card_ini_choice(p, "scene_scaling", "3D 场景动态缩放", "3D scene scaling",
+                        "开启（与主机相同）：显卡长时间繁忙时，游戏会暂时以 88% 或 75% 的尺寸渲染 3D 场景。关闭：3D 场景始终保持全尺寸，画面更清晰稳定，"
+                        "但在显卡成为瓶颈的地方帧数会更低。立即生效。",
+                        "On, as on the console: while the graphics card is busy for long, the game draws its 3D scene at 88% or 75% of the size "
+                        "until it has caught up. Off keeps the scene at its full size: a sharper and steadier picture, but fewer frames a second "
+                        "where the card is the limit. Applies at once.",
+                        "xc3", "scene_scaling", "true", kSceneScale, kSceneScaleZh, kSceneScaleEn, 2, false);
             ImGui::TextWrapped("%s", tr("注意：这台显卡的显存不到 10 GB，4K 会与 mirror capture 的拷贝（约 2–3.5 GiB）叠加，"
                                         "附加内容场景最容易撑不住；较低的档位更稳。",
                                         "This card has under 10 GB of video memory: a 4K scene stacks with the mirror capture's copies "

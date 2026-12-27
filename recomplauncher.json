@@ -1370,6 +1370,30 @@
       "group": "Graphics"
     },
     {
+      "id": "scene_scaling",
+      "label": "3D scene scaling",
+      "help": "On, as on the console: while the graphics card is busy for long, the game draws its 3D scene at 88% or 75% of the size until it has caught up. Off keeps the scene at its full size: a sharper and steadier picture, but fewer frames a second where the card is the limit. Applies live in the F1 menu.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "On",
+          "set": {
+            "xc3/scene_scaling": "true"
+          }
+        },
+        {
+          "label": "Off (always full size)",
+          "set": {
+            "xc3/scene_scaling": "false"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/scene_scaling": "true"
+      },
+      "group": "Graphics"
+    },
+    {
       "id": "upscaler",
       "label": "Upscaler",
       "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an RTX card. AMD FSR 3.1 works on every card. AMD FSR 4 needs a Radeon RX 6000, 7000 or 9000 card, or one of the newest Ryzen chips with built-in graphics; every other card gets FSR 3.1. NVIDIA's or AMD's files are downloaded the first time one of theirs is chosen.",

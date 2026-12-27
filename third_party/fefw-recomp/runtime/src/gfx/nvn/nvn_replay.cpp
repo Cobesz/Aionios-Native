@@ -9508,9 +9508,12 @@ void fb_sweep(uint64_t serial) {
 // zero, taken as a huge one. A game more than a frame ahead of the card met that in every tenth frame and fell to 75 % of its size with
 // the card half idle. The span is the card's own, as on the console (of the last frame it finished): the stamps are taken while this
 // thread records, so without that a slow processor would make the scene smaller, which does not help it.
+// Tuning::full_scene: the player wants the scene at its full size whatever the card needs, so the game never sees more than 10 ms.
 static void flush_stamps(Frame& f) {
     if (g_stamps.empty()) return;
-    const uint64_t card = note_stamped(f), first = g_stamps.front().timestamp, span = g_stamps.back().timestamp - first;
+    const uint64_t first = g_stamps.front().timestamp, span = g_stamps.back().timestamp - first;
+    uint64_t card = note_stamped(f);
+    if (gfx::tuning().full_scene.load(std::memory_order_relaxed)) card = std::min<uint64_t>(card ? card : span, 10'000'000);
     for (const Stamp& s : g_stamps) {
         uint64_t at = s.timestamp;
         if (card && span) at = first + static_cast<uint64_t>(static_cast<double>(s.timestamp - first) / static_cast<double>(span) * static_cast<double>(card));

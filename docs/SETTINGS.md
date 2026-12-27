@@ -74,6 +74,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Field UI, left side and right side | `nxrt.ini` | `[xc3] field_ui_left`, `field_ui_right` | `0` (the normal place); `-0.5` to `0.5` of the HUD's width, as above. Left: the party's HP bars, also in battle. Right: the minimap, the place and time, the gauge beside it, the enemy counter and the objective |
 | V-sync | `nxrt.ini` | `[gfx] present_mode` | `fifo` |
 | Render quality, upscaler | `nxrt.ini` | `[upscale] render_quality`, `[dlss] upscaler` | `native` (100 % of the output's height), `ultra_quality` (77 %), `quality` (67 %), `balanced` (58 %), `performance` (50 %), `ultra_performance` (33 %), `console` (the game's own size); `taau` (built in); `dlss`, `fsr3` (AMD FSR 3.1, any card), `fsr4` (AMD FSR 4, Radeon RX 6000 and newer; FSR 3.1 on other cards), `bilinear` |
+| 3D scene scaling | `nxrt.ini` | `[xc3] scene_scaling` | `true` (as on the console: while the graphics card needs more than about 15 ms a frame, the game draws its 3D scene at 88 or 75 % of the size). `false` keeps the full size, with fewer frames a second where the card is the limit. Applies live |
 | FSR sharpness | `nxrt.ini` | `[dlss] sharpness` | `0` (off) to `1`; only for the two FSR choices |
 | Hardware video decoding (optional 78 MiB download on next launch) | `nxrt.ini` | `[media] hwdec` | `off` |
 | Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` |

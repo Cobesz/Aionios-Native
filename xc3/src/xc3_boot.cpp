@@ -351,7 +351,10 @@ static void hud_tick(Ctx* c) {
     static int64_t next = 0;
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const bool quarter = now >= next;
-    if (quarter) next = now + 250;
+    if (quarter) {
+        next = now + 250;
+        nxrt::gfx::tuning().full_scene.store(!nxrt::config_get_bool("xc3", "scene_scaling", true), std::memory_order_relaxed);
+    }
     xc3_hud_tick(c, quarter);
 }
 
