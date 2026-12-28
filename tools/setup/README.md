@@ -24,6 +24,15 @@ Inside a release the other tools are found next to it (`tools\python`, `tools\sp
 `runtime\xc3_rt.lib`, `engine\{src,include,sites,shader}`). From a checkout, pass them one by one:
 `--python --zig --harness --spirv-val --runtime --sites --stub --include --shader-tools --nxrecomp`.
 
+### Windows builds running under Proton or Wine on Linux
+
+The Windows compiler can fail with `manifest_create Unexpected` when Wine rejects a file lock.
+Setup can use Linux Zig to compile and link the same Windows target. It reuses the native build's compiler
+when available. Otherwise, setup with `--fetch-zig` downloads a verified Linux archive (about 57 MB) into
+`cache/tools/zig-proton-<version>`. A cached Windows compiler remains available offline.
+The host needs the default Wine Z: mapping, a POSIX shell and mv. Extracting a new compiler also needs tar
+with xz support. Setup keeps the Windows runtime, saves and settings in the same data folder.
+
 ## Stages of `prepare`
 
 Each stage records what it was built from in `<data>/build.json` and is skipped when that still matches, so a second

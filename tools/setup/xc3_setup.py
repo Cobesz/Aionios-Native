@@ -463,6 +463,11 @@ def py_env(L):
 
 def run(cmd, r, cwd=None, on_line=None, env=None):
     """Run a tool, logging what it prints. Returns the exit code."""
+    if compiler := proton_zig(cmd[0]):
+        p = host_zig(compiler, cmd)
+        if p.stderr:
+            r.log(p.stderr)
+        return p.returncode
     p = subprocess.Popen([str(c) for c in cmd], cwd=str(cwd) if cwd else None, stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace", env=env,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -816,10 +821,100 @@ def stage_lift(L, r, state, jobs):
     state["lift"] = {"tool": tool, "exefs": tree_hash(L.code_exefs() / m for m in MODULES)}
 
 
+def linux_wine():
+    if sys.platform != "win32":
+        return False
+    import ctypes
+    try:
+        host, version = ctypes.c_char_p(), ctypes.c_char_p()
+        ctypes.windll.ntdll.wine_get_host_version(ctypes.byref(host), ctypes.byref(version))
+        return host.value == b"Linux"
+    except (AttributeError, OSError):
+        return False
+
+
+def proton_zig(path, fetch=False):
+    """Only redirect the managed Windows compiler. Its target and build key
+    stay Windows. Respect bundled tools, developer overrides and offline use."""
+    p = Path(path)
+    if (p.name != "zig.exe" or p.parent.name != "zig-" + ZIG_VERSION
+            or p.parent.parent.name != "tools" or p.parent.parent.parent.name != "cache"
+            or not linux_wine()):
+        return None
+    native = p.with_name("zig")
+    if native.is_file():
+        return native
+    private = p.parent.with_name("zig-proton-" + ZIG_VERSION) / "zig"
+    return private if fetch or private.is_file() or not p.is_file() else None
+
+
+def unix_path(path):
+    """Use Wine's mapping, including paths in a prefix or on another drive."""
+    import ctypes as c
+    k = c.windll.kernel32
+    convert = k.wine_get_unix_file_name
+    convert.argtypes = [c.c_wchar_p]
+    convert.restype = c.c_void_p
+    k.GetProcessHeap.restype = c.c_void_p
+    ptr = convert(str(path))
+    if not ptr:
+        raise RuntimeError("Wine could not map %s to a Linux path" % path)
+    try:
+        return c.string_at(ptr).decode("utf-8")
+    finally:
+        k.HeapFree(c.c_void_p(k.GetProcessHeap()), 0, c.c_void_p(ptr))
+
+
+def host_command(work, args, timeout):
+    """Wine starts ELF programs detached with null handles. Wait for a private,
+    atomically published exit status, never for a possibly stale output file."""
+    import _winapi
+    import tempfile
+    work.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=work) as tmp:
+        # Only the constant script is shell code. All paths and flags are argv.
+        script = ('d=$1; shift; unset TAR_OPTIONS XZ_DEFAULTS XZ_OPT ZIG_LIB_DIR; '
+                  'export ZIG_GLOBAL_CACHE_DIR="${d%/*}/zig-cache-proton"; '
+                  'export ZIG_LOCAL_CACHE_DIR="$ZIG_GLOBAL_CACHE_DIR"; '
+                  '"$@" >"$d/output" 2>&1; printf "%d" "$?" >"$d/status.tmp"; '
+                  '/bin/mv "$d/status.tmp" "$d/status"')
+        shell = r"Z:\bin\sh"
+        if unix_path("Z:\\") != "/":
+            raise RuntimeError("Building under Wine needs its default Z: mapping to the Linux filesystem")
+        argv = [shell, "-c", script, "aionios", unix_path(tmp), *args]
+        hp, ht, _, _ = _winapi.CreateProcess(shell, subprocess.list2cmdline(argv), None, None, False,
+                                             subprocess.CREATE_NO_WINDOW, None, None, subprocess.STARTUPINFO())
+        for handle in (ht, hp):
+            if handle:
+                _winapi.CloseHandle(handle)
+        status = Path(tmp) / "status"
+        end = time.monotonic() + timeout
+        while not status.exists():
+            if time.monotonic() >= end:
+                raise RuntimeError("Timed out waiting for the Linux compiler under Wine")
+            time.sleep(0.05)
+        output = (Path(tmp) / "output").read_text(encoding="utf-8", errors="replace")
+        return subprocess.CompletedProcess(args, int(status.read_text()), output, output)
+
+
+def host_zig(compiler, cmd):
+    # Zig for Windows needs an NtLockFile operation unavailable under Proton.
+    # Keep Zig's normal locking and the explicit Windows target on Linux.
+    args = [unix_path(compiler)]
+    for arg in map(str, cmd[1:]):
+        prefix = next((p for p in ("-I", "-o", "@") if arg.startswith(p)), "")
+        path = arg[len(prefix):]
+        args.append(prefix + unix_path(path) if os.path.isabs(path) else arg)
+    return host_command(compiler.parents[2] / "build", args, 900)
+
+
 def zig_cpu(L):
     """'fma' when this processor has FMA3/AVX, else 'compat' (an older CPU dies on an FMA instruction)."""
     try:
-        out = subprocess.run([str(L.zig), "targets"], capture_output=True, text=True, timeout=60).stdout
+        cmd = [str(L.zig), "targets"]
+        compiler = proton_zig(L.zig)
+        out = (host_zig(compiler, cmd) if compiler else
+               subprocess.run(cmd, capture_output=True, text=True, timeout=60)).stdout
         i = out.index(".native")
         j = out.index(".features", i)
         feats = set(re.findall(r'"([^"]+)"', out[j:out.index("}", j)]))
@@ -870,14 +965,17 @@ def stage_compile(L, r, state, jobs):
     env["ZIG_GLOBAL_CACHE_DIR"] = str(L.build / "zig-cache")
     env["ZIG_LOCAL_CACHE_DIR"] = str(L.build / "zig-cache")
 
+    compiler = proton_zig(L.zig)
+
     def one(item):
         s, o = item
         o.parent.mkdir(parents=True, exist_ok=True)
         src = unit_source("%s/%s" % (s.parent.name, s.stem), s, o.with_suffix(".cpp"))
-        p = subprocess.run([str(L.zig), "c++"] + flags + unit_flags(L, s) + [
-                            "-I" + str(L.include), "-I" + str(s.parent), "-c", str(src),
-                            "-o" + str(o)], capture_output=True, text=True, errors="replace", env=env,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        cmd = [str(L.zig), "c++"] + flags + unit_flags(L, s) + [
+            "-I" + str(L.include), "-I" + str(s.parent), "-c", str(src), "-o" + str(o)]
+        p = host_zig(compiler, cmd) if compiler else subprocess.run(
+            cmd, capture_output=True, text=True, errors="replace", env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         return s, p.returncode, (p.stderr or "")[-600:]
 
     done = 0
@@ -925,6 +1023,8 @@ def stage_link(L, r, state):
     L.bin.mkdir(parents=True, exist_ok=True)
     if state.get("link") != want or not L.exe.is_file():
         objs = sorted(L.obj.rglob("*.o"))
+        if proton_zig(L.zig):
+            objs = map(unix_path, objs)
         rsp = L.obj / "objects.rsp"
         rsp.write_text("".join('"%s"\n' % str(o).replace("\\", "/") for o in objs), encoding="utf-8")
         tmp = L.bin / "xc3_boot.new.exe"
@@ -1188,13 +1288,64 @@ def check_tools(L):
     return missing
 
 
+def download_zig(part, r, url, size, checksum):
+    import urllib.request
+    h = hashlib.sha256()
+    done = 0
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "aionios-setup"})
+        with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as fo:
+            for chunk in iter(lambda: resp.read(1 << 20), b""):
+                fo.write(chunk)
+                h.update(chunk)
+                done += len(chunk)
+                r.progress(0.8 * min(1.0, done / size),
+                           "Downloading the Zig compiler (%d of %d MB)" % (done >> 20, size >> 20))
+    except OSError as e:
+        part.unlink(missing_ok=True)
+        raise RuntimeError("the Zig compiler could not be downloaded from ziglang.org (%s). Check the internet "
+                           "connection and start the setup again" % e)
+    if h.hexdigest() != checksum:
+        part.unlink(missing_ok=True)
+        raise RuntimeError("the downloaded Zig archive does not match its checksum (got %s); nothing was unpacked. "
+                           "Start the setup again" % h.hexdigest())
+
+
+def ensure_proton_zig(compiler, r, fetch):
+    """Reuse the native build's Zig, or stage a separate verified Linux tool.
+    Never replace a cached zig.exe or unpack over a native installation."""
+    import tempfile
+    if not compiler.is_file():
+        if not fetch:
+            raise RuntimeError("Building under Wine needs Zig for Linux. Run setup with --fetch-zig to allow it.")
+        tools = compiler.parent.parent
+        tools.mkdir(parents=True, exist_ok=True)
+        url = f"https://ziglang.org/download/{ZIG_VERSION}/zig-x86_64-linux-{ZIG_VERSION}.tar.xz"
+        sha = "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a"
+        with tempfile.TemporaryDirectory(dir=tools) as tmp:
+            part = Path(tmp) / "zig.tar.xz"
+            r.log("zig: downloading Linux Zig for Wine from " + url)
+            download_zig(part, r, url, 57411036, sha)
+            r.progress(0.8, "Unpacking the Zig compiler", force=True)
+            dest = Path(tmp) / "unpacked"
+            dest.mkdir()
+            # Preserve the executable bit and case-sensitive host headers.
+            result = host_command(tools, ["/usr/bin/tar", "-xJf", unix_path(part), "-C",
+                                          unix_path(dest), "--strip-components=1", "--no-same-owner"], 180)
+            if result.returncode or not (dest / "zig").is_file():
+                raise RuntimeError("Could not unpack Linux Zig under Wine: " + result.stderr[-500:])
+            replace_file(dest, compiler.parent)
+    r.log("zig: building for Windows under Wine with " + str(compiler))
+
+
 def ensure_zig(L, r, fetch):
     """The Zig compiler the build needs: there already, or downloaded from ziglang.org into the data folder.
 
-    The download is the official Windows x64 archive of ZIG_VERSION, checked against ZIG_SHA256 before anything is
+    The download is the official x64 archive of ZIG_VERSION, checked against its pinned SHA-256 before anything is
     unpacked. It happens only with `fetch` (prepare --fetch-zig): the launchers pass it after telling the player."""
-    import urllib.request
     import zipfile
+    if compiler := proton_zig(L.zig, fetch):
+        return ensure_proton_zig(compiler, r, fetch)
     if L.zig.is_file():
         return
     if L.zig != L.zig_dir / "zig.exe":
@@ -1207,25 +1358,7 @@ def ensure_zig(L, r, fetch):
     tools.mkdir(parents=True, exist_ok=True)
     part = tools / ("zig-%s.zip.part" % ZIG_VERSION)
     r.log("zig: downloading Zig %s from %s" % (ZIG_VERSION, ZIG_URL))
-    h = hashlib.sha256()
-    done = 0
-    try:
-        req = urllib.request.Request(ZIG_URL, headers={"User-Agent": "aionios-setup"})
-        with urllib.request.urlopen(req, timeout=60) as resp, open(part, "wb") as fo:
-            for chunk in iter(lambda: resp.read(1 << 20), b""):
-                fo.write(chunk)
-                h.update(chunk)
-                done += len(chunk)
-                r.progress(0.8 * min(1.0, done / ZIG_SIZE),
-                           "Downloading the Zig compiler (%d of %d MB)" % (done >> 20, ZIG_SIZE >> 20))
-    except OSError as e:
-        part.unlink(missing_ok=True)
-        raise RuntimeError("the Zig compiler could not be downloaded from ziglang.org (%s). Check the internet "
-                           "connection and start the setup again" % e)
-    if h.hexdigest() != ZIG_SHA256:
-        part.unlink(missing_ok=True)
-        raise RuntimeError("the downloaded Zig archive does not match its checksum (got %s); nothing was unpacked. "
-                           "Start the setup again" % h.hexdigest())
+    download_zig(part, r, ZIG_URL, ZIG_SIZE, ZIG_SHA256)
     r.progress(0.8, "Unpacking the Zig compiler", force=True)
     tmp = tools / ("zig-%s.unpack" % ZIG_VERSION)
     shutil.rmtree(tmp, ignore_errors=True)
@@ -1798,7 +1931,7 @@ def rebuild_code(L, a):
     code patch needs. The .nup is not read and nothing is downloaded."""
     r = Reporter(L.logs / "setup.log")
     r.log("Aionios Native: building the game's code again for the mods' code patches")
-    if not L.zig.is_file():
+    if not (proton_zig(L.zig) or L.zig).is_file():
         return r.fail("the compiler is not in %s: run the setup again" % L.zig_dir, EXIT_MISSING)
     jobs = a.jobs if getattr(a, "jobs", 0) > 0 else max(2, (os.cpu_count() or 4) - 1)
     state = L.load_state()

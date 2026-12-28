@@ -176,6 +176,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md).
 |---|---|
 | [weile10000/xc2-ns2-recomp](https://github.com/weile10000/xc2-ns2-recomp) | This port began as a fork of the XC2 project (GPL-3.0-or-later) and uses its boot code and build tools |
 | [drakolordx7/nxrecomp](https://github.com/drakolordx7/nxrecomp) | Static ARM64 to C++ recompiler |
+| [Zig](https://ziglang.org/) | Compiles and links the game locally, including cross-compilation for Windows under Proton. Thanks to [Cobesz](https://github.com/Puddz/Aionios-Native/pull/65) for the Linux work that made testing shared builds possible. |
 | `Goldoire/fefw-recomp` | Switch runtime and NVN/NVN2 to Vulkan renderer, preserved through the XC2 fork after the upstream repository was removed |
 | [oakosb/xc3-ns2-recomp](https://github.com/oakosb/xc3-ns2-recomp) | Reference and adapted work on transform feedback, shader extraction and translation, volume rendering, controller icons and display support |
 | [Revivedx/SavageWindRecomp](https://github.com/Revivedx/SavageWindRecomp/blob/b92ec42e128806cbddae84459f1bd4f99ddbd2df/runtime/nvn/vulkan/fsr_api.cpp#L225) and [valentderah/totk-pc-recomp](https://github.com/valentderah/totk-pc-recomp/commit/06f29fe7f541821c29063063aa0ed93f92ebade5) | Their Vulkan implementations informed our AMD FSR safeguards for filtering unsupported memory types and rejecting incomplete upscaler contexts. [MrDeez50](https://github.com/Puddz/Aionios-Native/issues/52#issuecomment-8132787408) pointed us to the TotK discussion. |
