@@ -23,7 +23,7 @@ class RestartTests(unittest.TestCase):
             p.parent.mkdir(parents=True, exist_ok=True)
             p.write_bytes(b"")
         L.save_state({"complete": setup.recipe_key(L)})
-        self.envs, self.timeouts, self.converted = [], [], 0
+        self.envs, self.timeouts, self.conversion_modes = [], [], []
 
     def play(self, codes, ran=0.0):
         """The game stands in as a list of exit codes, one for each start; each start takes `ran` seconds."""
@@ -40,8 +40,8 @@ class RestartTests(unittest.TestCase):
             p.wait = wait
             return p
 
-        def convert(*_):
-            self.converted += 1
+        def convert(*_, vault):
+            self.conversion_modes.append(vault)
 
         with mock.patch.object(setup.subprocess, "Popen", popen), mock.patch.object(setup, "convert_mods", convert), \
                 mock.patch.object(setup.time, "monotonic", lambda: clock[0]), contextlib.redirect_stdout(io.StringIO()):
@@ -55,7 +55,12 @@ class RestartTests(unittest.TestCase):
 
     def test_restart_prepares_and_starts_again(self):
         self.assertEqual(self.play([setup.RESTART_CODE, setup.RESTART_CODE, 0]), 0)
-        self.assertEqual(self.converted, 3)
+        self.assertEqual(self.conversion_modes, [False, False, False])
+
+    def test_vault_restart_keeps_vault_mod_conversion(self):
+        self.args.vault = True
+        self.assertEqual(self.play([setup.RESTART_CODE, 0]), 0)
+        self.assertEqual(self.conversion_modes, [True, True])
 
     def test_a_crash_after_a_restart_is_reported(self):
         self.assertEqual(self.play([setup.RESTART_CODE, 3221225477]), 3221225477)
