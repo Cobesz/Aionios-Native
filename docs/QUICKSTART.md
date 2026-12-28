@@ -53,7 +53,7 @@ is fine.
 
 ```powershell
 pwsh -File third_party\fefw-recomp\tools\textures\scripts\fetch_third_party.ps1
-pwsh -File third_party\fefw-recomp\tools\shaders\scripts\setup_ryujinx.ps1
+python tools/build/build-harness.py --stage-only
 ```
 
 ## 4. Lift, then link the release split

@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -32,24 +31,39 @@ def sha256(path):
     return h.hexdigest()
 
 
+def ryubing_archive(entry, downloads):
+    # Keep previously verified downloads usable offline. The upstream archive
+    # endpoint is gone. Git can reproduce the tar, but gzip varies by platform.
+    legacy = downloads / "ryubing.tar.gz"
+    if legacy.is_file() and sha256(legacy) == entry["legacy_gzip_sha256"]:
+        return legacy
+    cache = downloads / "ryubing.tar"
+    if cache.is_file() and sha256(cache) == entry["sha256"]:
+        return cache
+    downloads.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=downloads) as tmp:
+        archive = Path(tmp).resolve() / "source.tar"
+        git = ["git", "-C", tmp]
+        subprocess.run(git + ["init", "--quiet", "--bare"], check=True)
+        subprocess.run(git + ["fetch", "--no-tags", "--depth=1", entry["url"], entry["commit"]],
+                       check=True, timeout=180)
+        subprocess.run(git + ["-c", "tar.umask=0002", "archive", "--format=tar", "--prefix=ryubing/",
+                              "-o", str(archive), entry["commit"]], check=True)
+        if sha256(archive) != entry["sha256"]:
+            raise SystemExit("checksum mismatch for the Ryubing archive")
+        archive.replace(cache)
+    return cache
+
+
 def stage_ryubing():
     if (RYUBING_DEST / "src" / "Ryujinx.Common").is_dir():
         return
     lock = json.loads(LOCK.read_text(encoding="utf-8"))
     entry = next(s for s in lock["sources"] if s["name"] == "ryubing")
-    cache = REPO / "work" / "dl" / "ryubing.tar.gz"
-    cache.parent.mkdir(parents=True, exist_ok=True)
-    if not cache.is_file() or sha256(cache) != entry["sha256"]:
-        print("fetch:", entry["url"])
-        req = urllib.request.Request(entry["url"], headers={"User-Agent": "aionios-build"})
-        with urllib.request.urlopen(req, timeout=180) as r, open(cache, "wb") as f:
-            shutil.copyfileobj(r, f)
-        if sha256(cache) != entry["sha256"]:
-            cache.unlink()
-            raise SystemExit("checksum mismatch for the Ryubing archive")
+    cache = ryubing_archive(entry, REPO / "work" / "dl")
     with tempfile.TemporaryDirectory() as tmp:
-        with tarfile.open(cache, "r:gz") as t:
-            t.extractall(tmp)
+        with tarfile.open(cache, "r:*") as t:
+            t.extractall(tmp, filter="data")
         roots = [p for p in Path(tmp).iterdir() if (p / "src" / "Ryujinx.Common").is_dir()]
         if not roots:
             raise SystemExit("the Ryubing archive has no src/Ryujinx.Common")
@@ -72,8 +86,11 @@ def main(argv=None):
     ap.add_argument("--out", default=str(REPO / "work" / "harness"))
     ap.add_argument("--rid", default="linux-x64")
     ap.add_argument("--dotnet", default="dotnet")
+    ap.add_argument("--stage-only", action="store_true", help="prepare sources for the Windows publish step")
     a = ap.parse_args(argv)
     stage_ryubing()
+    if a.stage_only:
+        return 0
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     proj = REPO / "third_party" / "fefw-recomp" / "tools" / "shaders" / "harness" / "SpirvHarness.csproj"

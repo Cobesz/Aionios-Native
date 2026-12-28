@@ -78,7 +78,8 @@ jobs:
           if (-not (Test-Path third_party\nxrecomp\recomp\nxrecomp\__main__.py)) { throw 'nxrecomp archive layout changed' }
           python tools\lifter\apply_patches.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & pwsh -NoProfile -File third_party\fefw-recomp\tools\shaders\scripts\setup_ryujinx.ps1
+          python tools/build/build-harness.py --stage-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zdir = 'work\tools\zig-windows'
           New-Item -ItemType Directory -Force $zdir | Out-Null
           $zzip = 'work\tools\zig-windows-0.17.1.zip'

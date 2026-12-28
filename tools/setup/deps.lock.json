@@ -80,12 +80,13 @@
     },
     {
       "name": "ryubing",
-      "kind": "archive",
-      "url": "https://git.ryujinx.app/projects/Ryubing/archive/a82350bb774f70fcbd41c9987bf67a3775409963.tar.gz",
-      "sha256": "0092586e9fcff0f6029b44d89061c5e8959243df9e9ca4fade2202168749ecf8",
-      "size": 12781153,
+      "kind": "git-archive",
+      "url": "https://git.ryujinx.app/projects/Ryubing.git",
+      "commit": "a82350bb774f70fcbd41c9987bf67a3775409963",
+      "sha256": "e759ca0f33cfda6c2c846494c0cc6a9538830f8cf1365539aaccaf4be5c97d00",
+      "legacy_gzip_sha256": "0092586e9fcff0f6029b44d89061c5e8959243df9e9ca4fade2202168749ecf8",
       "license": "MIT",
-      "used_by": "tools/shaders/scripts/setup_ryujinx.ps1 (downloads it when there is no local checkout)",
+      "used_by": "tools/build/build-harness.py (Windows and Linux, SHA-256 of git archive --format=tar --prefix=ryubing/)",
       "dest": "third_party/fefw-recomp/tools/shaders/third_party/ryubing"
     },
     {

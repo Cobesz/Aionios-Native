@@ -38,7 +38,7 @@ $env:XC2_PYTHON = 'C:\path\to\python.exe'
 | `third_party/nxrecomp` (the recompiler) | from the repository root, unpack [nxrecomp-e7a5a54-xc2.tar.gz](https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz) so that `third_party/nxrecomp/` appears (sha256 `6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419`, pinned in `tools/setup/deps.lock.json`), then apply this repository's patches: `python tools/lifter/apply_patches.py` (the Linux build script does this itself) |
 | the runtime's libraries (SDL3, Vulkan-Headers, volk, VMA, ImGui, zstd, dav1d) | fetched by CMake's `FetchContent` on the first configure |
 | the ASTC transcoder sources | `pwsh -File third_party\fefw-recomp\tools\textures\scripts\fetch_third_party.ps1` (once) |
-| Ryujinx's shader translator | `pwsh -File third_party\fefw-recomp\tools\shaders\scripts\setup_ryujinx.ps1` (once); `build-release.ps1` then publishes the harness |
+| Ryujinx's shader translator | Run `python tools/build/build-harness.py --stage-only` once to fetch and verify the pinned source. `build-release.ps1` then publishes the harness. |
 
 **Do not `git clone` the recompiler.** The upstream repository rewrote its history on 2026-11-16: the commit this
 build needs (`e7a5a54`) is no longer fetchable and the current default branch has a different layout. The release

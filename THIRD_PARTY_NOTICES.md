@@ -54,7 +54,7 @@ The tools under `third_party/fefw-recomp/tools/` keep their licence copies next 
 | component | where | licence |
 |---|---|---|
 | fefw-recomp 0.2.0 reference snapshot | `work/ref/fefw-recomp-ref-0.2.0` (git-ignored; 558 files kept because upstream may be deleted — see `UPSTREAM.md`) | **GPL-3.0** |
-| Ryujinx shader translator (`Spv.Generator`, `Ryujinx.Graphics.Shader`) | staged by `third_party/fefw-recomp/tools/shaders/scripts/setup_ryujinx.ps1`, not checked in | **MIT** |
+| Ryujinx shader translator (`Spv.Generator`, `Ryujinx.Graphics.Shader`) | staged by `tools/build/build-harness.py`, not checked in | **MIT** |
 | NVIDIA Streamline (`v2.14.16`) & DLSS (`nvngx_dlss.dll`) | Not in repository or release package; downloaded on demand from NVIDIA's GitHub release when the player chooses DLSS (`tools/setup/xc3_setup.py dlss`, checksums pinned) into `recompdata/bin/upscalers/streamline/` | Streamline: MIT; `nvngx_dlss.dll`: NVIDIA RTX SDKs LICENSE (see `runtime/THIRD_PARTY_NOTICES.md`) |
 | AMD FidelityFX FSR 3.1 and FSR 4, prebuilt Vulkan DLLs (`v2.4.0`) | Not in repository or release package; downloaded on demand from AMD's GPUOpen repository on GitHub when the player chooses AMD FSR (`tools/setup/xc3_setup.py fsr`, checksums pinned) into `recompdata/bin/upscalers/fsr3/`, with AMD's licence file beside them | MIT for these two DLLs (listed by name in the SDK's `Kits/FidelityFX/docs/license.md`; see `runtime/THIRD_PARTY_NOTICES.md`) |
 
@@ -76,7 +76,7 @@ The tools under `third_party/fefw-recomp/tools/` keep their licence copies next 
 | Dear ImGui | idem | MIT |
 | zstd | idem | BSD-3-Clause |
 | astc-encoder / bc7enc_rdo | texture transcoder step | Apache-2.0 / MIT |
-| Ryujinx packages | `third_party/fefw-recomp/tools/shaders/scripts/setup_ryujinx.ps1` | MIT |
+| Ryujinx packages | `tools/build/build-harness.py` | MIT |
 
 ## External tools the build expects on the machine
 
