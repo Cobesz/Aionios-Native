@@ -1,7 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Linux AppImage packaging and RecompLauncher manifest contracts."""
 import json
+import os
 from pathlib import Path
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -52,6 +55,50 @@ class RecompLauncherManifestTests(unittest.TestCase):
         self.assertIn('"xc3_boot.res"', src)
         app_run = (ROOT / "tools" / "build" / "linux" / "AppRun").read_text(encoding="utf-8")
         self.assertIn("fsr", app_run)
+
+
+class AppRunDispatchTests(unittest.TestCase):
+    def image(self, tmp, launcher_fails=False):
+        root = Path(tmp)
+        shutil.copy2(ROOT / "tools" / "build" / "linux" / "AppRun", root / "AppRun")
+        py = root / "usr/share/aionios/tools/python/bin/python3"
+        py.parent.mkdir(parents=True)
+        py.write_text('#!/bin/sh\nprintf "%s\\n" "$@" > "$AIONIOS_TEST_OUT"\n', encoding="utf-8")
+        py.chmod(0o755)
+        exe = root / "usr/bin/Aionios"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("#!/bin/sh\necho launcher > \"$AIONIOS_TEST_OUT\"\nexit %d\n" % (127 if launcher_fails else 0), encoding="utf-8")
+        exe.chmod(0o755)
+        return root
+
+    def dispatch(self, root, *args):
+        out = root / "out.txt"
+        env = dict(os.environ, AIONIOS_TEST_OUT=str(out), RECOMPLAUNCHER_DATA=str(root / "data"))
+        r = subprocess.run([str(root / "AppRun"), *args], env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return out.read_text(encoding="utf-8").splitlines()
+
+    def test_recomplauncher_double_dash_commands_run_the_engine_not_the_webkit_launcher(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = self.image(t, launcher_fails=True)
+            got = self.dispatch(root, "--prepare", "--game=/tmp/game.nup", "--data", "/tmp/data", "--fetch-zig")
+            self.assertEqual(got[:6], [str(root / "usr/share/aionios/engine/xc3_setup.py"), "prepare", "--app", str(root / "usr/share/aionios"), "--game=/tmp/game.nup", "--data"])
+            self.assertEqual(got[-2:], ["/tmp/data", "--fetch-zig"])
+            got = self.dispatch(root, "--play", "--data", "/tmp/data")
+            self.assertEqual(got[:2], [str(root / "usr/share/aionios/engine/xc3_setup.py"), "play"])
+            got = self.dispatch(root, "--emit-env")
+            self.assertEqual(got[1], "emit-env")
+
+    def test_engine_subcommands_without_dashes_still_work(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = self.image(t, launcher_fails=True)
+            got = self.dispatch(root, "status")
+            self.assertEqual(got[1], "status")
+
+    def test_no_arguments_start_the_launcher(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = self.image(t)
+            self.assertEqual(self.dispatch(root), ["launcher"])
 
 
 class PrepareDoneMarkerTests(unittest.TestCase):

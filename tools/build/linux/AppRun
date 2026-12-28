@@ -2,6 +2,7 @@
 # Aionios Native AppImage entry point (ADR 0002). Sets the bundled library/tool paths and starts either the Tauri
 # launcher (usr/bin/Aionios) or, when the launcher is not part of the image, the setup engine CLI:
 #   Aionios-Native-...AppImage <prepare|play|shaders|status|...> [options]
+# RecompLauncher passes them as --prepare/--play; accept both forms (its manifest uses the leading dashes).
 set -eu
 APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
 ROOT="$APPDIR/usr/share/aionios"
@@ -24,9 +25,13 @@ if [ "$#" -lt 1 ]; then
     echo "  example: $(basename "$0") prepare --game /path/to/game.nup --fetch-zig" >&2
     exit 2
 fi
-case "$1" in
+cmd="$1"
+case "$cmd" in
+    --*) cmd="${cmd#--}" ;;
+esac
+case "$cmd" in
     prepare|play|shaders|status|dlss|fsr|report|emit-env|load-report)
-        sub="$1"
+        sub="$cmd"
         shift
         if [ "$sub" = "emit-env" ]; then
             exec "$PY" "$ROOT/engine/xc3_setup.py" emit-env "$@"
