@@ -306,7 +306,7 @@ unavailable on that platform, the same way it already does on unsupported hardwa
   published Linux harness and (optionally) the Linux Tauri launcher; `tools/setup/xc3_setup.py` is the engine on
   both platforms. The AppImage glue lives in `tools/build/linux/`.
 - Host packages for a local Linux build: clang/LLD, CMake, Ninja, pkg-config, SDL3's X11/Wayland build headers
-  (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libwayland-dev
+  (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev
   libxkbcommon-dev`), `libasound2-dev libpulse-dev libpipewire-0.3-dev` (SDL3 audio; without them the game gets
   the silent null sink), `libudev-dev libusb-1.0-0-dev` (SDL3 HIDAPI gamepad enumeration; without them controllers
   such as the Steam Controller are not detected), `libvorbis-dev libogg-dev libvpx-dev`, `zlib1g-dev`, `pkg-config`;

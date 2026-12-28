@@ -71,6 +71,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             wf = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
             self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
             self.assertIn('= "3.22.1"', wf, name)
+            self.assertIn("libxtst-dev", wf, name)
 
     def test_release_workflow_uploads_artifacts_only(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
