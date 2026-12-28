@@ -9,7 +9,8 @@
 
 namespace nxrt::nvn {
 
-constexpr uint32_t kIdleCopySeconds = 10;    // a part no draw has bound for this long is idle
+constexpr uint32_t kIdleCopySeconds = 10;
+constexpr uint32_t kPressureIdleSeconds = 5;
 
 struct IdleCopy {
     size_t mirror = 0, chunk = 0;
@@ -18,16 +19,27 @@ struct IdleCopy {
     bool only_copy = false;    // it may hold results of the card that are nowhere else
 };
 
+inline uint64_t vram_reserve_mb(uint64_t total_mb) {
+    return std::clamp<uint64_t>(total_mb / 16, 256, 1024);
+}
+
+// Travel can add hundreds of MiB between samples. Watch more closely
+// within two reserves of the limit, before we actually need to trim.
+inline bool vram_near_limit(uint64_t used_mb, uint64_t allowed_mb, uint64_t total_mb) {
+    return allowed_mb && used_mb + 2 * vram_reserve_mb(total_mb) >= allowed_mb;
+}
+
 // How many MiB are missing until `reserve` is free. A driver that reports exactly what is held as the limit is full too.
 inline uint64_t vram_short_mb(uint64_t used_mb, uint64_t allowed_mb, uint64_t total_mb) {
     if (!allowed_mb) return 0;
-    const uint64_t reserve = std::clamp<uint64_t>(total_mb / 16, 256, 1024);
+    const uint64_t reserve = vram_reserve_mb(total_mb);
     return used_mb + reserve > allowed_mb ? used_mb + reserve - allowed_mb : 0;
 }
 
 // The parts to give back for `need` bytes, longest idle first; fewer when there are no more.
-inline std::vector<IdleCopy> pick_idle_copies(std::vector<IdleCopy> all, uint64_t need) {
-    all.erase(std::remove_if(all.begin(), all.end(), [](const IdleCopy& c) { return c.only_copy || !c.bytes || c.idle_s < kIdleCopySeconds; }), all.end());
+inline std::vector<IdleCopy> pick_idle_copies(std::vector<IdleCopy> all, uint64_t need, bool pressure = false) {
+    const uint32_t age = pressure ? kPressureIdleSeconds : kIdleCopySeconds;
+    all.erase(std::remove_if(all.begin(), all.end(), [age](const IdleCopy& c) { return c.only_copy || !c.bytes || c.idle_s < age; }), all.end());
     std::stable_sort(all.begin(), all.end(), [](const IdleCopy& a, const IdleCopy& b) { return a.idle_s > b.idle_s; });
     size_t n = 0;
     for (uint64_t got = 0; n < all.size() && got < need; ++n) got += all[n].bytes;

@@ -26,6 +26,7 @@
 #include "nxrt/nvn_backend.h"
 #include "nxrt/write_watch.h"
 #include "vk_gauges.h"
+#include "extras/temporal.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_bind_plan.h"
 #include "nvn_idle_copies.h"
@@ -33,6 +34,7 @@
 #include "nvn_mirror_ranges.h"
 #include "nvn_range_memo.h"
 #include "nvn_pool_policy.h"
+#include <vk_mem_alloc.h>
 
 namespace nxrt::nvn::be {
 
@@ -642,9 +644,10 @@ struct VbRange {
     uint64_t lo = 0, hi = 0;         // byte range [lo, hi) bound as a vertex buffer (kReadVertex)
     uint64_t last_seen = 0;          // submission serial when last bound as a vertex buffer
 };
+enum class ChunkMemory : uint8_t { Device, UploadLocal, Host };
 struct Mirror {
     std::vector<gfx::Buffer> chunks;    // the copy, granule_bytes() each (plus overlap when mirror_capture is on); empty until a draw wants a page in it
-    std::vector<uint8_t> chunk_host;    // 1 when chunks[i] is backed by host upload memory (VRAM budget fallback)
+    std::vector<ChunkMemory> chunk_memory;
     std::vector<uint32_t> chunk_used;   // g_chunk_clock at the last binding that took chunks[i]
     std::vector<uint8_t> chunk_only;    // 1 when chunks[i] may hold results of the card that are nowhere else (written without a copy back)
     PoolGpu* pg = nullptr;              // the pool (the copies read its chunk imports, mirror_src)
@@ -793,6 +796,14 @@ bool hot_used_on() {
 
 std::vector<Mirror*> g_mirrors;      // render thread
 uint64_t g_mirror_bytes = 0;         // video memory of the chunks made
+// The soft cap selects the allocation path. Charging an upload fallback to
+// that cap again evicts useful chunks even with ample free VRAM. Count all
+// device-local allocations for telemetry and driver-directed reclamation.
+uint64_t g_mirror_device_bytes = 0;
+void forget_chunk_bytes(ChunkMemory memory, uint64_t bytes) {
+    if (memory != ChunkMemory::Host) g_mirror_bytes -= std::min(g_mirror_bytes, bytes);
+    if (memory == ChunkMemory::Device) g_mirror_device_bytes -= std::min(g_mirror_device_bytes, bytes);
+}
 bool g_mirror_on = false;            // this submission reads mirrors (mode on and, with [nvn] gpuperf_ab, an "on" window)
 std::vector<uint64_t> g_written_tmp;
 std::vector<VkBufferCopy> g_copy_tmp;
@@ -968,7 +979,7 @@ Mirror* mirror_for(PoolGpu* pg, MemoryPool* mp) {
     }
     const size_t nchunks = static_cast<size_t>((pg->size + granule_bytes() - 1) / granule_bytes());
     m->chunks.resize(nchunks);
-    m->chunk_host.assign(nchunks, 0);
+    m->chunk_memory.assign(nchunks, ChunkMemory::Device);
     m->chunk_used.assign(nchunks, 0);
     m->chunk_only.assign(nchunks, 0);
     m->pg = pg;
@@ -1217,7 +1228,7 @@ bool mirror_has_any_chunk(const Mirror& m) {
 // [nvn] trim_idle_copies = auto (default) | always | off. A copy is made for every part of a pool a draw reads and stayed for the pool's
 // lifetime: after a journey to another area about a third of them (800 MiB) had not been bound for 15 s. On an 8 GB card that is the memory
 // Windows then moves to the PC's memory, and once it moves something each frame needs, every frame waits for it. auto: when the card is
-// nearly full (vram_short_mb), the parts no draw has bound for 10 s go; the next draw that wants one makes it again. always: whether the card
+// nearly full (vram_short_mb), only idle parts go; the next draw that wants one makes it again. always: whether the card
 // is full or not (for tests). Only with mirror_capture, whose every binding asks mirror_chunk() for its part, once a submission at least.
 enum class TrimMode { Off, Auto, Always };
 TrimMode trim_mode() {
@@ -1230,15 +1241,18 @@ TrimMode trim_mode() {
 uint32_t g_chunk_clock = 0;                      // render thread: seconds, set at the start of a submission
 std::atomic<uint64_t> g_vram_short{0};           // MiB missing at the last look (vram_watch_budget), 0 once acted on
 
-void trim_idle_copies(uint64_t need, const char* why) {
+uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false) {
     std::vector<IdleCopy> all;
     for (size_t mi = 0; mi < g_mirrors.size(); ++mi) {
         const Mirror& m = *g_mirrors[mi];
-        for (size_t ci = 0; ci < m.chunks.size(); ++ci)
-            if (m.chunks[ci].buffer && !m.chunk_host[ci]) all.push_back({mi, ci, m.chunks[ci].size, g_chunk_clock - m.chunk_used[ci], m.chunk_only[ci] != 0});
+        for (size_t ci = 0; ci < m.chunks.size(); ++ci) {
+            if (!m.chunks[ci].buffer || m.chunk_memory[ci] == ChunkMemory::Host) continue;
+            if (!pressure && trim_mode() != TrimMode::Always && m.chunk_memory[ci] == ChunkMemory::UploadLocal) continue;
+            all.push_back({mi, ci, m.chunks[ci].size, g_chunk_clock - m.chunk_used[ci], m.chunk_only[ci] != 0});
+        }
     }
-    const std::vector<IdleCopy> go = pick_idle_copies(std::move(all), need);
-    if (go.empty()) return;
+    const std::vector<IdleCopy> go = pick_idle_copies(std::move(all), need, pressure);
+    if (go.empty()) return 0;
     uint64_t freed = 0;
     for (const IdleCopy& g : go) {
         gfx::Buffer& c = g_mirrors[g.mirror]->chunks[g.chunk];
@@ -1246,7 +1260,7 @@ void trim_idle_copies(uint64_t need, const char* why) {
         gfx::Buffer old = c;
         c = gfx::Buffer{};                       // its pages stay tracked; mirror_chunk() has them copied again when it is made again
         defer_destroy([old]() mutable { device().destroy_buffer(old); });
-        g_mirror_bytes -= std::min<uint64_t>(g_mirror_bytes, old.size);
+        forget_chunk_bytes(g_mirrors[g.mirror]->chunk_memory[g.chunk], old.size);
         freed += old.size;
     }
     g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
@@ -1254,15 +1268,22 @@ void trim_idle_copies(uint64_t need, const char* why) {
     if (lines++ < 60)
         NXLOG_I(kTag, "pool copies: %llu MiB given back in %zu parts no draw used for %u s or more (%s); %llu MiB left", static_cast<unsigned long long>(freed >> 20),
                 go.size(), go.back().idle_s, why, static_cast<unsigned long long>(g_mirror_bytes >> 20));
+    return freed;
 }
 
 // Start of a submission: nothing of it is recorded yet.
 void trim_tick() {
     static const auto t0 = std::chrono::steady_clock::now();
     g_chunk_clock = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count());
-    if (trim_mode() == TrimMode::Off || g_vram_short.load(std::memory_order_relaxed) == 0) return;
-    const uint64_t mb = g_vram_short.exchange(0, std::memory_order_relaxed);
-    if (mb) trim_idle_copies(mb << 20, trim_mode() == TrimMode::Always ? "always" : "the card's memory is nearly full");
+    if (trim_mode() == TrimMode::Off || !g_vram_short.load(std::memory_order_relaxed)) return;
+    const uint64_t shortage = g_vram_short.exchange(0, std::memory_order_relaxed) << 20;
+    if (!shortage) return;
+    const bool pressure = trim_mode() == TrimMode::Auto;
+    const auto freed = trim_idle_copies(shortage, pressure ? "the card's memory is nearly full" : "always", pressure);
+    // Only touch FSR if idle pool copies could not cover the reported shortage.
+    if (freed < shortage && pressure) {
+        if (auto retire = extras::take_idle_ffx_context()) defer_destroy(std::move(retire));
+    }
 }
 
 // The chunk of the copy that holds page `page`, made now if it is not yet (null: over the budget or out of video memory).
@@ -1277,8 +1298,9 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
     mirror_chunk_bounds(m, ci, &c_lo, &c_hi);
     const uint64_t bytes = c_hi - c_lo;
     bool use_host = false;
-    if (g_mirror_bytes + bytes > budget && mirror_capture_on() && trim_mode() != TrimMode::Off) trim_idle_copies(g_mirror_bytes + bytes - budget, "the copies' own limit");
-    if (g_mirror_bytes + bytes > budget) {
+    if (g_mirror_device_bytes + bytes > budget && mirror_capture_on() && trim_mode() != TrimMode::Off)
+        trim_idle_copies(g_mirror_device_bytes + bytes - budget, "the copies' own limit");
+    if (g_mirror_device_bytes + bytes > budget) {
         if (!mirror_capture_on()) {
             static bool logged = false;
             if (!logged) { logged = true; NXLOG_I(kTag, "pool copies: the budget is used up (%llu MiB): further chunks stay in the pools", static_cast<unsigned long long>(g_mirror_bytes >> 20)); }
@@ -1304,13 +1326,24 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
             return VK_NULL_HANDLE;
         }
     }
-    if (ci < m.chunk_host.size()) m.chunk_host[ci] = use_host ? 1 : 0;
+    // Upload memory can still occupy VRAM through a resizable BAR.
+    VkMemoryPropertyFlags props = 0;
+    vmaGetAllocationMemoryProperties(device().allocator(), c.allocation, &props);
+    const bool local = (props & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
+    m.chunk_memory[ci] = !local ? ChunkMemory::Host : use_host ? ChunkMemory::UploadLocal : ChunkMemory::Device;
+    if (use_host && local) {
+        static int reports = 0;
+        if (reports++ < 8)
+            NXLOG_I(kTag, "pool copies: upload fallback also uses device-local memory (%llu KiB)",
+                    static_cast<unsigned long long>(bytes >> 10));
+    }
     if (mirror_capture_on()) {
         // Invalidate any pages in [c_lo, c_hi) that were already validated in a neighboring overlapping chunk so cap_ensure populates this chunk too.
         const uint64_t p0 = c_lo / kPageBytes, p1 = std::min<uint64_t>(c_hi / kPageBytes, m.npages);
         if (p1 > p0) mem::ww::invalidate(m.ww, p0, p1 - p0);
     }
-    if (!use_host) {
+    if (local) {
+        if (!use_host) g_mirror_device_bytes += bytes;
         g_mirror_bytes += bytes;
         g_st_chunk_bytes_made.fetch_add(bytes, std::memory_order_relaxed);
         g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
@@ -2464,8 +2497,7 @@ void mirror_destroy(PoolGpu* p) {
         gfx::Buffer& c = m->chunks[ci];
         if (c.buffer) {
             forget_buffer_views(c.buffer);     // compute texel buffers bound to the copy
-            if (ci >= m->chunk_host.size() || !m->chunk_host[ci])
-                g_mirror_bytes -= std::min<uint64_t>(g_mirror_bytes, c.size);
+            forget_chunk_bytes(m->chunk_memory[ci], c.size);
             if (spread) {
                 gfx::Buffer moved = c;
                 c = gfx::Buffer{};
@@ -3059,28 +3091,38 @@ VramLiveInfo vram_live_info_impl() {
     return out;
 }
 
-// Two seconds between looks: a line when the game holds as much video memory as the system allows it (part of it then lies in system memory and
-// the card reads it over PCIe, which can make every frame slow), and one when it fits again. At most 40 lines a session.
-void vram_watch_budget() {
-    static std::atomic<int64_t> next_ns{0};
-    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    int64_t due = next_ns.load(std::memory_order_relaxed);
-    if (now_ns < due || !next_ns.compare_exchange_strong(due, now_ns + 2'000'000'000LL, std::memory_order_relaxed)) return;
-    static bool over = false;   // the one caller that won the exchange
+// Budget and usage are estimates. Neither tells us which resources Windows moved.
+static void log_budget_change(const VramLiveInfo& vi) {
+    static bool over = false;
     static int lines = 0;
-    const VramLiveInfo vi = vram_live_info_impl();
-    if (vi.budget_live) g_vram_short.store(trim_mode() == TrimMode::Always ? vi.vram_total_mb : vram_short_mb(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb),
-                                           std::memory_order_relaxed);
     // AMD's driver never reports less than what is held: the two are then equal.
     if (!vi.budget_live || !vi.vram_budget_mb || (vi.vram_used_mb >= vi.vram_budget_mb) == over || lines >= 40) return;
     over = !over;
     ++lines;
     const auto used = static_cast<unsigned long long>(vi.vram_used_mb), allowed = static_cast<unsigned long long>(vi.vram_budget_mb);
     if (over)
-        NXLOG_W(kTag, "vram: the game holds %llu MiB and the system allows it %llu now (other programs use the card's memory too): what does not fit is in "
-                "system memory, which is slow for the card", used, allowed);
+        NXLOG_W(kTag, "vram: the game holds %llu MiB and the system allows it %llu now; memory pressure may slow the GPU", used, allowed);
     else
-        NXLOG_I(kTag, "vram: %llu MiB held, %llu allowed: everything fits on the card again", used, allowed);
+        NXLOG_I(kTag, "vram: %llu MiB held, %llu allowed: usage is below budget again", used, allowed);
+}
+
+// Check every two seconds with ample space, twice a second near the limit.
+void vram_watch_budget() {
+    static std::atomic<int64_t> next_ns{0};
+    const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t due = next_ns.load(std::memory_order_relaxed);
+    // Keep ownership through the driver call and the transition log even if the driver stalls.
+    if (now_ns < due || !next_ns.compare_exchange_strong(due, INT64_MAX, std::memory_order_acquire)) return;
+    const VramLiveInfo vi = vram_live_info_impl();
+    const bool watch = vi.budget_live && vi.capture_on && trim_mode() == TrimMode::Auto &&
+        vram_near_limit(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb);
+    if (vi.budget_live) {
+        const auto mb = trim_mode() == TrimMode::Always ? vi.vram_total_mb :
+            vram_short_mb(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb);
+        g_vram_short.store(mb, std::memory_order_relaxed);
+    }
+    log_budget_change(vi);
+    next_ns.store(now_ns + (watch ? 500'000'000LL : 2'000'000'000LL), std::memory_order_release);
 }
 
 void vram_log_periodic() {

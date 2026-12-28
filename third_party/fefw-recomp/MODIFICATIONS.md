@@ -22,6 +22,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 | `runtime/docs/CONFIG.md` | 2026-12-26 | Document that `[xc3] chain_attack_speed` covers the finisher of an Ouroboros Order. |
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/nvn/nvn_gpu_pool.cpp`, `runtime/src/gfx/nvn/nvn_idle_copies.h`, `runtime/src/gfx/extras/ffx_cache.h`, `runtime/src/gfx/extras/temporal.h`, `runtime/src/gfx/extras/temporal_ffx.cpp`, `runtime/docs/CONFIG.md` | 2026-12-28 | Count device-local pool allocations including upload fallbacks. Reclaim idle copies sooner under pressure and defer destruction of cold FSR contexts until GPU completion. |
 | `runtime/src/gfx/play/play_ui.cpp`, `runtime/docs/CONFIG.md` | 2026-12-28 | Describe starting an Interlink from Hero Control and returning at battle end in the panel help. |
 | `runtime/tests/gfx/nvn_app.h` | 2026-12-28 | Wait for queued presentation before checking captured pixels and releasing test output pointers. |
 | `runtime/src/gfx/nvn/nvn_gpu.cpp`, `runtime/src/gfx/nvn/nvn_gpu_internal.h`, `runtime/src/gfx/nvn/nvn_present.cpp`, `runtime/src/gfx/vk_renderer.cpp`, `runtime/tests/gfx/test_nvn_pool_import.cpp` | 2026-12-27 | Retain resources through separate presentations and active recordings during import retry. Publish present waits only for accepted submissions and serialize queue presentation with uploads. Report last observed completions and add regression tests. |
