@@ -42,7 +42,8 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   `xc3_setup.py` writes `{data}/prepare.done` only after a build succeeds (and removes it before starting one), which
   is the RecompLauncher completion marker.
 - The GitHub Actions workflows: `.github/workflows/release.yml` builds the Windows ZIP and the Linux AppImage on a
-  version tag (or manual dispatch), uploads both as artifacts and attaches both to the GitHub release. Its Linux
+  version tag (or manual dispatch) and uploads both as downloadable workflow artifacts only; publishing releases
+  stays with the maintainer's existing tested-and-scanned release process. Its Linux
   job installs clang-18 on `ubuntu-22.04`, fetches and patches the pinned nxrecomp, runs the Python/CI checks and
   `nxrt_tests --all` **before** building the harness, launcher and AppImage, then unpacks the finished AppImage
   and smoke-tests its manifest, `AppRun`, root `Aionios` and engine `status`/CLI entry points (without game data)
@@ -86,9 +87,12 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   store; mprotect/remap failures restore the old mapping before the dma-buf BO is freed, and chunk destruction keeps
   a BO alive rather than freeing it under a still-live guest mapping. `test_svc_memory.map_physical_memory_dmabuf_backed`,
   `dmabuf_bind_unbind_does_not_lose_concurrent_writes` and `dmabuf_bind_rejects_invalid_inputs_and_keeps_old_mapping`
-  cover bind/decommit/remap/unbind, the concurrent-write transition and failure paths. Background texture preparation
-  and storage hashing now use the Linux fault guard (`nxrt_fault_catch`) like the Windows SEH path, so a texture page
-  the game unmaps or decommits while a background job reads it skips that job instead of crashing.
+  cover bind/decommit/remap/unbind, the concurrent-write transition and failure paths. Bind failures that cannot
+  restore the old mapping are returned as an explicit failed-mapped outcome (the BO is kept alive and host-pointer
+  fallback is skipped). Replacement/restored mappings are moved one final-protection VMA at a time via `mremap`, so
+  mixed page protections do not require Linux 6.17's multi-VMA `mremap` and work on Linux 6.12 LTS. Background texture
+  preparation and storage hashing now use the Linux fault guard (`nxrt_fault_catch`) like the Windows SEH path, so a
+  texture page the game unmaps or decommits while a background job reads it skips that job instead of crashing.
 - VAMM pool mirrors on Linux use **page-protection write tracking on dma-buf-backed pages**. The guest CPU mapping is
   now separate from the GPU's BO, so making written pages read-only with `mprotect` is safe and the GPU is unaffected;
   `write_watch.cpp` tracks CPU writes through the existing SIGSEGV handler, keeps a sparse written-word bitmap, and

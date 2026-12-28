@@ -248,9 +248,16 @@ DmabufImportResult dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t 
         vkDestroyBuffer(dev.device(), buffer, nullptr);
         return DmabufImportResult::Fallback;
     }
-    const bool bound = mem::host_dmabuf_bind(start, size, fd);
+    const int bound = mem::host_dmabuf_bind(start, size, fd);
     ::close(fd);
-    if (!bound) {
+    if (bound == nxrt::mem::kDmabufBindFailedMapped) {
+        // Explicit failed state: the guest range may still be mapped onto this BO (or a mix of old/new pages),
+        // so keep the BO alive and stop importing the chunk instead of freeing it or falling back.
+        NXLOG_E(kTag, "pool chunk at 0x%llx: dma-buf bind failed with guest state left mapped; keeping the BO alive",
+                static_cast<unsigned long long>(start));
+        return DmabufImportResult::Failed;
+    }
+    if (bound != nxrt::mem::kDmabufBindOk) {
         vkFreeMemory(dev.device(), mem, nullptr);
         vkDestroyBuffer(dev.device(), buffer, nullptr);
         return DmabufImportResult::Fallback;   // bind failed before replacing the guest pages (or rolled back)

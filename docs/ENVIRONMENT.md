@@ -70,7 +70,8 @@ statically; it needs only libc, libm and libz from the host, and SDL3 opens the 
 `libusb-1.0.so.0` when a controller needs libusb) at run time for HIDAPI gamepads. The Tauri launcher uses the
 host's WebKitGTK 4.1/GTK 3 libraries. CI builds and packages the same way in `.github/workflows/release.yml`
 (Python/CI checks and `nxrt_tests` run before packaging, then the unpacked AppImage and its RecompLauncher
-manifest/CLI entry points are smoke-tested); `.github/workflows/cpp-build.yml` also compiles the Linux runtime and
+manifest/CLI entry points are smoke-tested; the workflow uploads workflow artifacts only and leaves release
+publication to the maintainers); `.github/workflows/cpp-build.yml` also compiles the Linux runtime and
 runs `nxrt_tests` on pushes and pull requests.
 
 ## 4. Data layout (read-only, never committed)

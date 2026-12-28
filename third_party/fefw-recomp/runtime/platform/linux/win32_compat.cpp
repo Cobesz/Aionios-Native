@@ -651,21 +651,56 @@ bool dmabuf_stop_writes_locked(uint64_t base, uint64_t size) {
     return true;
 }
 
-bool dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
-    if (!size || (base & 0xFFF) || (size & 0xFFF) || fd < 0) return false;
+// Move a prepared mapping [src, src+size) onto [dst, dst+size) one final-protection run at a time. mremap of a
+// single VMA is supported by old kernels; moving several VMAs in one call required Linux 6.17, so mixed pfn/page
+// protections (split VMAs) are moved independently on the destination to keep 6.12 and older working.
+bool dmabuf_move_mapping_locked(uint64_t src, uint64_t dst, uint64_t size) {
+    for (uint64_t pos = 0; pos < size;) {
+        const uint64_t a = dst + pos;
+        int prot = PROT_NONE;
+        uint64_t next = size;
+        if (MemRegion* r = find_region_locked(a)) {
+            const size_t p = static_cast<size_t>((a - r->base) / 4096);
+            const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
+            prot = pr ? posix_from_prot(pr) : PROT_NONE;
+            size_t q = p + 1;
+            while (q < r->prot.size()) {
+                const uint8_t pr2 = r->prot[q];
+                const int prot2 = pr2 ? posix_from_prot(pr2) : PROT_NONE;
+                if (prot2 != prot) break;
+                ++q;
+            }
+            const uint64_t end_addr = r->base + static_cast<uint64_t>(q) * 4096;
+            if (end_addr > dst) next = std::min(size, end_addr - dst);
+        }
+        const uint64_t len = next - pos;
+        void* got = ::mremap(reinterpret_cast<void*>(src + pos), static_cast<size_t>(len), static_cast<size_t>(len),
+                             MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(dst + pos));
+        if (got != reinterpret_cast<void*>(dst + pos)) {
+            if (got != MAP_FAILED) ::munmap(got, static_cast<size_t>(len));
+            return false;
+        }
+        pos = next;
+    }
+    return true;
+}
+
+int dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
+    if (!size || (base & 0xFFF) || (size & 0xFFF) || fd < 0) return 0;
     const uint64_t end = base + size;
-    if (end < base || dmabuf_overlaps_locked(base, end)) return false;
+    if (end < base || dmabuf_overlaps_locked(base, end)) return 0;
     // Every page must already be in one of our private reservations: the reservation's prot table stays the source
     // of truth for VirtualQuery/VirtualProtect/VirtualAlloc.
     for (uint64_t a = base; a < end;) {
         MemRegion* r = find_region_locked(a);
-        if (!r || r->view || r->section) return false;
+        if (!r || r->view || r->section) return 0;
         a = std::min(end, r->base + r->size);
     }
     void* tmp = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (tmp == MAP_FAILED) return false;
+    if (tmp == MAP_FAILED) return 0;
     dmabuf_transition_begin(base, size);
     bool ok = false;
+    bool failed_mapped = false;
     bool stopped = dmabuf_stop_writes_locked(base, size);
     if (stopped) {
         for (uint64_t a = base; a < end; a += 4096) {
@@ -692,29 +727,39 @@ bool dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
                 void* rb = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 if (rb != MAP_FAILED) {
                     std::memcpy(rb, tmp, size);
-                    if (!dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(rb), base, size))
-                        ::mprotect(rb, size, PROT_READ | PROT_WRITE);
-                    void* moved = ::mremap(rb, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(base));
-                    if (moved == reinterpret_cast<void*>(base)) restored = true;
-                    else if (moved != MAP_FAILED) ::munmap(moved, size);
+                    if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(rb), base, size))
+                        restored = dmabuf_move_mapping_locked(reinterpret_cast<uint64_t>(rb), base, size);
+                    ::munmap(rb, size);   // moved pages are no longer in rb; unmoved pages are discarded on failure
                 }
                 if (!restored) {
-                    // Cannot safely leave the BO unmapped or free it: keep the dma-buf mapping recorded and report
-                    // the bind as usable rather than creating a dangling guest mapping.
+                    // The dma-buf mapping (or part of it) is still installed. Keep it recorded and report an explicit
+                    // failed state: the import fails and the caller keeps the BO alive instead of freeing it.
                     g_dmabuf_ranges[base] = size;
-                    ok = true;
+                    if (!dmabuf_apply_perms_locked(base, size))
+                        ::dprintf(2, "nxrt: dma-buf bind %llx+%llx failed and its permissions remain inconsistent\n",
+                                  (unsigned long long)base, (unsigned long long)size);
+                    failed_mapped = true;
                 }
             }
-        } else if (got != MAP_FAILED) {
-            ::munmap(got, size);
+        } else {
+            if (got != MAP_FAILED) ::munmap(got, size);
+            if (!dmabuf_apply_perms_locked(base, size)) {
+                failed_mapped = true;
+                ::dprintf(2, "nxrt: dma-buf bind %llx+%llx could not restore old page permissions\n",
+                          (unsigned long long)base, (unsigned long long)size);
+            }
         }
-        if (!ok) dmabuf_apply_perms_locked(base, size);   // old mapping (or restored anonymous pages) keeps its perms
     } else {
-        dmabuf_apply_perms_locked(base, size);
+        if (!dmabuf_apply_perms_locked(base, size)) {
+            failed_mapped = true;
+            ::dprintf(2, "nxrt: dma-buf bind %llx+%llx could not restore page permissions after stopping writes\n",
+                      (unsigned long long)base, (unsigned long long)size);
+        }
     }
     ::munmap(tmp, size);
     dmabuf_transition_end();
-    return ok;
+    if (ok) return 1;
+    return failed_mapped ? 2 : 0;
 }
 
 bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
@@ -724,7 +769,6 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
     if (tmp == MAP_FAILED) return false;
     dmabuf_transition_begin(base, size);
     bool ok = false;
-    bool tmp_owned = true;
     bool stopped = dmabuf_stop_writes_locked(base, size);
     if (stopped) {
         for (uint64_t a = base; a < base + size; a += 4096) {
@@ -736,21 +780,22 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
                 std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
         }
         if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(tmp), base, size)) {
-            void* got = ::mremap(tmp, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(base));
-            if (got == reinterpret_cast<void*>(base)) {
-                tmp_owned = false;
+            if (dmabuf_move_mapping_locked(reinterpret_cast<uint64_t>(tmp), base, size)) {
                 g_dmabuf_ranges.erase(it);
                 ok = true;
-            } else if (got != MAP_FAILED) {
-                tmp_owned = false;
-                ::munmap(got, size);
+            } else if (!dmabuf_apply_perms_locked(base, size)) {
+                ::dprintf(2, "nxrt: dma-buf unbind %llx+%llx failed and its permissions remain inconsistent\n",
+                          (unsigned long long)base, (unsigned long long)size);
             }
+        } else if (!dmabuf_apply_perms_locked(base, size)) {
+            ::dprintf(2, "nxrt: dma-buf unbind %llx+%llx could not restore old page permissions\n",
+                      (unsigned long long)base, (unsigned long long)size);
         }
-        if (!ok) dmabuf_apply_perms_locked(base, size);   // old dma-buf mapping stays in place
-    } else {
-        dmabuf_apply_perms_locked(base, size);
+    } else if (!dmabuf_apply_perms_locked(base, size)) {
+        ::dprintf(2, "nxrt: dma-buf unbind %llx+%llx could not restore page permissions after stopping writes\n",
+                  (unsigned long long)base, (unsigned long long)size);
     }
-    if (tmp_owned) ::munmap(tmp, size);
+    ::munmap(tmp, size);
     dmabuf_transition_end();
     return ok;
 }

@@ -815,30 +815,40 @@ NXTEST(dmabuf_bind_unbind_does_not_lose_concurrent_writes) {
 NXTEST(dmabuf_bind_and_unbind_preserve_page_protections) {
     setup();
     const uint64_t addr = mem::kAliasBase + 0x340000;
-    const uint64_t size = 2 * kPg;
+    const uint64_t size = 4 * kPg;
     CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
-    *word_at(addr) = 0x1357u;
-    *word_at(addr + kPg) = 0x2468u;
+    const uint32_t values[4] = {0x1357u, 0x2468u, 0x369Cu, 0x48AEu};
+    for (int i = 0; i < 4; ++i) *word_at(addr + static_cast<uint64_t>(i) * kPg) = values[i];
     DWORD old = 0;
-    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + kPg), kPg, PAGE_READONLY, &old));
+    // Alternating RW/RO/RW/RO pages split the mapping into four VMAs, exercising the per-VMA move path on
+    // kernels before Linux 6.17 (which cannot mremap multiple VMAs in one call).
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 1 * kPg), kPg, PAGE_READONLY, &old));
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 3 * kPg), kPg, PAGE_READONLY, &old));
     FILE* tf = std::tmpfile();
     REQUIRE(tf != nullptr);
     const int fd = fileno(tf);
     CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
-    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    CHECK_EQ(mem::host_dmabuf_bind(addr, size, fd), nxrt::mem::kDmabufBindOk);
     MEMORY_BASIC_INFORMATION mbi{};
-    CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + kPg), &mbi, sizeof mbi), sizeof mbi);
-    CHECK_EQ(mbi.Protect, static_cast<DWORD>(PAGE_READONLY));
-    CHECK_EQ(*word_at(addr), 0x1357u);
-    CHECK_EQ(*word_at(addr + kPg), 0x2468u);
+    for (int i = 0; i < 4; ++i) {
+        const DWORD want = (i & 1) ? PAGE_READONLY : PAGE_READWRITE;
+        CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + static_cast<uint64_t>(i) * kPg), &mbi, sizeof mbi), sizeof mbi);
+        CHECK_EQ(mbi.Protect, want);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), values[i]);
+    }
     CHECK(mem::host_dmabuf_unbind(addr, size));
-    CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + kPg), &mbi, sizeof mbi), sizeof mbi);
-    CHECK_EQ(mbi.Protect, static_cast<DWORD>(PAGE_READONLY));
-    CHECK_EQ(*word_at(addr), 0x1357u);
-    CHECK_EQ(*word_at(addr + kPg), 0x2468u);
-    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + kPg), kPg, PAGE_READWRITE, &old));
-    *word_at(addr + kPg) = 0x9ABCu;
-    CHECK_EQ(*word_at(addr + kPg), 0x9ABCu);
+    for (int i = 0; i < 4; ++i) {
+        const DWORD want = (i & 1) ? PAGE_READONLY : PAGE_READWRITE;
+        CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + static_cast<uint64_t>(i) * kPg), &mbi, sizeof mbi), sizeof mbi);
+        CHECK_EQ(mbi.Protect, want);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), values[i]);
+    }
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 1 * kPg), kPg, PAGE_READWRITE, &old));
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 3 * kPg), kPg, PAGE_READWRITE, &old));
+    for (int i = 0; i < 4; ++i) {
+        *word_at(addr + static_cast<uint64_t>(i) * kPg) = 0x9A00u + static_cast<uint32_t>(i);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), 0x9A00u + static_cast<uint32_t>(i));
+    }
     CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
     std::fclose(tf);
     teardown();
@@ -851,7 +861,7 @@ NXTEST(dmabuf_bind_rejects_invalid_inputs_and_keeps_old_mapping) {
     CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
     *word_at(addr) = 0xAA55u;
     *word_at(addr + kPg) = 0x55AAu;
-    CHECK(!mem::host_dmabuf_bind(addr, size, -1));
+    CHECK_EQ(mem::host_dmabuf_bind(addr, size, -1), nxrt::mem::kDmabufBindFailed);
     CHECK_EQ(*word_at(addr), 0xAA55u);
     CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
     FILE* tf = std::tmpfile();

@@ -69,9 +69,12 @@ bool host_range_is_free(uint64_t addr, uint64_t size);                   // nobo
 bool host_reserve_at(uint64_t addr, uint64_t size, bool write_watch);
 bool host_release_at(uint64_t addr, uint64_t size);                      // a whole reservation made by host_reserve_at
 // Linux/RADV GPU pool backing: remap reserved guest pages [addr, addr + size) onto a Vulkan-exported dma-buf fd (a
-// native amdgpu BO, not a userptr BO). Returns false on other platforms or when the range is not our private
-// reservation / overlaps another dma-buf range. host_gpu_backed reports whether any active dma-buf mapping overlaps.
-bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd);
+// native amdgpu BO, not a userptr BO). host_gpu_backed reports whether any active dma-buf mapping overlaps.
+// host_dmabuf_bind outcome: kDmabufBindFailed leaves the old mapping intact (caller may free the BO);
+// kDmabufBindOk installs it; kDmabufBindFailedMapped is an explicit failed state where the dma-buf mapping (or part
+// of it) may remain installed, so the caller must keep the BO alive and fail the import without host-pointer fallback.
+enum DmabufBindResult { kDmabufBindFailed = 0, kDmabufBindOk = 1, kDmabufBindFailedMapped = 2 };
+int host_dmabuf_bind(uint64_t addr, uint64_t size, int fd);
 bool host_dmabuf_unbind(uint64_t addr, uint64_t size);
 bool host_gpu_backed(uint64_t addr, uint64_t size);
 bool host_dmabuf_covers(uint64_t addr, uint64_t size);   // every page of [addr, addr + size) is remapped onto a dma-buf

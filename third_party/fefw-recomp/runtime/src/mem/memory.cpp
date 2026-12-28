@@ -976,13 +976,12 @@ void* heap_private_view(uint64_t offset, uint64_t size) {
 
 bool heap_private_view_unmap(void* view) { return view && UnmapViewOfFile(view) != 0; }
 
-bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd) {
+int host_dmabuf_bind(uint64_t addr, uint64_t size, int fd) {
 #ifndef _WIN32
-    if (!nxrt_host_dmabuf_bind(addr, size, fd)) return false;
-    return true;
+    return nxrt_host_dmabuf_bind(addr, size, fd);
 #else
     (void)addr; (void)size; (void)fd;
-    return false;
+    return kDmabufBindFailed;
 #endif
 }
 

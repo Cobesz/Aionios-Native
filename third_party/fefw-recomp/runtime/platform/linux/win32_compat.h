@@ -1401,7 +1401,9 @@ BOOL SetThreadGroupAffinity(HANDLE h, const GROUP_AFFINITY* ga, GROUP_AFFINITY* 
 DWORD GetActiveProcessorCount(WORD group);
 WORD GetActiveProcessorGroupCount(void);
 int nxrt_fault_catch(void (*fn)(void*), void* arg);
-BOOL nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd);
+// 0: failed with the old mapping intact; 1: bound; 2: failed with a dma-buf mapping/state still installed
+// (caller must fail the import, keep the BO alive and not fall back to a host-pointer import).
+int nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd);
 BOOL nxrt_host_dmabuf_unbind(uint64_t base, uint64_t size);
 BOOL nxrt_host_dmabuf_overlaps(uint64_t base, uint64_t size);
 BOOL nxrt_host_dmabuf_covers(uint64_t base, uint64_t size);

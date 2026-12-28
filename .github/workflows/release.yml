@@ -1,8 +1,9 @@
 name: Release packages
 
-# Builds the portable release images on a version tag (v*): the Windows ZIP and the Linux AppImage, uploaded as
-# workflow artifacts and attached together to the GitHub release. Manual dispatch builds the same artifacts
-# without publishing a release. Neither job needs game data: the player builds the game half from their own .nup.
+# Builds the portable release images on a version tag (v*) or manual dispatch: the Windows ZIP and the Linux
+# AppImage are uploaded as downloadable workflow artifacts only. Publishing a GitHub release stays with the
+# maintainer's existing release process (Windows package build, tests, VirusTotal scan and verification). Neither
+# job needs game data: the player builds the game half from their own .nup.
 
 on:
   push:
@@ -10,7 +11,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   windows-package:
@@ -289,24 +290,3 @@ jobs:
           path: |
             xc3/build/package/Aionios-Native-v*-Linux-x86_64.AppImage
             xc3/build/package/Aionios-Native-v*-Linux-x86_64.AppImage.sha256
-
-  publish-release:
-    if: startsWith(github.ref, 'refs/tags/')
-    needs: [windows-package, linux-appimage]
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: dist
-          merge-multiple: true
-      - name: Attach the Linux AppImage next to the Windows ZIP
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          set -eu
-          ls -la dist
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --generate-notes
-          gh release upload "$TAG" dist/* --clobber

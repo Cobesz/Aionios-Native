@@ -58,6 +58,17 @@ class RecompLauncherManifestTests(unittest.TestCase):
         self.assertIn("fsr", app_run)
 
 
+class ReleaseWorkflowTests(unittest.TestCase):
+    def test_release_workflow_uploads_artifacts_only(self):
+        wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        self.assertIn("actions/upload-artifact", wf)
+        self.assertIn("linux-appimage", wf)
+        self.assertNotIn("gh release", wf)
+        self.assertNotIn("--clobber", wf)
+        self.assertNotIn("publish-release", wf)
+        self.assertNotIn("contents: write", wf)
+
+
 class AppRunDispatchTests(unittest.TestCase):
     def image(self, tmp, launcher_fails=False):
         root = Path(tmp)

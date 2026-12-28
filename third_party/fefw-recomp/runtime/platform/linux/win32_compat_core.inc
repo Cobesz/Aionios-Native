@@ -191,10 +191,10 @@ BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
     return FALSE;
 }
 
-BOOL nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd) {
+int nxrt_host_dmabuf_bind(uint64_t base, uint64_t size, int fd) {
     // The range stays registered: its VirtualQuery answer comes from g_mem, not from a /proc/self/maps reload.
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);
-    return dmabuf_bind_locked(base, size, fd) ? TRUE : FALSE;
+    return dmabuf_bind_locked(base, size, fd);
 }
 BOOL nxrt_host_dmabuf_unbind(uint64_t base, uint64_t size) {
     std::lock_guard<std::recursive_mutex> lk(g_mem_mu);

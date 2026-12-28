@@ -220,7 +220,8 @@ folder and starts `AppRun`/`Aionios` with `--prepare` and `--play`; the engine w
 after a successful build so a failed update is not mistaken for ready.
 
 The GitHub Actions workflow `.github/workflows/release.yml` builds the Linux AppImage and the Windows ZIP on a
-version tag (or manual dispatch) and attaches both artifacts to the release. The Linux job installs clang-18 on
+version tag (or manual dispatch) and uploads them as downloadable workflow artifacts only, without creating or
+changing a GitHub release (release publication stays with the maintainer's existing tested/scanned process). The Linux job installs clang-18 on
 `ubuntu-22.04` so the glibc baseline stays at 2.35, runs the Python/CI checks and `nxrt_tests --all` before
 packaging, and then unpacks the finished AppImage and smoke-tests its manifest, `AppRun`, root `Aionios` and engine
 CLI/status entry points (no game data). `.github/workflows/cpp-build.yml` runs the matching Linux C++/CMake build
