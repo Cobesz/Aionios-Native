@@ -90,7 +90,8 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   cover bind/decommit/remap/unbind, the concurrent-write transition and failure paths. Bind failures that cannot
   restore the old mapping are returned as an explicit failed-mapped outcome (the BO is kept alive and host-pointer
   fallback is skipped). Replacement/restored mappings are moved one final-protection VMA at a time via `mremap`, so
-  mixed page protections do not require Linux 6.17's multi-VMA `mremap` and work on Linux 6.12 LTS. Background texture
+  mixed page protections do not require Linux 6.17's multi-VMA `mremap` and work on Linux 6.12 LTS; on failure only
+  the still-unmoved source suffix is unmapped, never the holes freed by already-moved runs. Background texture
   preparation and storage hashing now use the Linux fault guard (`nxrt_fault_catch`) like the Windows SEH path, so a
   texture page the game unmaps or decommits while a background job reads it skips that job instead of crashing.
 - VAMM pool mirrors on Linux use **page-protection write tracking on dma-buf-backed pages**. The guest CPU mapping is

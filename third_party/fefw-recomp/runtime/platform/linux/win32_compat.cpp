@@ -678,6 +678,10 @@ bool dmabuf_move_mapping_locked(uint64_t src, uint64_t dst, uint64_t size) {
                              MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(dst + pos));
         if (got != reinterpret_cast<void*>(dst + pos)) {
             if (got != MAP_FAILED) ::munmap(got, static_cast<size_t>(len));
+            // Only the still-unmoved suffix belongs to this temporary mapping. Never unmap from src over
+            // [src, src+pos): those holes were freed by earlier mremap calls and another thread or library
+            // may already have allocated there.
+            ::munmap(reinterpret_cast<void*>(src + pos), static_cast<size_t>(size - pos));
             return false;
         }
         pos = next;
@@ -727,9 +731,13 @@ int dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
                 void* rb = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
                 if (rb != MAP_FAILED) {
                     std::memcpy(rb, tmp, size);
-                    if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(rb), base, size))
+                    if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(rb), base, size)) {
+                        // The move helper unmaps only the source suffix on failure, or has moved every
+                        // run on success; never munmap the source range (its earlier runs are already holes).
                         restored = dmabuf_move_mapping_locked(reinterpret_cast<uint64_t>(rb), base, size);
-                    ::munmap(rb, size);   // moved pages are no longer in rb; unmoved pages are discarded on failure
+                    } else {
+                        ::munmap(rb, size);   // no run was moved, so the whole temporary mapping is still ours
+                    }
                 }
                 if (!restored) {
                     // The dma-buf mapping (or part of it) is still installed. Keep it recorded and report an explicit
@@ -769,6 +777,7 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
     if (tmp == MAP_FAILED) return false;
     dmabuf_transition_begin(base, size);
     bool ok = false;
+    bool tmp_owned = true;
     bool stopped = dmabuf_stop_writes_locked(base, size);
     if (stopped) {
         for (uint64_t a = base; a < base + size; a += 4096) {
@@ -780,6 +789,9 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
                 std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
         }
         if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(tmp), base, size)) {
+            // Ownership of the temporary mapping passes to the move helper: it unmaps only the suffix on
+            // failure (moved runs are already freed holes) and leaves nothing to unmap on success.
+            tmp_owned = false;
             if (dmabuf_move_mapping_locked(reinterpret_cast<uint64_t>(tmp), base, size)) {
                 g_dmabuf_ranges.erase(it);
                 ok = true;
@@ -795,7 +807,7 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
         ::dprintf(2, "nxrt: dma-buf unbind %llx+%llx could not restore page permissions after stopping writes\n",
                   (unsigned long long)base, (unsigned long long)size);
     }
-    ::munmap(tmp, size);
+    if (tmp_owned) ::munmap(tmp, size);
     dmabuf_transition_end();
     return ok;
 }
