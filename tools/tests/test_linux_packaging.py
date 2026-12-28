@@ -59,6 +59,13 @@ class RecompLauncherManifestTests(unittest.TestCase):
 
 
 class ReleaseWorkflowTests(unittest.TestCase):
+    def test_linux_ci_checks_for_a_real_clang_candidate(self):
+        for name in ("cpp-build.yml", "release.yml"):
+            wf = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertNotIn("apt-cache show clang-18", wf, name)
+            self.assertIn("apt-cache policy clang-18", wf, name)
+            self.assertIn("Candidate: [0-9]", wf, name)
+
     def test_release_workflow_uploads_artifacts_only(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("actions/upload-artifact", wf)
