@@ -31,6 +31,7 @@
 #include "nxrt/dispatch.h"
 #include "nxrt/fiber.h"
 #include "nxrt/frame_limiter.h"
+#include "xc3_tick.h"
 #include "nxrt/gauge.h"
 #include "nxrt/hooks.h"
 #include "nxrt/input.h"
@@ -1831,6 +1832,15 @@ int main(int argc, char **argv) {
     xc3::combat_buttons::install(main_base);    // [pad] combat_by_position: fights and shortcuts by position, menus by label (xc3_combat_buttons.cpp)
     xc3::shortcuts::install(main_base);         // keys and spare pad buttons that open a page at once (F1 menu, Key bindings; xc3_shortcuts.cpp)
     xc3::quit_menu::install(main_base);         // [xc3] quit_in_menus: "Return to Desktop" under System, "Quit Game" on the title screen (xc3_quit_menu.cpp)
+
+    // Only the input to the tick countdown. The manager's elapsed time,
+    // presentation, movie playback and the game's own frame gate stay intact.
+    nxrt::hook_add_mid(g_main_base + 0x148d448, [](Ctx* c, uint64_t, void*) -> int {
+        const auto* lim = nxrt::play::limiter();
+        if (lim && !nxrt::frame_limiter_unpaced() && xc3_chain_speed_gate() <= 0)
+            c->v[0].f[0] = xc3::tick_elapsed(c->v[0].f[0], c->v[1].f[0], lim->target_fps());
+        return 0;
+    }, nullptr);
 
     // The frame-rate gate (xc3/sites/sites-main.txt). XC3 ends each frame in 0x7101443300, spinning on a stopwatch until
     // period * vsyncs * 0.997 seconds have passed (period 1/60, vsyncs 1 on Switch 2): its own 60 fps lock, below the
