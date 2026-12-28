@@ -124,7 +124,7 @@ void interlink(Ctx* c, uint64_t b) {
 int restore(Ctx* c, uint64_t, void*) {
     const auto b = c->x[19];
     if (g_pick >= 0 || g_visit.hero) interlink(c, b);
-    if (!g_pending || !(field(b, 0x53c) & 1) || field(b, 0x538) != 1) return 0;
+    if (!g_pending || field(b, 0x538) != 1) return 0;
     g_pending = false;
     if (g_mode == Mode::Off) return 0;
     const bool fr = field(b, 0x56b) & 1;
@@ -147,12 +147,17 @@ int remember(Ctx* c, uint64_t, void*) {
 int palette(Ctx* c, uint64_t, void*) {
     settings();
     const auto b = c->x[19];
+    // W23 is last tick's "weapon drawn or in battle" flag (+0x53d). The player
+    // can open Tactics and change orders well before the first enemy engages.
+    if (!(c->x[23] & 1)) g_pending = true;
     const bool hero = (c->x[8] == 0 || c->x[8] == 3) && !(field(b, 0x54e) & 1) &&
         !((field(b, 0x525) | field(b, 0x522)) & 0x10) && xc3_hero_fighter(c, c->x[21]);
     const auto links = hero && g_show_pairs && !(field(b, 0x56b) & 1) && field(b, 0x230) != 2 &&
         !((field(b, 0x527) | field(b, 0x524)) & 2) ? manager(0x1ace1f8) : 0;
     const bool tactics = hero && !links;
-    if (tactics) c->x[8] = 3;
+    // Let the game initialise the panel once before switching it to Tactics.
+    // Opening directly on Tactics on the first draw leaves the icons unlabelled.
+    if (tactics && xc3_hero_tactics()) c->x[8] = 3;
     g_pairs.store(links && c->x[8] == 0 ? pair_status(links) : 0, std::memory_order_relaxed);
     g_hero.store(tactics, std::memory_order_relaxed);
     return 0;
@@ -187,8 +192,9 @@ void xc3_tactics_install(uint64_t base) {
     nxrt::hook_add_mid(base + 0x1b744c, palette);
     nxrt::hook_add_mid(base + 0x1b75f8, restore);
     nxrt::hook_add_mid(base + 0x1b77bc, remember);
-    nxrt::hook_add_entry(base + 0x1b9640, [](Ctx*, uint64_t, void*) {
-        g_pending = true;
+    nxrt::hook_add_entry(base + 0x1b9640, [](Ctx* c, uint64_t, void*) {
+        // Enemy-initiated battle. Don't restore twice if we drew first.
+        if (!(field(c->x[0], 0x53d) & 1)) g_pending = true;
         g_visit = {};
         g_pick = -1;
         return 0;
