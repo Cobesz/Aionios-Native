@@ -10,11 +10,15 @@
 namespace nxrt::extras {
 
 // [dlss] frame_gen (read once): 0 off; 1 (or dlss) DLSS-G, Streamline then also loads DLSS-G, Reflex and PCL; 2 DLSS-G loaded but kept
-// off (A/B test aid); 3 (or fsr3) FSR 3 frame generation (framegen_ffx.h)
+// off (A/B test aid); 3 (or fsr3) FSR 3 frame generation; 4 (or dynamic) DLSS-G that runs only below the target frame rate;
+// 5 (or fsr4) FSR 4 frame generation (falls back to FSR 3 when the GPU/provider does not offer it)
 int framegen_mode();
 bool framegen_requested();   // mode != 0
-bool framegen_dlss();        // mode 1 or 2: Streamline is needed
-bool framegen_running();     // the chosen backend works (DLSS-G supported, or the FSR 3 swapchain made)
+bool framegen_dlss();        // mode 1, 2 or 4: Streamline is needed
+bool framegen_running();     // the chosen backend works (DLSS-G supported, or the FSR swapchain made)
+// true when the renderer's present call goes through the FidelityFX replacement swapchain: the queue lock is then taken by
+// the FFX submit callbacks, so vk_renderer.cpp must not hold it around vkQueuePresentKHR (deadlock with its present thread).
+bool framegen_swapchain_owned();
 
 struct FramegenTelemetry {
     bool requested = false;   // [dlss] frame_gen != 0
@@ -39,6 +43,10 @@ struct FramegenInputs {
     VkExtent2D size = {};
     float jitter_px[2] = {};
     bool reset = false, depth_inverted = true, flip_y = false;
+    // Camera of the frame (temporal.cpp's G-buffer block; identity/standards when the game has none). FSR 4 FG requires these.
+    float camera_pos[3] = {}, camera_up[3] = {0.0f, 1.0f, 0.0f}, camera_right[3] = {1.0f, 0.0f, 0.0f}, camera_fwd[3] = {0.0f, 0.0f, -1.0f};
+    float camera_near = 0.1f, camera_far = 1000.0f, camera_fov_y = 1.0f;
+    bool camera_valid = false;
 };
 void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs& in);
 

@@ -732,6 +732,29 @@ void feed_framegen(Frame& f, NetGpu& n, const extras::TaauPrepFrame& prep, VkExt
     fi.reset = reset;
     fi.depth_inverted = depth_inverted;
     fi.flip_y = gpu::window_origin_mode() == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
+    {   // FSR 4 frame generation needs the scene camera; temporal.cpp keeps it from this frame's G-buffer draw
+        extras::TemporalCamera cam;
+        if (extras::temporal_current_camera(&cam)) {
+            for (int i = 0; i < 3; ++i) {
+                fi.camera_pos[i] = cam.pos[i];
+                fi.camera_up[i] = cam.up[i];
+                fi.camera_right[i] = cam.right[i];
+                fi.camera_fwd[i] = cam.fwd[i];
+            }
+            fi.camera_near = cam.near_z;
+            fi.camera_far = cam.far_z;
+            fi.camera_fov_y = cam.fov_y;
+            fi.camera_valid = true;
+        } else {
+            const float zn = gfx::tuning().camera_near.load(std::memory_order_relaxed), zf = gfx::tuning().camera_far.load(std::memory_order_relaxed),
+                        fov = gfx::tuning().camera_fov_y.load(std::memory_order_relaxed);
+            if (zn > 0.0f && zf > zn && fov > 0.0f) {
+                fi.camera_near = zn;
+                fi.camera_far = zf;
+                fi.camera_fov_y = fov;
+            }
+        }
+    }
     extras::framegen_inputs(&device(), f.cb, fi);
     gpu::fg_note_eval();
 }

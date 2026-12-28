@@ -1,0 +1,15 @@
+fsr4fg-vk (MIT) - native Linux Vulkan provider for AMD FSR Frame Generation 4.0.2.
+Upstream: https://github.com/auz466/fsr4fg-vk, commit d61d9bb748bf7c9bcbe4cd8ddee15f11a9ba8ddc (2026-11-16).
+
+Vendored here: src/fsr4fg.cpp, src/assets.S, data/model.json, tools/setup.py, tools/spv.py, tools/spv_fix.py,
+third_party/amd-fidelityfx-api (AMD MIT headers), LICENSE, README.md, THIRD_PARTY_NOTICES.md.
+The build reads AMD's amd_fidelityfx_framegeneration_vk.dll as data (never runs it) and embeds its shaders and
+weights into a .so built on the player's own PC. No AMD binary or extracted data is kept in this repository.
+
+Local changes for Aionios Native:
+- tools/spv.py: look for data/spirv.core.grammar.json beside this tree first, so no spirv-headers package is needed.
+- tools/setup.py: run spirv-val only when it is installed (it remains a self-check, not a build requirement).
+- data/spirv.core.grammar.json: Khronos SPIR-V Headers grammar, commit in SPIRV-HEADERS-COMMIT.txt
+  (MIT, see LICENSE-SPIRV-Headers.md), added because the upstream tool expects the system package.
+- third_party/vulkan-headers/: trimmed Khronos Vulkan-Headers (Apache-2.0/MIT, see LICENSE.md), so Zig can compile
+  the provider on a PC without libvulkan-dev.

@@ -253,6 +253,26 @@ Files: `third_party/amd_ffx_sdk/` (the FidelityFX API, the FSR 3 upscaler and Vu
 
 Files: `third_party/nvidia_nis/` (`NIS_Scaler.h`, `NIS_Config.h`, unmodified). Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. Licence text: `third_party/nvidia_nis/LICENSE.txt`. Source: https://github.com/NVIDIAGameWorks/NVIDIAImageScaling, tag v1.0.3. Used by `src/gfx/extras/nis_spatial.cpp` (the constant setup, `NVScalerUpdateConfig`) and by the compute shader in `src/gfx/extras/nis_shaders.inc`, generated from these headers by `scripts/gen_nis_shaders.py`.
 
+## AMD FidelityFX SDK v2.4.0 frame generation (MIT)
+
+Files: `third_party/amd_ffx_framegen_sdk/` (`Kits/FidelityFX/` subset: FidelityFX API, `backend/vk`,
+`framegeneration/fsr3` with its shader sources/headers, `upscalers/fsr3` shared headers; `generated/fg_blob_*.cpp`
+compiled from AMD's HLSL by `tools/gen_fg_blobs.py`; Linux compatibility headers and a miniz copy in `linux/`).
+Copyright (C) Advanced Micro Devices, Inc. Licence text: `third_party/amd_ffx_framegen_sdk/LICENSE-AMD-FX-SDK.md`
+(the MIT section covering the SDK sources; miniz is MIT). Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK,
+release v2.4.0. Used by `src/gfx/extras/framegen_ffx.cpp`; on Linux it is built into `nxrt_ffx_framegen` and linked into
+the runtime as the FSR 3 frame-generation effect, the 3.1.7 replacement swapchain and the 3.x configure router for FSR 4.
+On Windows the same functionality is loaded from AMD's `amd_fidelityfx_framegeneration_vk.dll` at run time.
+
+## fsr4fg-vk (MIT)
+
+`third_party/fsr4fg-vk` (repository root) is a native Linux Vulkan implementation of AMD FSR Frame Generation 4.0.2 by
+Austin (MIT, see its `LICENSE`, `THIRD_PARTY_NOTICES.md` and `ORIGIN.txt`; it includes AMD FidelityFX API headers under
+MIT and trimmed Khronos Vulkan/SPIR-V headers under Apache-2.0 OR MIT). No AMD binary or weights are checked in: the setup
+builds `amd_fidelityfx_framegeneration_vk.so` on the player's PC from the player's downloaded AMD DLL. `framegen_ffx.cpp`
+loads that `.so` at run time on Linux for `[dlss] frame_gen = fsr4`; FSR 4 frame generation falls back to FSR 3 when the
+GPU or driver does not offer it.
+
 ## AMD FidelityFX SDK v2.4.0, FidelityFX API headers (MIT)
 
 Files: `third_party/amd_ffx_api/` (`api/include/ffx_api.h`, `ffx_api_types.h`, `ffx_api_loader.h`, `vk/ffx_api_vk.h`, `upscalers/include/ffx_upscale.h`, unmodified). Copyright (c) Advanced Micro Devices, Inc. Licence text: `third_party/amd_ffx_api/LICENSE.txt`. Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v2.4.0. Used by `src/gfx/extras/temporal_ffx.cpp`.

@@ -1,35 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// FSR 3 frame generation through the FidelityFX API 1.1.4 (framegen_ffx.h).
+// AMD FSR 3 / FSR 4 frame generation through the FidelityFX API 2.4.0 (framegen_ffx.h).
+//
+// Windows loads AMD's signed amd_fidelityfx_framegeneration_vk.dll (SDK v2.4.0: FSR 3 3.1.6, and FSR 4 4.0.2 on Radeon RX 9000).
+// Linux cannot load the Windows DLL: FSR 3 and the 3.1.7 replacement swapchain are built from the MIT SDK sources and linked
+// into the runtime; FSR 4 uses the native provider built from that same AMD DLL on the player's PC (third_party/fsr4fg-vk).
+// The FSR 4 effect has no swapchain notifications of its own, so a 3.x effect context from the same swapchain provider is
+// kept as the configure router (the three-context topology documented for FSR 4 on Linux). Frame generation is paced by the
+// FidelityFX replacement swapchain; the renderer's swapchain calls are redirected to it after device creation.
 #include "extras/framegen_ffx.h"
 
+#ifdef _WIN32
 #include <windows.h>
+#else
+#include <dlfcn.h>
+#include <unistd.h>
+#endif
 
 #include <algorithm>
-#include <cmath>
-#include <cstring>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
-#include <vector>
 #include <string>
+#include <vector>
 
 #include "extras/ffx_memory.h"
 #include "extras/framegen.h"
-#include "extras/temporal.h"   // temporal_ffx_available(): the upscaler half of the same SDK release
 #include "nxrt/config.h"
 #include "nxrt/gfx.h"
 #include "nxrt/log.h"
 
-#include "../../../third_party/amd_ffx_api_fg/ffx_api.h"
-#include "../../../third_party/amd_ffx_api_fg/ffx_api_types.h"
-#include "../../../third_party/amd_ffx_api_fg/ffx_framegeneration.h"
-#include "../../../third_party/amd_ffx_api_fg/vk/ffx_api_vk.h"
+#include "../../../third_party/amd_ffx_framegen_sdk/Kits/FidelityFX/api/include/ffx_api.h"
+#include "../../../third_party/amd_ffx_framegen_sdk/Kits/FidelityFX/api/include/vk/ffx_api_vk.h"
+#include "../../../third_party/amd_ffx_framegen_sdk/Kits/FidelityFX/framegeneration/include/ffx_framegeneration.h"
+#include "../../../third_party/amd_ffx_framegen_sdk/Kits/FidelityFX/framegeneration/include/vk/ffx_api_framegeneration_vk.h"
 
 namespace nxrt::extras {
 namespace {
 
 constexpr const char* kTag = "framegen";
 
+#ifdef _WIN32
+using Path = std::wstring;
 std::wstring widen(const std::string& s) {
     if (s.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
@@ -37,47 +50,136 @@ std::wstring widen(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
     return w;
 }
-bool exists(const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
-
-// [dlss] frame_gen_dll, else upscalers\fsr3\amd_fidelityfx_vk.dll next to the executable, else the executable's folder
-std::wstring find_dll() {
-    const std::string cfg = config_get_str("dlss", "frame_gen_dll", "");
-    if (!cfg.empty()) return exists(widen(cfg)) ? widen(cfg) : std::wstring();
+std::string narrow(const std::wstring& w) {
+    if (w.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), nullptr, 0, nullptr, nullptr);
+    std::string s(static_cast<size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, w.data(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
+    return s;
+}
+Path from_utf8(const std::string& s) { return widen(s); }
+std::string path_text(const Path& p) { return narrow(p); }
+bool exists(const Path& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; }
+Path exe_dir() {
     wchar_t buf[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
-    std::wstring exe(buf, n);
-    exe = exe.substr(0, exe.find_last_of(L"\\/") + 1);
-    for (const std::wstring& p : {exe + L"upscalers\\fsr3\\amd_fidelityfx_vk.dll", exe + L"amd_fidelityfx_vk.dll"})
+    std::wstring p(buf, n);
+    const size_t s = p.find_last_of(L"\\/");
+    return s == std::wstring::npos ? std::wstring() : p.substr(0, s + 1);
+}
+bool load_module(const Path& p, void** out, std::string* err) {
+    *out = reinterpret_cast<void*>(LoadLibraryW(p.c_str()));
+    if (*out) return true;
+    if (err) *err = "LoadLibrary of " + path_text(p) + " failed (error " + std::to_string(GetLastError()) + ")";
+    return false;
+}
+void* module_symbol(void* mod, const char* name) { return reinterpret_cast<void*>(GetProcAddress(static_cast<HMODULE>(mod), name)); }
+void unload_module(void* mod) { if (mod) FreeLibrary(static_cast<HMODULE>(mod)); }
+#else
+using Path = std::string;
+Path from_utf8(const std::string& s) { return s; }
+std::string path_text(const Path& p) { return p; }
+bool exists(const Path& p) { return access(p.c_str(), R_OK) == 0; }
+Path exe_dir() {
+    char buf[4096];
+    const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+    if (n <= 0) return {};
+    std::string p(buf, static_cast<size_t>(n));
+    const size_t s = p.find_last_of('/');
+    return s == std::string::npos ? std::string() : p.substr(0, s + 1);
+}
+bool load_module(const Path& p, void** out, std::string* err) {
+    *out = dlopen(p.c_str(), RTLD_NOW | RTLD_LOCAL);
+    if (*out) return true;
+    if (err) {
+        const char* e = dlerror();
+        *err = "dlopen of " + p + " failed: " + (e ? e : "unknown error");
+    }
+    return false;
+}
+void* module_symbol(void* mod, const char* name) { return dlsym(mod, name); }
+void unload_module(void* mod) { if (mod) dlclose(mod); }
+#endif
+
+Path provider_path() {
+    const std::string cfg = config_get_str("dlss", "frame_gen_dll", "");
+    if (!cfg.empty()) {
+        const Path p = from_utf8(cfg);
+        return exists(p) ? p : Path();
+    }
+    const Path exe = exe_dir();
+#ifdef _WIN32
+    for (const Path& p : {exe + L"upscalers\\fsr3\\amd_fidelityfx_framegeneration_vk.dll",
+                          exe + L"upscalers\\fsr3\\amd_fidelityfx_vk.dll", exe + L"amd_fidelityfx_framegeneration_vk.dll"})
         if (exists(p)) return p;
+#else
+    for (const Path& p : {exe + "upscalers/fsr3/amd_fidelityfx_framegeneration_vk.so",
+                          exe + "upscalers/fsr3/libamd_fidelityfx_framegeneration_vk.so",
+                          exe + "amd_fidelityfx_framegeneration_vk.so"})
+        if (exists(p)) return p;
+#endif
     return {};
 }
 
-struct Ffx {
-    HMODULE mod = nullptr;
+struct Provider {
+    void* mod = nullptr;
+    bool linked = false;
     PfnFfxCreateContext create = nullptr;
     PfnFfxDestroyContext destroy = nullptr;
     PfnFfxConfigure configure = nullptr;
     PfnFfxQuery query = nullptr;
     PfnFfxDispatch dispatch = nullptr;
+    bool ok() const { return create && destroy && configure && query && dispatch; }
+};
+struct Version {
+    uint64_t id = 0;
+    std::string name;
+};
+uint32_t low32(uint64_t v) { return static_cast<uint32_t>(v & 0xFFFFFFFFull); }
+uint32_t major_of(uint64_t id) { return (low32(id) >> 22) & 0x3FFu; }
+uint32_t minor_of(uint64_t id) { return (low32(id) >> 12) & 0x3FFu; }
+uint32_t patch_of(uint64_t id) { return low32(id) & 0xFFFu; }
+std::string version_text(uint64_t id) {
+    return std::to_string(major_of(id)) + "." + std::to_string(minor_of(id)) + "." + std::to_string(patch_of(id));
+}
 
+struct Ffx {
     gfx::Device* dev = nullptr;
-    VkQueueInfoFFXAPI game = {}, present = {}, acquire = {}, compute = {};
+    int mode = 0;                         // 3 fsr3, 5 fsr4
+    Provider primary, external;           // primary: Windows DLL + Linux linked SDK; external: Linux fsr4fg-vk .so
+    Provider* effect = &primary;
+    bool primary_loaded = false;
+    bool external_tried = false;
+    bool failed = false;
+    bool effect_failed = false;
+    bool fsr4 = false;
+    uint64_t swap_ver = 0, fg_ver = 0, notify_ver = 0;
+    ffxContext sc_ctx = nullptr, notify_ctx = nullptr, fg_ctx = nullptr;
+    VkSwapchainKHR sc = VK_NULL_HANDLE, dead = VK_NULL_HANDLE;
+    bool recreated = false;
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    VkExtent2D extent = {}, fg_display = {}, fg_max = {};
+    bool fg_inverted = true;
+    uint64_t frame_id = 1;
+    bool logged_configure = false;
+    bool logged_dispatch = false;
+    bool logged_prepare = false;
+    VkQueue game_q = VK_NULL_HANDLE, present_q = VK_NULL_HANDLE, acquire_q = VK_NULL_HANDLE, compute_q = VK_NULL_HANDLE;
+    uint32_t family = 0;
+    uint32_t game_family = 0;
     PFN_vkCreateSwapchainKHR orig_create = nullptr;
     PFN_vkDestroySwapchainKHR orig_destroy = nullptr;
     PFN_vkGetSwapchainImagesKHR orig_images = nullptr;
     PFN_vkAcquireNextImageKHR orig_acquire = nullptr;
     PFN_vkQueuePresentKHR orig_present = nullptr;
     PFN_vkSetHdrMetadataEXT orig_hdr = nullptr;
-
-    bool failed = false;
-    ffxContext sc_ctx = nullptr, fg_ctx = nullptr;
-    ffxQueryDescSwapchainReplacementFunctionsVK fns = {};
-    VkSwapchainKHR sc = VK_NULL_HANDLE, dead = VK_NULL_HANDLE;
-    VkFormat format = VK_FORMAT_UNDEFINED;
-    VkExtent2D extent = {}, fg_display = {}, fg_max = {};
-    bool fg_inverted = true;
-    uint64_t frame_id = 1;
-    bool logged = false;
+    PFN_vkCreateSwapchainFFXAPI create_sc = nullptr;
+    PFN_vkDestroySwapchainFFXAPI destroy_sc = nullptr;
+    PFN_vkGetSwapchainImagesKHR get_images = nullptr;
+    PFN_vkAcquireNextImageKHR acquire = nullptr;
+    PFN_vkQueuePresentKHR present = nullptr;
+    PFN_vkSetHdrMetadataEXT set_hdr = nullptr;
+    PFN_getLastPresentCountFFXAPI last_count = nullptr;
     // [dlss] frame_gen_dump_every: a real frame, the generated one after it and the next real one, read back from the present callback
     struct Slot {
         gfx::Buffer buf;
@@ -86,7 +188,7 @@ struct Ffx {
         bool generated = false;
     };
     Slot slot[3];
-    std::atomic<int> next{-1};          // the slot the present callback fills next (-1: none armed, 3: all filled)
+    int next = -1;
     uint64_t armed_at = 0;
     int dumps = 0;
 };
@@ -95,157 +197,249 @@ Ffx& g() {
     return f;
 }
 
-// once-only progress lines while the FFX path is new (where a fault happens)
-void step(const char* what) {
-    static std::string seen;
-    if (seen.find(what) != std::string::npos) return;
-    seen += what;
-    seen += '|';
-    NXLOG_I(kTag, "FSR 3 frame generation: %s", what);
+// While a FidelityFX call is running, its own Vulkan swapchain operations must reach the real driver, not our hooks
+// (the provider creates its real swapchain with vkCreateSwapchainKHR while the hook is already active).
+thread_local int g_in_ffx = 0;
+struct ScopedFfxCall {
+    ScopedFfxCall() { ++g_in_ffx; }
+    ~ScopedFfxCall() { --g_in_ffx; }
+};
+
+void reset_ffx(Ffx& f) {
+    f = Ffx();
+    f.effect = &f.primary;
 }
 
-bool load() {
-    Ffx& f = g();
-    if (f.mod) return true;
-    const std::wstring path = find_dll();
-    if (path.empty()) return false;
-    f.mod = LoadLibraryW(path.c_str());
-    if (!f.mod) {
-        NXLOG_E(kTag, "FSR 3 frame generation: LoadLibrary of amd_fidelityfx_vk.dll failed (error %lu)", GetLastError());
-        return false;
-    }
-    f.create = reinterpret_cast<PfnFfxCreateContext>(GetProcAddress(f.mod, "ffxCreateContext"));
-    f.destroy = reinterpret_cast<PfnFfxDestroyContext>(GetProcAddress(f.mod, "ffxDestroyContext"));
-    f.configure = reinterpret_cast<PfnFfxConfigure>(GetProcAddress(f.mod, "ffxConfigure"));
-    f.query = reinterpret_cast<PfnFfxQuery>(GetProcAddress(f.mod, "ffxQuery"));
-    f.dispatch = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(f.mod, "ffxDispatch"));
-    if (!f.create || !f.destroy || !f.configure || !f.query || !f.dispatch) {
-        NXLOG_E(kTag, "amd_fidelityfx_vk.dll lacks the FidelityFX API");
-        FreeLibrary(f.mod);
-        f.mod = nullptr;
+bool load_provider(Provider& p, const Path& path, std::string* err) {
+    void* mod = nullptr;
+    if (!load_module(path, &mod, err)) return false;
+    p.mod = mod;
+    p.create = reinterpret_cast<PfnFfxCreateContext>(module_symbol(mod, "ffxCreateContext"));
+    p.destroy = reinterpret_cast<PfnFfxDestroyContext>(module_symbol(mod, "ffxDestroyContext"));
+    p.configure = reinterpret_cast<PfnFfxConfigure>(module_symbol(mod, "ffxConfigure"));
+    p.query = reinterpret_cast<PfnFfxQuery>(module_symbol(mod, "ffxQuery"));
+    p.dispatch = reinterpret_cast<PfnFfxDispatch>(module_symbol(mod, "ffxDispatch"));
+    if (!p.ok()) {
+        if (err) *err = path_text(path) + " lacks the FidelityFX API entry points";
+        unload_module(mod);
+        p = Provider();
         return false;
     }
     return true;
 }
 
-void destroy_contexts() {
-    Ffx& f = g();
-    if (f.fg_ctx) f.destroy(&f.fg_ctx, nullptr);
-    f.fg_ctx = nullptr;
-    if (f.sc_ctx) f.destroy(&f.sc_ctx, nullptr);   // destroys its swapchain
-    f.sc_ctx = nullptr;
-    f.fns = {};
+#ifndef _WIN32
+bool load_linked(Provider& p) {
+    p.linked = true;
+    p.create = &ffxCreateContext;
+    p.destroy = &ffxDestroyContext;
+    p.configure = &ffxConfigure;
+    p.query = &ffxQuery;
+    p.dispatch = &ffxDispatch;
+    return p.ok();
 }
-
-VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out) {
-    Ffx& f = g();
-    if (f.failed) return f.orig_create(d, ci, a, out);
-    if (f.sc_ctx && f.fns.pOutCreateSwapchainFFXAPI && f.fns.pOutDestroySwapchainFFXAPI) {
-        // recreated (the renderer has idled the device): FFX's own destroy, then create; its context stays. The renderer's later destroy of
-        // the old handle is skipped (the new object may even reuse its address).
-        if (f.fg_ctx) f.destroy(&f.fg_ctx, nullptr);
-        f.fg_ctx = nullptr;
-        if (f.sc) f.fns.pOutDestroySwapchainFFXAPI(d, f.sc, a, f.sc_ctx);
-        f.dead = f.sc;
-        f.sc = VK_NULL_HANDLE;
-        VkSwapchainCreateInfoKHR c2 = *ci;
-        c2.oldSwapchain = VK_NULL_HANDLE;
-        VkSwapchainKHR sc = VK_NULL_HANDLE;
-        const VkResult vr = f.fns.pOutCreateSwapchainFFXAPI(d, &c2, a, &sc, f.sc_ctx);
-        if (vr != VK_SUCCESS || !sc) {
-            NXLOG_E(kTag, "FSR 3 frame generation: the swapchain was not remade (%d)", static_cast<int>(vr));
-            return vr != VK_SUCCESS ? vr : VK_ERROR_INITIALIZATION_FAILED;
-        }
-        f.sc = sc;
-        f.format = ci->imageFormat;
-        f.extent = ci->imageExtent;
-        *out = sc;
-        NXLOG_I(kTag, "FSR 3 frame generation swapchain remade %ux%u", ci->imageExtent.width, ci->imageExtent.height);
-        return VK_SUCCESS;
-    }
-    ffxCreateContextDescFrameGenerationSwapChainVK desc = {};
-    desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
-    VkSwapchainKHR sc = VK_NULL_HANDLE;
-    desc.physicalDevice = f.dev->physical();
-    desc.device = d;
-    desc.swapchain = &sc;
-    desc.allocator = nullptr;
-    desc.createInfo = *ci;
-    desc.createInfo.oldSwapchain = VK_NULL_HANDLE;
-    desc.gameQueue = f.game;
-    desc.asyncComputeQueue = f.compute;
-    desc.presentQueue = f.present;
-    desc.imageAcquireQueue = f.acquire;
-    const ffxReturnCode_t r = f.create(&f.sc_ctx, &desc.header, nullptr);
-    if (r != FFX_API_RETURN_OK || !sc) {
-        NXLOG_E(kTag, "FSR 3 frame generation: the swapchain context was not made (%u): plain swapchain", r);
-        f.sc_ctx = nullptr;
-        f.failed = true;
-        return f.orig_create(d, ci, a, out);
-    }
-    f.fns = {};
-    f.fns.header.type = FFX_API_QUERY_DESC_TYPE_FGSWAPCHAIN_FUNCTIONS_VK;
-    if (f.query(&f.sc_ctx, &f.fns.header) != FFX_API_RETURN_OK || !f.fns.pOutQueuePresentKHR || !f.fns.pOutAcquireNextImageKHR ||
-        !f.fns.pOutGetSwapchainImagesKHR) {
-        NXLOG_E(kTag, "FSR 3 frame generation: no replacement swapchain functions: plain swapchain");
-        destroy_contexts();
-        f.failed = true;
-        return f.orig_create(d, ci, a, out);
-    }
-    f.sc = sc;
-    f.format = ci->imageFormat;
-    f.extent = ci->imageExtent;
-    *out = sc;
-    NXLOG_I(kTag, "FSR 3 frame generation swapchain %ux%u, format %d", ci->imageExtent.width, ci->imageExtent.height, static_cast<int>(ci->imageFormat));
-    return VK_SUCCESS;
-}
-
-VKAPI_ATTR void VKAPI_CALL hook_destroy(VkDevice d, VkSwapchainKHR sc, const VkAllocationCallbacks* a) {
-    Ffx& f = g();
-    if (sc && sc == f.dead) {
-        f.dead = VK_NULL_HANDLE;
-        return;
-    }
-    if (sc && sc == f.sc && f.sc_ctx) {
-        destroy_contexts();
-        f.sc = VK_NULL_HANDLE;
-        return;
-    }
-    f.orig_destroy(d, sc, a);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL hook_images(VkDevice d, VkSwapchainKHR sc, uint32_t* n, VkImage* imgs) {
-    Ffx& f = g();
-    return sc == f.sc && f.sc_ctx ? f.fns.pOutGetSwapchainImagesKHR(d, sc, n, imgs) : f.orig_images(d, sc, n, imgs);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL hook_acquire(VkDevice d, VkSwapchainKHR sc, uint64_t t, VkSemaphore s, VkFence fe, uint32_t* i) {
-    Ffx& f = g();
-    return sc == f.sc && f.sc_ctx ? f.fns.pOutAcquireNextImageKHR(d, sc, t, s, fe, i) : f.orig_acquire(d, sc, t, s, fe, i);
-}
-
-VKAPI_ATTR VkResult VKAPI_CALL hook_present(VkQueue q, const VkPresentInfoKHR* pi) {
-    Ffx& f = g();
-    if (f.sc_ctx && pi && pi->swapchainCount == 1 && pi->pSwapchains[0] == f.sc) {
-        if (f.fg_ctx) step("first present with the frame generation context");
-        const VkResult r = f.fns.pOutQueuePresentKHR(q, pi);
-        if (f.fg_ctx) step("first present with the frame generation context done");
-        return r;
-    }
-    return f.orig_present(q, pi);
-}
-
-VKAPI_ATTR void VKAPI_CALL hook_hdr(VkDevice d, uint32_t n, const VkSwapchainKHR* scs, const VkHdrMetadataEXT* md) {
-    Ffx& f = g();
-    if (f.sc_ctx && n == 1 && scs[0] == f.sc && f.fns.pOutSetHdrMetadataEXT) f.fns.pOutSetHdrMetadataEXT(d, n, scs, md);
-    else if (f.orig_hdr) f.orig_hdr(d, n, scs, md);
-}
+#endif
 
 void on_message(uint32_t type, const wchar_t* msg) {
+#ifdef _WIN32
     char buf[512];
     WideCharToMultiByte(CP_UTF8, 0, msg ? msg : L"", -1, buf, sizeof buf, nullptr, nullptr);
-    if (type == FFX_API_MESSAGE_TYPE_ERROR) NXLOG_E(kTag, "FidelityFX: %s", buf);
-    else NXLOG_W(kTag, "FidelityFX: %s", buf);
+    const char* text = buf;
+#else
+    char buf[512];
+    size_t n = 0;
+    if (msg) {
+        for (; msg[n] && n + 1 < sizeof buf; ++n) buf[n] = msg[n] < 128 ? static_cast<char>(msg[n]) : '?';
+    }
+    buf[n] = 0;
+    const char* text = buf;
+#endif
+    if (type == FFX_API_MESSAGE_TYPE_ERROR) NXLOG_E(kTag, "FidelityFX: %s", text);
+    else NXLOG_W(kTag, "FidelityFX: %s", text);
+}
+
+void set_global_debug(Provider& p) {
+    ffxConfigureDescGlobalDebug dbg = {};
+    dbg.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG;
+    dbg.effectId = 0;
+    dbg.fpMessage = &on_message;
+    dbg.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_WARNINGS;
+    p.configure(nullptr, &dbg.header);
+}
+
+bool query_versions(const Ffx& f, Provider& p, uint64_t desc_type, std::vector<Version>& out) {
+    if (!p.query) return false;
+    VkDeviceContext dc = {f.dev->device(), f.dev->physical(), vkGetDeviceProcAddr};
+    ffxQueryDescGetVersions q = {};
+    q.header.type = FFX_API_QUERY_DESC_TYPE_GET_VERSIONS;
+    q.createDescType = desc_type;
+    q.device = &dc;
+    q.outputCount = nullptr;
+    uint64_t count = 0;
+    q.outputCount = &count;
+    {
+        ScopedFfxCall in_ffx;
+        if (p.query(nullptr, &q.header) != FFX_API_RETURN_OK) {
+            q.outputCount = nullptr;
+            return false;
+        }
+        count = 0;
+        q.outputCount = &count;
+        if (p.query(nullptr, &q.header) != FFX_API_RETURN_OK) return false;
+    }
+    if (count == 0) return true;
+    if (count > 64) count = 64;
+    std::vector<uint64_t> ids(static_cast<size_t>(count));
+    std::vector<const char*> names(static_cast<size_t>(count), nullptr);
+    q.outputCount = &count;
+    q.versionIds = ids.data();
+    q.versionNames = names.data();
+    {
+        ScopedFfxCall in_ffx;
+        if (p.query(nullptr, &q.header) != FFX_API_RETURN_OK) return false;
+    }
+    out.clear();
+    for (uint64_t i = 0; i < count; ++i) out.push_back({ids[static_cast<size_t>(i)], names[static_cast<size_t>(i)] ? names[static_cast<size_t>(i)] : ""});
+    return true;
+}
+
+bool pick_version(const std::vector<Version>& list, bool want4, Version* out, Version* any3 = nullptr) {
+    Version best3, best4;
+    for (const Version& v : list) {
+        const uint32_t major = major_of(v.id);
+        if (major >= 4) {
+            if (!best4.id || low32(v.id) > low32(best4.id)) best4 = v;
+        } else if (major == 3) {
+            if (!best3.id || low32(v.id) > low32(best3.id)) best3 = v;
+        }
+    }
+    if (any3) *any3 = best3;
+    if (want4 && best4.id) {
+        *out = best4;
+        return true;
+    }
+    if (best3.id) {
+        *out = best3;
+        return true;
+    }
+    if (best4.id) {
+        *out = best4;
+        return true;
+    }
+    return false;
+}
+
+bool select_versions(Ffx& f) {
+    std::vector<Version> sc;
+    if (!query_versions(f, f.primary, FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK, sc) || sc.empty()) {
+        NXLOG_W(kTag, "FSR frame generation: the swapchain provider offers no Vulkan swapchain version");
+        return false;
+    }
+    Version best_sc;
+    for (const Version& v : sc) {
+        if (!best_sc.id || low32(v.id) > low32(best_sc.id)) best_sc = v;
+    }
+    f.swap_ver = low32(best_sc.id);
+    NXLOG_I(kTag, "FSR frame generation: swapchain provider %s (version 0x%x)", best_sc.name.c_str(), static_cast<unsigned>(f.swap_ver));
+
+    Provider* effect = &f.primary;
+    bool want4 = f.mode == 5;
+    if (want4) {
+#ifndef _WIN32
+        const Path path = provider_path();
+        if (!path.empty() && !f.external_tried) {
+            f.external_tried = true;
+            std::string err;
+            if (load_provider(f.external, path, &err)) {
+                set_global_debug(f.external);
+                std::vector<Version> ext;
+                if (query_versions(f, f.external, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, ext)) {
+                    Version v4;
+                    for (const Version& v : ext)
+                        if (major_of(v.id) >= 4 && (!v4.id || low32(v.id) > low32(v4.id))) v4 = v;
+                    if (v4.id) {
+                        effect = &f.external;
+                        NXLOG_I(kTag, "FSR 4 frame generation: native provider %s offers %s", path.c_str(), v4.name.c_str());
+                    } else {
+                        NXLOG_W(kTag, "FSR 4 frame generation: %s offers no 4.x effect on this GPU (%zu version(s)); using FSR 3", path.c_str(), ext.size());
+                        unload_module(f.external.mod);
+                        f.external = Provider();
+                    }
+                } else {
+                    NXLOG_W(kTag, "FSR 4 frame generation: %s could not list effect versions; using FSR 3", path.c_str());
+                    unload_module(f.external.mod);
+                    f.external = Provider();
+                }
+            } else {
+                NXLOG_W(kTag, "FSR 4 frame generation: %s; using FSR 3", err.c_str());
+            }
+        } else if (path.empty()) {
+            NXLOG_W(kTag, "FSR 4 frame generation: amd_fidelityfx_framegeneration_vk.so not found (upscalers/fsr3 next to the executable, "
+                          "or [dlss] frame_gen_dll); using FSR 3");
+        }
+#else
+        (void)effect;
+#endif
+    }
+    std::vector<Version> eff_versions;
+    if (!query_versions(f, *effect, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, eff_versions) || eff_versions.empty()) {
+        NXLOG_W(kTag, "FSR frame generation: the effect provider offers no frame-generation version on this GPU");
+        if (effect == &f.external) {
+            unload_module(f.external.mod);
+            f.external = Provider();
+            effect = &f.primary;
+            if (!query_versions(f, *effect, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, eff_versions) || eff_versions.empty()) return false;
+        } else {
+            return false;
+        }
+    }
+    Version chosen, best3;
+    if (!pick_version(eff_versions, want4, &chosen, &best3)) return false;
+    f.fsr4 = major_of(chosen.id) >= 4;
+    if (want4 && !f.fsr4) NXLOG_W(kTag, "FSR 4 frame generation is not offered on this GPU: using FSR %s", chosen.name.c_str());
+    if (f.fsr4) {
+        if (!best3.id && effect != &f.primary) {
+            std::vector<Version> pv;
+            if (query_versions(f, f.primary, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, pv)) pick_version(pv, false, &best3, &best3);
+        }
+        if (!best3.id && effect == &f.primary) {
+            for (const Version& v : eff_versions)
+                if (major_of(v.id) == 3 && (!best3.id || low32(v.id) > low32(best3.id))) best3 = v;
+        }
+        if (!best3.id) {
+            NXLOG_W(kTag, "FSR 4 frame generation needs a 3.x configure router context, which this provider lacks; using FSR 3");
+            if (!pick_version(eff_versions, false, &chosen, &best3)) return false;
+            f.fsr4 = false;
+        } else {
+            f.notify_ver = best3.id;
+        }
+    }
+    f.effect = effect;
+    f.fg_ver = chosen.id;
+    NXLOG_I(kTag, "FSR frame generation: effect provider %s (%s, version id 0x%llx)%s", path_text(effect == &f.external ? provider_path() : Path()).c_str(),
+            chosen.name.c_str(), static_cast<unsigned long long>(chosen.id), f.fsr4 ? " with a 3.x configure router" : "");
+    return true;
+}
+
+// ---- Vulkan queues: every submission goes through the device's queue lock so FFX's presenter thread and the renderer never
+// enter the driver together. The callbacks carry no user pointer: the SDK keeps one wrapper per queue.
+VkResult submit_locked(VkQueue q, uint32_t count, const VkSubmitInfo* submits, VkFence fence) {
+    Ffx& f = g();
+    if (!f.dev) return VK_ERROR_DEVICE_LOST;
+    std::lock_guard<std::mutex> lk(f.dev->queue_mutex());
+    return vkQueueSubmit(q, count, submits, fence);
+}
+VkResult submit_game(uint32_t count, const VkSubmitInfo* s, VkFence fence) { return submit_locked(g().game_q, count, s, fence); }
+VkResult submit_present(uint32_t count, const VkSubmitInfo* s, VkFence fence) { return submit_locked(g().present_q, count, s, fence); }
+VkResult submit_acquire(uint32_t count, const VkSubmitInfo* s, VkFence fence) { return submit_locked(g().acquire_q, count, s, fence); }
+VkResult submit_compute(uint32_t count, const VkSubmitInfo* s, VkFence fence) { return submit_locked(g().compute_q, count, s, fence); }
+
+VkQueueInfoFFXAPI queue_info(VkQueue q, uint32_t family, PFN_vkQueueSubmitFFXAPI fn) {
+    VkQueueInfoFFXAPI i = {};
+    i.queue = q;
+    i.familyIndex = family;
+    i.submitFunc = fn;
+    return i;
 }
 
 VkImageLayout layout_of(uint32_t state) {
@@ -273,7 +467,6 @@ void img_barrier(VkCommandBuffer cb, VkImage img, VkImageLayout from, VkImageLay
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
-// Only with frame_gen_dump_every: FFX's composition (a copy of the frame into the swapchain image), plus the read-back of armed frames.
 ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
     Ffx& f = g();
     auto cb = static_cast<VkCommandBuffer>(d->commandList);
@@ -287,7 +480,7 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
     r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     r.extent = {std::min(w, d->outputSwapChainBuffer.description.width), std::min(h, d->outputSwapChainBuffer.description.height), 1};
     vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
-    const int k = f.next.load();
+    const int k = f.next;
     const bool want_generated = k == 1;
     if (k >= 0 && k < 3 && d->isGeneratedFrame == want_generated && f.slot[k].buf.buffer &&
         static_cast<VkDeviceSize>(w) * h * 4 <= f.slot[k].buf.size) {
@@ -299,7 +492,7 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
         f.slot[k].h = h;
         f.slot[k].frame = d->frameID;
         f.slot[k].generated = d->isGeneratedFrame;
-        f.next.store(k + 1);
+        f.next = k + 1;
     }
     img_barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sl);
     img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dl);
@@ -311,10 +504,9 @@ int64_t dump_every() {
     return v;
 }
 
-// Render thread: arm a dump every N frames (4 at most), write the PNGs once the frames are surely done.
 void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
     if (dump_every() <= 0) return;
-    const int k = f.next.load();
+    const int k = f.next;
     if (k == 3 && f.frame_id - f.armed_at > 12) {
         for (int i = 0; i < 3; ++i) {
             Ffx::Slot& sl = f.slot[i];
@@ -350,9 +542,9 @@ void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
             char name[96];
             std::snprintf(name, sizeof name, "fg_%06llu_%d_%s.png", static_cast<unsigned long long>(f.armed_at), i, sl.generated ? "generated" : "real");
             gfx::save_png_rgba(name, px.data(), sl.w, sl.h);
-            NXLOG_I(kTag, "FSR 3 frame generation: wrote %s (frame %llu)", name, static_cast<unsigned long long>(sl.frame));
+            NXLOG_I(kTag, "FSR frame generation: wrote %s (frame %llu)", name, static_cast<unsigned long long>(sl.frame));
         }
-        f.next.store(-1);
+        f.next = -1;
         ++f.dumps;
     }
     if (k == -1 && f.dumps < 4 && f.frame_id % static_cast<uint64_t>(dump_every()) == 0) {
@@ -363,23 +555,26 @@ void dump_tick(Ffx& f, VkExtent2D bb, VkFormat fmt) {
             if (f.dev->create_buffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &sl.buf, "framegen dump") != VK_SUCCESS) return;
         }
         f.armed_at = f.frame_id;
-        f.next.store(0);
+        f.next = 0;
     }
 }
 
 ffxReturnCode_t fg_dispatch(ffxDispatchDescFrameGeneration* params, void* ctx) {
-    step("first interpolation dispatch (present thread)");
-    const ffxReturnCode_t r = g().dispatch(static_cast<ffxContext*>(ctx), &params->header);
-    step("first interpolation dispatch done");
-    return r;
+    Ffx& f = g();
+    if (!f.logged_dispatch) {
+        f.logged_dispatch = true;
+        NXLOG_I(kTag, "first interpolated frame recorded (frameID %llu, %ux%u, %s)", static_cast<unsigned long long>(params->frameID),
+                params->presentColor.description.width, params->presentColor.description.height, f.fsr4 ? "FSR 4" : "FSR 3");
+    }
+    return f.effect->dispatch(static_cast<ffxContext*>(ctx), &params->header);
 }
 
 // FFX's backend asks for KHR aliases of core functions (vkGetBufferMemoryRequirements2KHR) and calls them unchecked; on a 1.3 device
 // without the old extensions those names give null: fall back to the core name.
 VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL device_proc(VkDevice d, const char* name) {
-    if (PFN_vkVoidFunction f = vkGetDeviceProcAddr(d, name)) {
-        const PFN_vkVoidFunction mine = FfxMemory::get().proc(name, f);
-        return mine ? mine : f;
+    if (PFN_vkVoidFunction fn = vkGetDeviceProcAddr(d, name)) {
+        const PFN_vkVoidFunction mine = FfxMemory::get().proc(name, fn);
+        return mine ? mine : fn;
     }
     const size_t n = name ? std::strlen(name) : 0;
     if (n > 3 && std::strcmp(name + n - 3, "KHR") == 0) return vkGetDeviceProcAddr(d, std::string(name, n - 3).c_str());
@@ -401,96 +596,367 @@ FfxApiResource res(VkImage img, uint32_t fmt, VkExtent2D e, uint32_t usage) {
     return r;
 }
 
-bool ensure_fg_context(const FfxFgFrame& fr) {
-    Ffx& f = g();
-    const bool fits = f.fg_ctx && f.fg_display.width == fr.bb.width && f.fg_display.height == fr.bb.height && fr.render.width <= f.fg_max.width &&
+void wait_for_presents(Ffx& f) {
+    if (!f.sc_ctx || !f.primary.dispatch) return;
+    ffxDispatchDescFrameGenerationSwapChainWaitForPresentsVK w = {};
+    w.header.type = FFX_API_DISPATCH_DESC_TYPE_FGSWAPCHAIN_WAIT_FOR_PRESENTS_VK;
+    ScopedFfxCall in_ffx;
+    f.primary.dispatch(&f.sc_ctx, &w.header);
+}
+
+void configure_off(Ffx& f) {
+    if (!f.sc_ctx) return;
+    ffxConfigureDescFrameGeneration c = {};
+    c.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
+    c.swapChain = reinterpret_cast<void*>(f.sc);
+    c.frameGenerationEnabled = false;
+    c.allowAsyncWorkloads = false;
+    c.frameID = f.frame_id;
+    ScopedFfxCall in_ffx;
+    if (f.notify_ctx && f.primary.configure) f.primary.configure(&f.notify_ctx, &c.header);
+    if (f.fg_ctx && f.effect && f.effect->configure) f.effect->configure(&f.fg_ctx, &c.header);
+}
+
+void destroy_effect_contexts(Ffx& f) {
+    if (f.sc_ctx && (f.fg_ctx || f.notify_ctx)) {
+        configure_off(f);
+        wait_for_presents(f);
+    }
+    ScopedFfxCall in_ffx;
+    if (f.fg_ctx && f.effect && f.effect->destroy) f.effect->destroy(&f.fg_ctx, nullptr);
+    f.fg_ctx = nullptr;
+    if (f.notify_ctx && f.primary.destroy) f.primary.destroy(&f.notify_ctx, nullptr);
+    f.notify_ctx = nullptr;
+    f.fg_display = {};
+    f.fg_max = {};
+}
+
+void destroy_swapchain_all(Ffx& f, VkDevice device, const VkAllocationCallbacks* alloc) {
+    destroy_effect_contexts(f);
+    wait_for_presents(f);
+    {
+        ScopedFfxCall in_ffx;
+        if (f.sc_ctx && f.primary.destroy) f.primary.destroy(&f.sc_ctx, nullptr);
+        if (f.sc && f.destroy_sc) f.destroy_sc(device, f.sc, alloc, reinterpret_cast<void*>(f.sc));
+    }
+    f.sc_ctx = nullptr;
+    f.sc = VK_NULL_HANDLE;
+    f.create_sc = nullptr;
+    f.destroy_sc = nullptr;
+    f.get_images = nullptr;
+    f.acquire = nullptr;
+    f.present = nullptr;
+    f.set_hdr = nullptr;
+    f.last_count = nullptr;
+    f.effect_failed = false;
+}
+
+void fail(Ffx& f, const std::string& why) {
+    f.failed = true;
+    f.effect_failed = true;
+    NXLOG_E(kTag, "FSR frame generation disabled: %s", why.c_str());
+}
+
+bool create_effect_contexts(Ffx& f, const FfxFgFrame& fr) {
+    if (f.effect_failed) return false;
+    const VkExtent2D display = fr.bb;
+    const VkExtent2D mx{std::max(fr.render.width, fr.bb.width), std::max(fr.render.height, fr.bb.height)};
+    const bool fits = f.fg_ctx && f.fg_display.width == display.width && f.fg_display.height == display.height && fr.render.width <= f.fg_max.width &&
                       fr.render.height <= f.fg_max.height && f.fg_inverted == fr.depth_inverted;
     if (fits) return true;
-    if (f.fg_ctx) f.destroy(&f.fg_ctx, nullptr);
-    f.fg_ctx = nullptr;
+    destroy_effect_contexts(f);
+    f.effect_failed = false;
+
     ffxCreateBackendVKDesc be = {};
     be.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_BACKEND_VK;
-    be.vkDevice = f.dev->device();
-    be.vkPhysicalDevice = f.dev->physical();
-    be.vkDeviceProcAddr = &device_proc;
+    be.deviceContext.vkDevice = f.dev->device();
+    be.deviceContext.vkPhysicalDevice = f.dev->physical();
+    be.deviceContext.vkDeviceProcAddr = &device_proc;
     ffxCreateContextDescFrameGenerationHudless hd = {};
     hd.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_HUDLESS;
     hd.hudlessBackBufferFormat = ffxApiGetSurfaceFormatVK(f.format);
+    ffxCreateContextDescFrameGenerationVersion ver = {};
+    ver.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION_VERSION;
+    ver.version = FFX_FRAMEGENERATION_VERSION;
     ffxCreateContextDescFrameGeneration cd = {};
     cd.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
-    cd.header.pNext = &be.header;
-    be.header.pNext = &hd.header;
     cd.flags = (fr.depth_inverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0u) | FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
-    cd.displaySize = {fr.bb.width, fr.bb.height};
-    const VkExtent2D mx{std::max(fr.render.width, fr.bb.width), std::max(fr.render.height, fr.bb.height)};
+    cd.displaySize = {display.width, display.height};
     cd.maxRenderSize = {mx.width, mx.height};
     cd.backBufferFormat = ffxApiGetSurfaceFormatVK(f.format);
-    step("creating the frame generation context");
-    const ffxReturnCode_t r = f.create(&f.fg_ctx, &cd.header, nullptr);
-    if (r == FFX_API_RETURN_OK) {
-        ffxConfigureDescGlobalDebug1 dbg = {};
-        dbg.header.type = FFX_API_CONFIGURE_DESC_TYPE_GLOBALDEBUG1;
-        dbg.fpMessage = &on_message;
-        dbg.debugLevel = FFX_API_CONFIGURE_GLOBALDEBUG_LEVEL_VERBOSE;
-        f.configure(&f.fg_ctx, &dbg.header);
+
+    auto build_chain = [&](ffxOverrideVersion& ov) {
+        cd.header.pNext = &ver.header;
+        ver.header.pNext = &be.header;
+        be.header.pNext = &hd.header;
+        hd.header.pNext = &ov.header;
+        ov.header.pNext = nullptr;
+        ov.header.type = FFX_API_DESC_TYPE_OVERRIDE_VERSION;
+    };
+
+    if (f.fsr4) {
+        // 3.x configure router (its Configure forwards to the replacement swapchain); it never dispatches.
+        ffxOverrideVersion nov = {};
+        build_chain(nov);
+        nov.versionId = f.notify_ver;
+        ffxReturnCode_t r;
+        {
+            ScopedFfxCall in_ffx;
+            r = f.primary.create(&f.notify_ctx, &cd.header, nullptr);
+        }
+        if (r != FFX_API_RETURN_OK || !f.notify_ctx) {
+            NXLOG_E(kTag, "FSR 4 frame generation: 3.x router context was not made (%u)", r);
+            f.notify_ctx = nullptr;
+            f.effect_failed = true;
+            return false;
+        }
     }
-    if (r != FFX_API_RETURN_OK) {
-        NXLOG_E(kTag, "FSR 3 frame generation context %ux%u was not made (%u)", fr.bb.width, fr.bb.height, r);
-        f.fg_ctx = nullptr;
+    ffxOverrideVersion ov = {};
+    build_chain(ov);
+    ov.versionId = f.fg_ver;
+    ffxReturnCode_t r;
+    {
+        ScopedFfxCall in_ffx;
+        r = f.effect->create(&f.fg_ctx, &cd.header, nullptr);
+    }
+    if (r != FFX_API_RETURN_OK || !f.fg_ctx) {
+        NXLOG_E(kTag, "FSR %d frame generation context %ux%u was not made (%u)", f.fsr4 ? 4 : 3, display.width, display.height, r);
+        {
+            ScopedFfxCall in_ffx;
+            if (f.fg_ctx) f.effect->destroy(&f.fg_ctx, nullptr);
+            f.fg_ctx = nullptr;
+            if (f.notify_ctx) f.primary.destroy(&f.notify_ctx, nullptr);
+        }
+        f.notify_ctx = nullptr;
+        f.effect_failed = true;
         return false;
     }
-    f.fg_display = fr.bb;
+    f.fg_display = display;
     f.fg_max = mx;
     f.fg_inverted = fr.depth_inverted;
-    NXLOG_I(kTag, "FSR 3 frame generation context: display %ux%u, render up to %ux%u", fr.bb.width, fr.bb.height, mx.width, mx.height);
+    ffxQueryGetProviderVersion pv = {};
+    pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
+    std::string pname;
+    {
+        ScopedFfxCall in_ffx;
+        if (f.effect->query(&f.fg_ctx, &pv.header) == FFX_API_RETURN_OK && pv.versionName) pname = pv.versionName;
+    }
+    NXLOG_I(kTag, "FSR %d frame generation context: display %ux%u, render up to %ux%u, provider %s", f.fsr4 ? 4 : 3, display.width, display.height,
+            mx.width, mx.height, pname.empty() ? "(unknown)" : pname.c_str());
     return true;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateInfoKHR* ci, const VkAllocationCallbacks* a, VkSwapchainKHR* out) {
+    Ffx& f = g();
+    if (g_in_ffx) return f.orig_create(d, ci, a, out);
+    if (f.failed) return f.orig_create(d, ci, a, out);
+    VkSwapchainCreateInfoKHR c2 = *ci;
+    c2.oldSwapchain = VK_NULL_HANDLE;
+    if (c2.presentMode != VK_PRESENT_MODE_FIFO_KHR) {
+        static bool told = false;
+        if (!told) {
+            told = true;
+            NXLOG_I(kTag, "FSR frame generation: present mode %d replaced by FIFO so the frame-interpolation swapchain paces itself",
+                    static_cast<int>(c2.presentMode));
+        }
+        c2.presentMode = VK_PRESENT_MODE_FIFO_KHR;
+    }
+
+    if (f.sc_ctx && f.create_sc && f.destroy_sc) {
+        // In-place swapchain recreation (resize / present mode). The renderer only owns the proxy handle; the FFX swapchain
+        // context stays, the effects cache views of the swapchain images and are recreated on the next frame.
+        destroy_effect_contexts(f);
+        wait_for_presents(f);
+        VkSwapchainKHR same = f.sc;
+        VkResult r;
+        {
+            ScopedFfxCall in_ffx;
+            r = f.create_sc(d, &c2, a, &same, reinterpret_cast<void*>(f.sc));
+        }
+        if (r != VK_SUCCESS) {
+            NXLOG_E(kTag, "FSR frame generation: the swapchain was not remade (%d); plain swapchain", static_cast<int>(r));
+            const VkSwapchainKHR old_proxy = f.sc;
+            destroy_swapchain_all(f, d, nullptr);
+            f.dead = old_proxy;
+            f.failed = true;
+            // The old FFX proxy handle was just destroyed; ci->oldSwapchain may still name it. Never hand a dead handle
+            // to the driver: recreate the plain swapchain with oldSwapchain cleared.
+            VkSwapchainCreateInfoKHR fallback = *ci;
+            fallback.oldSwapchain = VK_NULL_HANDLE;
+            return f.orig_create(d, &fallback, a, out);
+        }
+        f.sc = same;
+        f.format = ci->imageFormat;
+        f.extent = ci->imageExtent;
+        f.recreated = true;
+        *out = f.sc;
+        NXLOG_I(kTag, "FSR %d frame generation swapchain remade %ux%u", f.fsr4 ? 4 : 3, ci->imageExtent.width, ci->imageExtent.height);
+        return VK_SUCCESS;
+    }
+
+    ffxCreateContextDescFrameGenerationSwapChainVersionVK sv = {};
+    sv.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATIONSWAPCHAIN_VERSION_VK;
+    sv.version = f.swap_ver;
+    ffxCreateContextDescFrameGenerationSwapChainVK desc = {};
+    desc.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FGSWAPCHAIN_VK;
+    desc.header.pNext = &sv.header;
+    desc.physicalDevice = f.dev->physical();
+    desc.device = d;
+    VkSwapchainKHR sc = VK_NULL_HANDLE;
+    desc.swapchain = &sc;
+    desc.allocator = nullptr;
+    desc.createInfo = c2;
+    desc.gameQueue = queue_info(f.game_q, f.game_family, &submit_game);
+    desc.asyncComputeQueue = queue_info(f.compute_q, f.family, &submit_compute);
+    desc.presentQueue = queue_info(f.present_q, f.family, &submit_present);
+    desc.imageAcquireQueue = queue_info(f.acquire_q, f.family, &submit_acquire);
+    ffxReturnCode_t r;
+    {
+        ScopedFfxCall in_ffx;
+        r = f.primary.create(&f.sc_ctx, &desc.header, nullptr);
+    }
+    if (r != FFX_API_RETURN_OK || !sc) {
+        NXLOG_E(kTag, "FSR frame generation: the swapchain context was not made (%u): plain swapchain", r);
+        f.sc_ctx = nullptr;
+        f.failed = true;
+        return f.orig_create(d, ci, a, out);
+    }
+    ffxQueryDescSwapchainReplacementFunctionsVK fns = {};
+    fns.header.type = FFX_API_QUERY_DESC_TYPE_FGSWAPCHAIN_FUNCTIONS_VK;
+    {
+        ScopedFfxCall in_ffx;
+        r = f.primary.query(&f.sc_ctx, &fns.header);
+    }
+    if (r != FFX_API_RETURN_OK || !fns.pOutCreateSwapchainFFXAPI || !fns.pOutDestroySwapchainFFXAPI ||
+        !fns.pOutGetSwapchainImagesKHR || !fns.pOutAcquireNextImageKHR || !fns.pOutQueuePresentKHR) {
+        NXLOG_E(kTag, "FSR frame generation: no replacement swapchain functions: plain swapchain");
+        {
+            ScopedFfxCall in_ffx;
+            f.primary.destroy(&f.sc_ctx, nullptr);
+        }
+        f.sc_ctx = nullptr;
+        if (f.destroy_sc) {
+            // no handle to destroy yet; the failed context's swapchain was not installed
+        }
+        f.failed = true;
+        return f.orig_create(d, ci, a, out);
+    }
+    f.create_sc = fns.pOutCreateSwapchainFFXAPI;
+    f.destroy_sc = fns.pOutDestroySwapchainFFXAPI;
+    f.get_images = fns.pOutGetSwapchainImagesKHR;
+    f.acquire = fns.pOutAcquireNextImageKHR;
+    f.present = fns.pOutQueuePresentKHR;
+    f.set_hdr = fns.pOutSetHdrMetadataEXT;
+    f.last_count = fns.pOutGetLastPresentCountFFXAPI;
+    f.sc = sc;
+    f.format = ci->imageFormat;
+    f.extent = ci->imageExtent;
+    *out = sc;
+    NXLOG_I(kTag, "FSR %d frame generation swapchain %ux%u, format %d", f.fsr4 ? 4 : 3, ci->imageExtent.width, ci->imageExtent.height,
+            static_cast<int>(ci->imageFormat));
+    return VK_SUCCESS;
+}
+
+VKAPI_ATTR void VKAPI_CALL hook_destroy(VkDevice d, VkSwapchainKHR sc, const VkAllocationCallbacks* a) {
+    Ffx& f = g();
+    if (g_in_ffx) {
+        if (f.orig_destroy) f.orig_destroy(d, sc, a);
+        return;
+    }
+    if (sc && sc == f.dead) {
+        f.dead = VK_NULL_HANDLE;
+        return;
+    }
+    if (sc && sc == f.sc && f.sc_ctx) {
+        if (f.recreated) {   // the renderer frees the old handle after an in-place recreate; it is the live proxy
+            f.recreated = false;
+            return;
+        }
+        destroy_swapchain_all(f, d, a);
+        return;
+    }
+    if (f.orig_destroy) f.orig_destroy(d, sc, a);
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL hook_images(VkDevice d, VkSwapchainKHR sc, uint32_t* n, VkImage* imgs) {
+    Ffx& f = g();
+    return (!g_in_ffx && sc == f.sc && f.sc_ctx) ? f.get_images(d, sc, n, imgs) : f.orig_images(d, sc, n, imgs);
+}
+VKAPI_ATTR VkResult VKAPI_CALL hook_acquire(VkDevice d, VkSwapchainKHR sc, uint64_t t, VkSemaphore s, VkFence fe, uint32_t* i) {
+    Ffx& f = g();
+    return (!g_in_ffx && sc == f.sc && f.sc_ctx) ? f.acquire(d, sc, t, s, fe, i) : f.orig_acquire(d, sc, t, s, fe, i);
+}
+VKAPI_ATTR VkResult VKAPI_CALL hook_present(VkQueue q, const VkPresentInfoKHR* pi) {
+    Ffx& f = g();
+    if (!g_in_ffx && f.sc_ctx && pi && pi->swapchainCount >= 1 && pi->pSwapchains[0] == f.sc) return f.present(q, pi);
+    return f.orig_present(q, pi);
+}
+VKAPI_ATTR void VKAPI_CALL hook_hdr(VkDevice d, uint32_t n, const VkSwapchainKHR* scs, const VkHdrMetadataEXT* md) {
+    Ffx& f = g();
+    if (!g_in_ffx && f.sc_ctx && n == 1 && scs[0] == f.sc && f.set_hdr) f.set_hdr(d, n, scs, md);
+    else if (f.orig_hdr) f.orig_hdr(d, n, scs, md);
 }
 
 }  // namespace
 
 bool ffx_fg_wanted() {
     static const bool v = [] {
-        if (framegen_mode() != 3) return false;
-        if (find_dll().empty()) {
-            NXLOG_W(kTag, "[dlss] frame_gen = fsr3: amd_fidelityfx_vk.dll (FidelityFX SDK v1.1.4) not found: put it in upscalers\\fsr3 next to the "
-                          "executable or name it in [dlss] frame_gen_dll");
+        const int mode = framegen_mode();
+        if (mode != 3 && mode != 5) return false;
+#ifdef _WIN32
+        if (provider_path().empty()) {
+            NXLOG_W(kTag, "FSR frame generation: amd_fidelityfx_framegeneration_vk.dll not found (FidelityFX SDK v2.4.0 signedbin); "
+                          "put it in upscalers\\fsr3 next to the executable or name it in [dlss] frame_gen_dll");
             return false;
         }
-        // The frame generation DLL and the upscaler DLL are one SDK release. With the upscaler missing, the game's upscale
-        // falls back to the built-in temporal upscaler while frame generation keeps running on the other DLL, and the two
-        // disagree about the history: on an RX 6800 XT that showed as the minimap, the buttons and the icons jittering
-        // (issue #18). Refuse the mix, and say which DLL is missing.
-        if (!temporal_ffx_available()) {
-            NXLOG_W(kTag, "[dlss] frame_gen = fsr3: amd_fidelityfx_upscaler_vk.dll is not available (the upscale falls back to the "
-                          "built-in temporal one): frame generation off rather than mixing the two (issue #18)");
-            return false;
-        }
+#endif
         return true;
     }();
     return v;
 }
 
-uint32_t ffx_fg_extra_queues(uint32_t family_queue_count) {
-    if (!ffx_fg_wanted()) return 0;
-    if (family_queue_count < 4) {
-        NXLOG_W(kTag, "FSR 3 frame generation needs 4 queues in the graphics family, it has %u: off", family_queue_count);
-        return 0;
-    }
-    return 3;
+uint32_t ffx_fg_extra_queues(uint32_t) {
+    return ffx_fg_wanted() ? 3u : 0u;
 }
 
-void ffx_fg_install(gfx::Device& dev, uint32_t extra_queues) {
-    if (extra_queues < 3 || !load()) return;
+void ffx_fg_install(gfx::Device& dev, uint32_t extra_queues, uint32_t family, uint32_t first_queue) {
+    if (extra_queues < 3 || !ffx_fg_wanted()) return;
     Ffx& f = g();
+    reset_ffx(f);
     f.dev = &dev;
+    f.mode = framegen_mode();
+    f.family = family;
+    f.game_family = dev.queue_family();
     FfxMemory::get().set_up(dev.physical(), dev.features().memory_priority);
-    const uint32_t fam = dev.queue_family();
-    f.game = {dev.queue(), fam, nullptr};   // FFX uses it only inside vkQueuePresentKHR, which the renderer calls under its queue lock
+
+#ifdef _WIN32
+    {
+        const Path path = provider_path();
+        std::string err;
+        if (!load_provider(f.primary, path, &err)) {
+            NXLOG_E(kTag, "FSR frame generation: %s", err.c_str());
+            return;
+        }
+        set_global_debug(f.primary);
+    }
+#else
+    if (!load_linked(f.primary)) {
+        NXLOG_E(kTag, "FSR frame generation: the linked FidelityFX provider is not in this build");
+        return;
+    }
+    set_global_debug(f.primary);
+#endif
+    f.primary_loaded = true;
+    if (!select_versions(f)) {
+        NXLOG_W(kTag, "FSR frame generation: no usable provider (%s); frame generation off", f.mode == 5 ? "FSR 4" : "FSR 3");
+        return;
+    }
+    f.game_q = dev.queue();
     VkQueue q[3] = {};
-    for (uint32_t i = 0; i < 3; ++i) vkGetDeviceQueue(dev.device(), fam, i + 1, &q[i]);
-    f.present = {q[0], fam, nullptr};
-    f.acquire = {q[1], fam, nullptr};
-    f.compute = {q[2], fam, nullptr};
+    for (uint32_t i = 0; i < 3; ++i) vkGetDeviceQueue(dev.device(), f.family, first_queue + i, &q[i]);
+    f.present_q = q[0];
+    f.acquire_q = q[1];
+    f.compute_q = q[2];
     f.orig_create = vkCreateSwapchainKHR;
     f.orig_destroy = vkDestroySwapchainKHR;
     f.orig_images = vkGetSwapchainImagesKHR;
@@ -503,46 +969,65 @@ void ffx_fg_install(gfx::Device& dev, uint32_t extra_queues) {
     vkAcquireNextImageKHR = &hook_acquire;
     vkQueuePresentKHR = &hook_present;
     if (f.orig_hdr) vkSetHdrMetadataEXT = &hook_hdr;
-    NXLOG_I(kTag, "FSR 3 frame generation: amd_fidelityfx_vk.dll loaded, swapchain calls go through it (3 extra queues in family %u)", fam);
+    NXLOG_I(kTag, "FSR %d frame generation ready: %s, queues family %u (game family %u)", f.fsr4 ? 4 : 3,
+            f.fsr4 ? "FSR 4 ML effect + FSR 3.x swapchain/router" : "FSR 3 swapchain + effect", f.family, f.game_family);
 }
 
 bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
     Ffx& f = g();
-    if (!f.sc_ctx) return false;
-    const bool gen = fr.enable && fr.inputs && fr.depth && fr.motion && ensure_fg_context(fr);
-    if (!f.fg_ctx) {
+    if (!f.sc_ctx || f.failed || f.effect_failed) return false;
+    const bool gen = fr.enable && fr.inputs && fr.depth && fr.motion;
+    if (gen) {
+        if (!create_effect_contexts(f, fr)) return false;
+    } else if (!f.fg_ctx) {
+        // Keep the (expensive, especially ML) effect context uncreated until there are real inputs to generate from.
         ++f.frame_id;
         return true;
     }
     ffxConfigureDescFrameGeneration c = {};
     c.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
     c.swapChain = reinterpret_cast<void*>(f.sc);
-    c.frameGenerationCallback = &fg_dispatch;
-    if (dump_every() > 0) c.presentCallback = &compose;
+    c.frameGenerationCallback = gen ? &fg_dispatch : nullptr;
     c.frameGenerationCallbackUserContext = &f.fg_ctx;
+    if (dump_every() > 0) {
+        c.presentCallback = &compose;
+        c.presentCallbackUserContext = nullptr;
+    }
     c.frameGenerationEnabled = gen;
     c.allowAsyncWorkloads = false;
-    if (gen && fr.hudless)
-        c.HUDLessColor = res(fr.hudless, ffxApiGetSurfaceFormatVK(f.format), fr.bb, FFX_API_RESOURCE_USAGE_READ_ONLY | FFX_API_RESOURCE_USAGE_RENDERTARGET);
+    c.HUDLessColor = (gen && fr.hudless) ? res(fr.hudless, ffxApiGetSurfaceFormatVK(f.format), fr.bb,
+                                               FFX_API_RESOURCE_USAGE_READ_ONLY | FFX_API_RESOURCE_USAGE_RENDERTARGET)
+                                         : FfxApiResource{};
     c.flags = 0;
     c.onlyPresentGenerated = false;
     c.generationRect = {fr.rect[0], fr.rect[1], fr.rect[2], fr.rect[3]};
     c.frameID = f.frame_id;
-    step(gen ? "configure (generation on)" : "configure (generation off)");
-    ffxReturnCode_t r = f.configure(&f.fg_ctx, &c.header);
-    if (r != FFX_API_RETURN_OK && !f.logged) {
-        f.logged = true;
-        NXLOG_E(kTag, "FSR 3 frame generation: configure failed (%u)", r);
+    if (!f.logged_configure) {
+        f.logged_configure = true;
+        NXLOG_I(kTag, "FSR %d frame generation configure: swapchain %p, backbuffer %ux%u, %s", f.fsr4 ? 4 : 3,
+                reinterpret_cast<void*>(f.sc), fr.bb.width, fr.bb.height, gen ? "generation on" : "generation off");
+    }
+    if (f.notify_ctx && f.primary.configure) {
+        ffxReturnCode_t r;
+        {
+            ScopedFfxCall in_ffx;
+            r = f.primary.configure(&f.notify_ctx, &c.header);
+        }
+        if (r != FFX_API_RETURN_OK && !f.logged_configure) NXLOG_E(kTag, "FSR 4 frame generation: router configure failed (%u)", r);
+    }
+    ffxReturnCode_t r;
+    {
+        ScopedFfxCall in_ffx;
+        r = f.effect->configure(&f.fg_ctx, &c.header);
+    }
+    if (r != FFX_API_RETURN_OK) {
+        if (!f.logged_configure) NXLOG_E(kTag, "FSR %d frame generation: configure failed (%u)", f.fsr4 ? 4 : 3, r);
+        f.effect_failed = true;
+        return false;
     }
     if (gen) {
-        ffxDispatchDescFrameGenerationPrepareCameraInfo cam = {};
-        cam.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_CAMERAINFO;
-        cam.cameraUp[1] = 1.0f;
-        cam.cameraRight[0] = 1.0f;
-        cam.cameraForward[2] = 1.0f;
-        ffxDispatchDescFrameGenerationPrepare p = {};
-        p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE;
-        p.header.pNext = &cam.header;
+        ffxDispatchDescFrameGenerationPrepareV2 p = {};
+        p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
         p.frameID = f.frame_id;
         p.flags = 0;
         p.commandList = cb;
@@ -550,20 +1035,36 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
         p.jitterOffset = {fr.jitter[0], fr.jitter[1]};
         p.motionVectorScale = {fr.mv_scale[0], fr.mv_scale[1]};
         p.frameTimeDelta = fr.frame_ms;
-        p.unused_reset = fr.reset;
-        p.cameraNear = 0.1f;
-        p.cameraFar = 1000.0f;
-        p.cameraFovAngleVertical = 1.0f;
+        p.reset = fr.reset;
+        p.cameraNear = fr.camera_near > 0.0f ? fr.camera_near : 0.1f;
+        p.cameraFar = fr.camera_far > p.cameraNear ? fr.camera_far : 1000.0f;
+        p.cameraFovAngleVertical = fr.camera_fov_y > 0.0f ? fr.camera_fov_y : 1.0f;
         p.viewSpaceToMetersFactor = 1.0f;
         p.depth = res(fr.depth, FFX_API_SURFACE_FORMAT_R32_FLOAT, fr.render, FFX_API_RESOURCE_USAGE_READ_ONLY | FFX_API_RESOURCE_USAGE_UAV);
         p.motionVectors = res(fr.motion, FFX_API_SURFACE_FORMAT_R16G16_FLOAT, fr.render, FFX_API_RESOURCE_USAGE_READ_ONLY | FFX_API_RESOURCE_USAGE_UAV);
-        step("prepare dispatch");
+        for (int i = 0; i < 3; ++i) {
+            p.cameraPosition[i] = fr.camera_pos[i];
+            p.cameraUp[i] = fr.camera_up[i];
+            p.cameraRight[i] = fr.camera_right[i];
+            p.cameraForward[i] = fr.camera_fwd[i];
+        }
         nxrt::gfx::cmd_thread_sync();   // FSR records into the command buffer itself
-    r = f.dispatch(&f.fg_ctx, &p.header);
-        step("prepare dispatch done");
-        if (r != FFX_API_RETURN_OK && !f.logged) {
-            f.logged = true;
-            NXLOG_E(kTag, "FSR 3 frame generation: prepare failed (%u)", r);
+        ffxReturnCode_t dr;
+        {
+            ScopedFfxCall in_ffx;
+            dr = f.effect->dispatch(&f.fg_ctx, &p.header);
+        }
+        if (dr != FFX_API_RETURN_OK) {
+            if (!f.logged_prepare) NXLOG_E(kTag, "FSR %d frame generation: prepare failed (%u)", f.fsr4 ? 4 : 3, dr);
+            f.logged_prepare = true;
+            f.effect_failed = true;
+            configure_off(f);
+            return false;
+        }
+        if (!f.logged_prepare) {
+            f.logged_prepare = true;
+            NXLOG_I(kTag, "FSR %d frame generation prepare: render %ux%u, display %ux%u, camera %s", f.fsr4 ? 4 : 3, fr.render.width,
+                    fr.render.height, fr.bb.width, fr.bb.height, fr.camera_valid ? "from the G-buffer" : "stand-in");
         }
     }
     dump_tick(f, fr.bb, f.format);
@@ -573,7 +1074,37 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
 
 uint64_t ffx_fg_present_count() {
     Ffx& f = g();
-    return f.sc_ctx && f.fns.pOutGetLastPresentCountFFXAPI ? f.fns.pOutGetLastPresentCountFFXAPI(f.sc) : 0;
+    return f.sc_ctx && f.last_count && f.sc ? f.last_count(f.sc) : 0;
+}
+
+bool ffx_fg_swapchain_active() {
+    Ffx& f = g();
+    return f.sc_ctx && f.sc && !f.failed;
+}
+
+void ffx_fg_swapchain_reset() {
+    Ffx& f = g();
+    if (f.sc_ctx && (f.fg_ctx || f.notify_ctx)) configure_off(f);
+    f.recreated = false;
+}
+
+void ffx_fg_shutdown(void* gfx_device) {
+    Ffx& f = g();
+    if (!f.dev) return;
+    if (gfx_device && f.dev != gfx_device) return;
+    if (f.sc_ctx || f.sc) {
+        if (f.sc_ctx && (f.fg_ctx || f.notify_ctx)) configure_off(f);
+        destroy_swapchain_all(f, f.dev->device(), nullptr);
+    }
+    if (f.external.mod) {
+        unload_module(f.external.mod);
+        f.external = Provider();
+    }
+    if (f.primary.mod) {
+        unload_module(f.primary.mod);
+        f.primary = Provider();
+    }
+    reset_ffx(f);
 }
 
 }  // namespace nxrt::extras

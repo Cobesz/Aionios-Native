@@ -1799,9 +1799,11 @@ def ensure_dlss(L, r):
 
 
 # ---- AMD FSR ----------------------------------------------------------------------------------------------------
-# The same calls can go to AMD FSR 3.1 or FSR 4 instead ([dlss] upscaler = fsr3 or fsr4). AMD publishes the two signed DLLs
-# in its FidelityFX SDK repository (MIT); one upscaler DLL holds both versions. They are not in this project's release
-# either: they are read on demand and checked against the checksums below. The runtime looks for them in upscalers\fsr3.
+# [dlss] upscaler = fsr3/fsr4 and [dlss] frame_gen = fsr3/fsr4 use AMD's FidelityFX SDK (MIT). Windows downloads only the
+# signed Vulkan DLLs the selected features need from the pinned SDK tag; Linux has no Vulkan DLLs, so FSR 3.1 upscaling
+# and FSR 3 frame generation are built into the runtime from the SDK v2.4.0 sources, FSR 4.1.2 upscaling is built on the
+# player's PC with fsr4up-vk and FSR 4.0.2 frame generation with fsr4fg-vk from AMD's pinned v2.4.0 DLLs. Files live in
+# <data>/bin/upscalers/fsr3, where the runtime looks.
 FSR_TAG = "v2.4.0"
 FSR_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/%s/Kits/FidelityFX/" % FSR_TAG
 FSR_FILES = {   # the name here: (the file in AMD's repository, its size, its checksum)
@@ -1811,15 +1813,17 @@ FSR_FILES = {   # the name here: (the file in AMD's repository, its size, its ch
     "amd_fidelityfx_upscaler_vk.dll": (
         "signedbin/amd_fidelityfx_upscaler_vk.dll", 36135696,
         "4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7"),
+    "amd_fidelityfx_framegeneration_vk.dll": (
+        "signedbin/amd_fidelityfx_framegeneration_vk.dll", 36806928,
+        "d002dabff8c5e71eaa715fc99438cd4dc81230262a7897b16bc402efec3498b4"),
     "amd_fidelityfx.license.md": (
         "docs/license.md", 65770,
         "32357259b965d6a8001e9e508ba60eda6034027c5923a7d226ffbaff813c2bfb"),
 }
-# Linux: AMD publishes only Windows Vulkan DLLs. FSR 3.1 is built into libxc3_rt.so from the open-source FidelityFX SDK
-# v1.1.4 sources (MIT); FSR 4.1.2 is built on the player's PC by fsr4up-vk (MIT, pinned commit) from the same AMD SDK
-# v2.4.0 upscaler DLL that Windows downloads. The build only needs the Zig compiler prepare already fetched.
 FSR4UP_COMMIT = "bef010431d775de1d07e1145d387798ecf84c47b"
+FSR4FG_COMMIT = "d61d9bb748bf7c9bcbe4cd8ddee15f11a9ba8ddc"
 FSR_LINUX_SO = "amd_fidelityfx_upscaler_vk.so"
+FSR_FRAMEGEN_LINUX_SO = "amd_fidelityfx_framegeneration_vk.so"
 FSR_LINUX_TARGET = "x86_64-linux-gnu.2.28"
 
 
@@ -1831,6 +1835,10 @@ def fsr_linux_library(L):
     return fsr_dir(L) / FSR_LINUX_SO
 
 
+def fsr_framegen_linux_library(L):
+    return fsr_dir(L) / FSR_FRAMEGEN_LINUX_SO
+
+
 def _fsr4up_source():
     """The vendored fsr4up-vk source: beside the engine in a release, under third_party in a checkout."""
     here = Path(__file__).resolve().parent
@@ -1840,39 +1848,116 @@ def _fsr4up_source():
     return None
 
 
+def _fsr4fg_source():
+    """The vendored fsr4fg-vk source: beside the engine in a release, under third_party in a checkout."""
+    here = Path(__file__).resolve().parent
+    for p in (here / "fsr4fg-vk", here.parent.parent / "third_party" / "fsr4fg-vk"):
+        if (p / "src" / "fsr4fg.cpp").is_file():
+            return p
+    return None
+
+
 def _fsr4up_stamp():
     sha = FSR_FILES.get("amd_fidelityfx_upscaler_vk.dll", ("", 0, ""))[2]
     return FSR4UP_COMMIT + "\n" + sha + "\n"
 
 
-def _fsr4_linux_ready(L):
-    lib = fsr_linux_library(L)
+def _fsr4fg_stamp():
+    sha = FSR_FILES.get("amd_fidelityfx_framegeneration_vk.dll", ("", 0, ""))[2]
+    return FSR4FG_COMMIT + "\n" + sha + "\n"
+
+
+def _lib_ready(lib, stamp_text):
     if not lib.is_file():
         return False
     stamp = lib.with_name(lib.name + ".stamp")
     if stamp.is_file():
         try:
-            return stamp.read_text(encoding="utf-8") == _fsr4up_stamp()
+            return stamp.read_text(encoding="utf-8") == stamp_text
         except OSError:
             return False
     return True   # a library the player prepared by hand
 
 
+def _fsr4_linux_ready(L):
+    return _lib_ready(fsr_linux_library(L), _fsr4up_stamp())
+
+
+def _fsr4fg_linux_ready(L):
+    return _lib_ready(fsr_framegen_linux_library(L), _fsr4fg_stamp())
+
+
 def _fsr_dll_override(L):
-    """A player-provided FSR library in [upscale] fsr_dll; the setup neither downloads nor builds for it."""
+    """A player-provided FSR upscaler library in [upscale] fsr_dll; setup prepares none for it."""
     return ini_get(L.ini, "upscale", "fsr_dll").strip()
 
 
-def fsr_ready(L):
+def _fsr_framegen_override(L):
+    """A player-provided FSR frame-generation provider in [dlss] frame_gen_dll; setup prepares none for it."""
+    return ini_get(L.ini, "dlss", "frame_gen_dll").strip()
+
+
+def _fsr_component_names(table, upscale, framegen):
+    """Files in table for the requested components, plus the licence when anything is needed."""
+    names = []
+    for n in table:
+        low = n.lower()
+        if "license" in low:
+            continue
+        if "framegeneration" in low:
+            if framegen:
+                names.append(n)
+        elif upscale:
+            names.append(n)
+    if names:
+        names += [n for n in table if "license" in n.lower()]
+    return names
+
+
+def _fsr_upscale_available(L):
+    """The upscaler's files/library are ready independent of the current selection."""
     if _fsr_dll_override(L):
         return True
     if not IS_WIN:
         return _fsr4_linux_ready(L)
     d = fsr_dir(L)
-    return all((d / n).is_file() for n in FSR_FILES)
+    return all((d / n).is_file() for n in _fsr_component_names(FSR_FILES, True, False))
 
 
-def _run_fsr4(cmd, r, what, timeout=1800):
+def _fsr_framegen_available(L):
+    """The frame-generation provider's files/library are ready independent of the current selection."""
+    if _fsr_framegen_override(L):
+        return True
+    if not IS_WIN:
+        return _fsr4fg_linux_ready(L)
+    d = fsr_dir(L)
+    return all((d / n).is_file() for n in _fsr_component_names(FSR_FILES, False, True))
+
+
+def _fsr_upscale_selected_ready(L):
+    if not wants_fsr(L):
+        return True
+    if not IS_WIN and ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr3", "fsr"):
+        return True    # FSR 3.1 upscaling is linked into the Linux runtime
+    return _fsr_upscale_available(L)
+
+
+def _fsr_framegen_selected_ready(L):
+    if not wants_fsr_framegen(L):
+        return True
+    if not IS_WIN and ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr3", "3"):
+        return True    # FSR 3 frame generation is linked into the Linux runtime
+    return _fsr_framegen_available(L)
+
+
+def fsr_ready(L):
+    """True when every selected FSR feature has its files/library (or needs none)."""
+    if not wants_fsr(L) and not wants_fsr_framegen(L):
+        return _fsr_upscale_available(L) and _fsr_framegen_available(L)
+    return _fsr_upscale_selected_ready(L) and _fsr_framegen_selected_ready(L)
+
+
+def _run_fsr_build(cmd, r, what, timeout=1800):
     cmd = [str(c) for c in cmd]
     r.log("fsr: " + " ".join(cmd))
     try:
@@ -1922,20 +2007,38 @@ def _fetch_fsr_file(name, dest, r, done0, total):
         return False
 
 
-def _ensure_fsr_linux(L, r):
-    if ini_get(L.ini, "dlss", "upscaler").lower() == "fsr3":
-        r.log("fsr: AMD FSR 3.1 is built into the Linux runtime; no files to download")
-        return True
-    if _fsr_dll_override(L):
-        r.log("fsr: [upscale] fsr_dll is set; using the configured FSR library and preparing none")
-        return True
-    if _fsr4_linux_ready(L):
-        return True
+def _fsr_add_source_line(L, line):
+    path = fsr_dir(L) / "SOURCE.txt"
+    try:
+        old = path.read_text(encoding="utf-8")
+    except OSError:
+        old = ""
+    if line in old:
+        return
+    fsr_dir(L).mkdir(parents=True, exist_ok=True)
+    path.write_text(old + ("" if not old or old.endswith("\n") else "\n") + line + "\n", encoding="utf-8")
+
+
+def _fsr_library_magic_ok(tmp_lib, r, what):
+    try:
+        magic = tmp_lib.read_bytes()[:4]
+    except OSError as e:
+        r.log("error: %s produced no library: %s" % (what, e))
+        return False
+    if magic != b"\x7fELF":
+        tmp_lib.unlink(missing_ok=True)
+        r.log("error: %s did not produce an ELF library" % what)
+        return False
+    return True
+
+
+def _build_fsr4up(L, r):
+    """Build the native Linux FSR 4.1.2 upscaler library from AMD's v2.4.0 DLL with fsr4up-vk."""
     src = _fsr4up_source()
     if not src:
         r.log("error: AMD FSR 4 for Linux has no fsr4up-vk source (engine/fsr4up-vk or third_party/fsr4up-vk)")
         return False
-    zig = Path(L.zig)
+    zig = Path(getattr(L, "zig", ""))
     if not zig.is_file():
         r.log("error: AMD FSR 4 for Linux needs the Zig compiler: run prepare with --fetch-zig first")
         return False
@@ -1944,100 +2047,168 @@ def _ensure_fsr_linux(L, r):
     dll = work / "amd_fidelityfx_upscaler_vk.dll"
     lic = fsr_dir(L) / "amd_fidelityfx.license.md"
     total = FSR_FILES["amd_fidelityfx_upscaler_vk.dll"][1] + FSR_FILES["amd_fidelityfx.license.md"][1]
-    r.log("fsr: preparing AMD FSR 4 for Linux from AMD's FidelityFX SDK %s (fsr4up-vk %s)"
+    r.log("fsr: preparing AMD FSR 4.1.2 upscaling for Linux from AMD's FidelityFX SDK %s (fsr4up-vk %s)"
           % (FSR_TAG, FSR4UP_COMMIT[:8]))
     if not _fetch_fsr_file("amd_fidelityfx_upscaler_vk.dll", dll, r, 0, total):
         return False
     if not _fetch_fsr_file("amd_fidelityfx.license.md", lic, r, FSR_FILES["amd_fidelityfx_upscaler_vk.dll"][1], total):
         return False
     shutil.rmtree(gen, ignore_errors=True)
-    if not _run_fsr4([sys.executable, "-I", src / "tools" / "setup.py", "--dll", dll, "--out", gen],
-                     r, "reading AMD's FSR 4 shaders"):
+    if not _run_fsr_build([sys.executable, "-I", src / "tools" / "setup.py", "--dll", dll, "--out", gen],
+                          r, "reading AMD's FSR 4 upscaler shaders"):
         return False
     work.mkdir(parents=True, exist_ok=True)
     obj, asm_obj = work / "fsr4up.o", work / "assets.o"
     tmp_lib = work / (FSR_LINUX_SO + ".part")
-    r.raw_progress(0.5, "Building AMD FSR 4 for Linux (about 25 s)")
+    r.raw_progress(0.5, "Building AMD FSR 4 upscaling for Linux (about 25 s)")
     common = ["-target", FSR_LINUX_TARGET]
-    if not _run_fsr4([zig, "c++", *common, "-std=c++20", "-O2", "-fPIC", "-fvisibility=hidden",
-                      "-ffp-contract=off", "-w", "-DNDEBUG",
-                      "-I" + str(src / "third_party" / "amd-fidelityfx-api"), "-I" + str(gen),
-                      "-isystem", str(src / "third_party" / "vulkan-headers" / "include"),
-                      "-c", src / "src" / "fsr4up.cpp", "-o", obj], r, "compiling FSR 4 for Linux"):
+    if not _run_fsr_build([zig, "c++", *common, "-std=c++20", "-O2", "-fPIC", "-fvisibility=hidden",
+                           "-ffp-contract=off", "-w", "-DNDEBUG",
+                           "-I" + str(src / "third_party" / "amd-fidelityfx-api"), "-I" + str(gen),
+                           "-isystem", str(src / "third_party" / "vulkan-headers" / "include"),
+                           "-c", src / "src" / "fsr4up.cpp", "-o", obj], r, "compiling FSR 4 upscaling for Linux"):
         return False
-    if not _run_fsr4([zig, "cc", *common, "-c", src / "src" / "assets.S", "-Wa,-I," + str(gen), "-o", asm_obj],
-                     r, "packing AMD's FSR 4 data"):
+    if not _run_fsr_build([zig, "cc", *common, "-c", src / "src" / "assets.S", "-Wa,-I," + str(gen), "-o", asm_obj],
+                          r, "packing AMD's FSR 4 upscaler data"):
         return False
-    if not _run_fsr4([zig, "c++", *common, "-shared", obj, asm_obj, "-o", tmp_lib, "-lm", "-ldl"],
-                     r, "linking FSR 4 for Linux"):
+    if not _run_fsr_build([zig, "c++", *common, "-shared", obj, asm_obj, "-o", tmp_lib, "-lm", "-ldl"],
+                          r, "linking FSR 4 upscaling for Linux"):
         return False
-    try:
-        magic = tmp_lib.read_bytes()[:4]
-    except OSError as e:
-        r.log("error: AMD FSR 4 build produced no library: %s" % e)
-        return False
-    if magic != b"\x7fELF":
-        tmp_lib.unlink(missing_ok=True)
-        r.log("error: AMD FSR 4 build did not produce an ELF library")
+    if not _fsr_library_magic_ok(tmp_lib, r, "AMD FSR 4 upscaling build"):
         return False
     fsr_dir(L).mkdir(parents=True, exist_ok=True)
     os.replace(tmp_lib, fsr_linux_library(L))
-    (fsr_dir(L) / "SOURCE.txt").write_text(
-        "AMD FidelityFX SDK %s (MIT, see amd_fidelityfx.license.md): amd_fidelityfx_upscaler_vk.dll taken unmodified from %s\n"
-        "FSR 4.1.2 Linux library built from fsr4up-vk (MIT) at commit %s: https://github.com/auz466/fsr4up-vk\n"
-        % (FSR_TAG, FSR_URL, FSR4UP_COMMIT), encoding="utf-8")
+    _fsr_add_source_line(L, "AMD FidelityFX SDK %s (MIT, see amd_fidelityfx.license.md): amd_fidelityfx_upscaler_vk.dll taken unmodified from %s" % (FSR_TAG, FSR_URL))
+    _fsr_add_source_line(L, "FSR 4.1.2 Linux upscaler library built from fsr4up-vk (MIT) at commit %s: https://github.com/auz466/fsr4up-vk" % FSR4UP_COMMIT)
     fsr_linux_library(L).with_name(FSR_LINUX_SO + ".stamp").write_text(_fsr4up_stamp(), encoding="utf-8")
-    r.raw_progress(1.0, "AMD FSR ready")
     return True
 
 
+def _build_fsr4fg(L, r):
+    """Build the native Linux FSR 4.0.2 frame-generation provider from AMD's v2.4.0 DLL with fsr4fg-vk."""
+    src = _fsr4fg_source()
+    if not src:
+        r.log("error: AMD FSR 4 frame generation for Linux has no fsr4fg-vk source (engine/fsr4fg-vk or third_party/fsr4fg-vk)")
+        return False
+    zig = Path(getattr(L, "zig", ""))
+    if not zig.is_file():
+        r.log("error: AMD FSR 4 frame generation for Linux needs the Zig compiler: run prepare with --fetch-zig first")
+        return False
+    work = L.data / "cache" / "fsr4fg-vk"
+    gen = work / "gen"
+    dll = work / "amd_fidelityfx_framegeneration_vk.dll"
+    lic = fsr_dir(L) / "amd_fidelityfx.license.md"
+    dll_name = "amd_fidelityfx_framegeneration_vk.dll"
+    lic_name = "amd_fidelityfx.license.md"
+    total = FSR_FILES[dll_name][1] + FSR_FILES[lic_name][1]
+    r.log("fsr: preparing AMD FSR 4 frame generation for Linux from AMD's FidelityFX SDK %s (fsr4fg-vk %s)"
+          % (FSR_TAG, FSR4FG_COMMIT[:8]))
+    if not _fetch_fsr_file(dll_name, dll, r, 0, total):
+        return False
+    if not _fetch_fsr_file(lic_name, lic, r, FSR_FILES[dll_name][1], total):
+        return False
+    shutil.rmtree(gen, ignore_errors=True)
+    if not _run_fsr_build([sys.executable, "-I", src / "tools" / "setup.py", "--dll", dll, "--out", gen],
+                          r, "reading AMD's frame-generation shaders"):
+        return False
+    work.mkdir(parents=True, exist_ok=True)
+    obj, asm_obj = work / "fsr4fg.o", work / "assets.o"
+    tmp_lib = work / (FSR_FRAMEGEN_LINUX_SO + ".part")
+    r.raw_progress(0.5, "Building AMD FSR 4 frame generation for Linux (about 25 s)")
+    common = ["-target", FSR_LINUX_TARGET]
+    if not _run_fsr_build([zig, "c++", *common, "-std=c++20", "-O2", "-fPIC", "-fvisibility=hidden",
+                           "-ffp-contract=off", "-w", "-DNDEBUG",
+                           "-I" + str(src / "third_party" / "amd-fidelityfx-api"),
+                           "-I" + str(gen),
+                           "-isystem", str(src / "third_party" / "vulkan-headers" / "include"),
+                           "-c", src / "src" / "fsr4fg.cpp", "-o", obj],
+                          r, "compiling FSR 4 frame generation for Linux"):
+        return False
+    if not _run_fsr_build([zig, "cc", *common, "-c", src / "src" / "assets.S", "-Wa,-I," + str(gen), "-o", asm_obj],
+                          r, "packing AMD's frame-generation data"):
+        return False
+    if not _run_fsr_build([zig, "c++", *common, "-shared", obj, asm_obj, "-o", tmp_lib, "-lm", "-ldl"],
+                          r, "linking FSR 4 frame generation for Linux"):
+        return False
+    if not _fsr_library_magic_ok(tmp_lib, r, "AMD FSR 4 frame-generation build"):
+        return False
+    fsr_dir(L).mkdir(parents=True, exist_ok=True)
+    os.replace(tmp_lib, fsr_framegen_linux_library(L))
+    try:
+        shutil.copy2(src / "THIRD_PARTY_NOTICES.md", fsr_dir(L) / "amd_fidelityfx_framegen.notices.md")
+    except OSError:
+        pass
+    _fsr_add_source_line(L, "AMD FidelityFX SDK %s (MIT, see amd_fidelityfx.license.md): amd_fidelityfx_framegeneration_vk.dll taken unmodified from %s" % (FSR_TAG, FSR_URL))
+    _fsr_add_source_line(L, "FSR 4.0.2 Linux frame generation library built from fsr4fg-vk (MIT) at commit %s: https://github.com/auz466/fsr4fg-vk" % FSR4FG_COMMIT)
+    fsr_framegen_linux_library(L).with_name(FSR_FRAMEGEN_LINUX_SO + ".stamp").write_text(_fsr4fg_stamp(), encoding="utf-8")
+    return True
+
+
+def _ensure_fsr_linux(L, r):
+    """Prepare the Linux FSR 4 upscaler and/or frame-generation libraries selected, independently."""
+    ok = True
+    up4 = wants_fsr4(L) and not _fsr_dll_override(L)
+    fg4 = wants_fsr4_framegen(L) and not _fsr_framegen_override(L)
+    if not up4 and not fg4:
+        if wants_fsr(L) and not _fsr_dll_override(L):
+            r.log("fsr: AMD FSR 3.1 upscaling is built into the Linux runtime; no files to download")
+        elif wants_fsr(L) and _fsr_dll_override(L):
+            r.log("fsr: [upscale] fsr_dll is set; using the configured FSR library and preparing none")
+        if wants_fsr_framegen(L) and not _fsr_framegen_override(L):
+            r.log("fsr: AMD FSR 3 frame generation is built into the Linux runtime; no files to download")
+        elif wants_fsr_framegen(L) and _fsr_framegen_override(L):
+            r.log("fsr: [dlss] frame_gen_dll is set; using the configured FSR frame-generation provider and preparing none")
+        if not wants_fsr(L) and not wants_fsr_framegen(L):
+            r.log("fsr: nothing selected; no files to download")
+        return True
+    if up4:
+        if not _fsr4_linux_ready(L) and not _build_fsr4up(L, r):
+            ok = False
+    if fg4:
+        if not _fsr4fg_linux_ready(L) and not _build_fsr4fg(L, r):
+            ok = False
+    return ok
+
+
+def _fsr_needed_names(L, table=None):
+    """Windows files needed by the current settings, respecting per-feature custom overrides.
+    With nothing selected (manual fsr command, or the empty test config), all non-overridden files."""
+    table = FSR_FILES if table is None else table
+    up, fg = wants_fsr(L), wants_fsr_framegen(L)
+    if not up and not fg:
+        up = fg = True
+    if _fsr_dll_override(L):
+        up = False
+    if _fsr_framegen_override(L):
+        fg = False
+    return _fsr_component_names(table, up, fg)
+
+
 def ensure_fsr(L, r):
-    """Fetch AMD's FSR files (Windows DLLs) or build the native Linux FSR 4 library. True when ready."""
+    """Fetch/prepare AMD's FSR files or Linux libraries for the selected features. True when ready."""
     if not IS_WIN:
         return _ensure_fsr_linux(L, r)
-    return ensure_fsr_windows(L, r)
-
-
-def ensure_fsr_windows(L, r):
-    """Fetch AMD's FSR DLLs into upscalers\\fsr3 (only the missing or damaged ones). True when all are there."""
-    if _fsr_dll_override(L):
-        r.log("fsr: [upscale] fsr_dll is set; using the configured FSR DLL and preparing none")
+    if _fsr_dll_override(L) and _fsr_framegen_override(L):
+        r.log("fsr: [upscale] fsr_dll and [dlss] frame_gen_dll are set; preparing none")
         return True
-    import urllib.request
     d = fsr_dir(L)
-    todo = [n for n, (_, _, sha) in FSR_FILES.items() if not (d / n).is_file() or sha256_file(d / n) != sha]
+    names = _fsr_needed_names(L)
+    if not names:
+        r.log("fsr: custom FSR library paths are set; preparing none")
+        return True
+    todo = [n for n in names if not (d / n).is_file() or sha256_file(d / n) != FSR_FILES[n][2]]
     if not todo:
         return True
     d.mkdir(parents=True, exist_ok=True)
     r.log("fsr: reading %d file(s) from AMD's FidelityFX SDK %s: %s" % (len(todo), FSR_TAG, FSR_URL))
     total, done = sum(FSR_FILES[n][1] for n in todo), 0
-    try:
-        for n in todo:
-            path, size, sha = FSR_FILES[n]
-            tmp = d / (n + ".part")
-            h, got = hashlib.sha256(), 0
-            req = urllib.request.Request(FSR_URL + path, headers={"User-Agent": "aionios-setup"})
-            with urllib.request.urlopen(req, timeout=60) as resp, open(tmp, "wb") as fo:
-                while got <= size:   # never more than the file that is meant
-                    chunk = resp.read(1 << 20)
-                    if not chunk:
-                        break
-                    fo.write(chunk)
-                    h.update(chunk)
-                    got += len(chunk)
-                    r.raw_progress(min(1.0, (done + got) / total),
-                                   "Downloading AMD FSR (%d of %d MB)" % ((done + got) >> 20, total >> 20))
-            if got != size or h.hexdigest() != sha:
-                tmp.unlink()
-                raise OSError("%s does not match its checksum" % n)
-            replace_file(tmp, d / n)
-            done += size
-    except OSError as e:
-        r.log("error: AMD FSR could not be downloaded: %s" % e)
-        return False
+    for n in todo:
+        if not _fetch_fsr_file(n, d / n, r, done, total):
+            return False
+        done += FSR_FILES[n][1]
     (d / "SOURCE.txt").write_text(
-        "AMD FidelityFX SDK %s (MIT, see amd_fidelityfx.license.md): the signed Vulkan loader and upscaler DLLs, taken\n"
-        "unmodified from %s\n" % (FSR_TAG, FSR_URL), encoding="utf-8")
+        "AMD FidelityFX SDK %s (MIT, see amd_fidelityfx.license.md): signed Vulkan DLLs taken unmodified from %s\n"
+        % (FSR_TAG, FSR_URL), encoding="utf-8")
     r.raw_progress(1.0, "AMD FSR ready")
     return True
 
@@ -2071,6 +2242,14 @@ def wants_fsr(L):
 
 def wants_fsr4(L):
     return ini_get(L.ini, "dlss", "upscaler").lower() == "fsr4"
+
+
+def wants_fsr_framegen(L):
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr3", "fsr4", "3", "5")
+
+
+def wants_fsr4_framegen(L):
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr4", "5")
 
 
 def wants_framegen(L):
@@ -2387,9 +2566,7 @@ def play_once(a, seconds):
     # the runtime says so in its log and upscales with the built-in temporal upscaler instead.
     if (wants_dlss(L) or wants_framegen(L)) and not dlss_ready(L):
         ensure_dlss(L, Reporter(L.logs / "setup.log"))
-    if not IS_WIN and wants_fsr4(L) and not fsr_ready(L) and not _fsr_dll_override(L):
-        ensure_fsr(L, Reporter(L.logs / "setup.log"))
-    if IS_WIN and wants_fsr(L) and not fsr_ready(L) and not _fsr_dll_override(L):   # the same for AMD FSR
+    if (wants_fsr(L) or wants_fsr_framegen(L)) and not fsr_ready(L):
         ensure_fsr(L, Reporter(L.logs / "setup.log"))
     log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
     argv = [str(L.exe), "--exefs", str(L.code_exefs()), "--link", "host", "--gfx", "headless" if a.headless else "window",
@@ -2447,8 +2624,10 @@ def cmd_status(a):
         "shaders": sum(1 for _ in L.spirv.glob("*.spv")) if L.spirv.is_dir() else 0,
         "missing_tools": check_tools(L),
         "dlss": dlss_ready(L),
-        "fsr": fsr_ready(L),
-        "fsr3": True if not IS_WIN else fsr_ready(L),
+        "fsr": _fsr_upscale_available(L),
+        "fsr3": True if not IS_WIN else _fsr_upscale_available(L),
+        "frame_gen_fsr3": True if not IS_WIN else _fsr_framegen_available(L),
+        "frame_gen_fsr4": _fsr_framegen_available(L),
     }
     print(json.dumps(out))
     return EXIT_OK

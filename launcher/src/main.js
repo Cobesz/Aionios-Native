@@ -16,7 +16,9 @@ const ui = {
 let status = null;
 let running = null;      // 'prepare' | 'play' | 'dlss' | 'fsr' | 'update' | null
 let upscalerBefore = 'taau';   // what to go back to when the DLSS or FSR download fails
-let dlssFor = 'upscaler';      // the setting a running DLSS download is for: 'upscaler' or 'frame_gen'
+let dlssFor = 'upscaler';      // the setting a running DLSS/FSR download is for: 'upscaler', 'frame_gen' or 'frame_gen_fsr'
+let frameGenBefore = '0';      // restored when preparing frame generation fails
+let frameGenTarget = '0';      // the frame_gen choice a running preparation is for
 let lastError = '';
 
 function toast(text, bad = false) {
@@ -261,6 +263,7 @@ async function loadSettings() {
   }
   showVault((values.show_vault ?? '0') === '1');
   upscalerBefore = values.upscaler || 'taau';
+  frameGenBefore = values.frame_gen ?? '0';
   showUpscalerNotes(upscalerBefore);
   $('settings-hint').textContent = built
     ? 'Settings are saved as you change them and apply the next time the game starts.'
@@ -270,7 +273,12 @@ async function loadSettings() {
 // Whose files an upscaler needs: 'dlss' (NVIDIA's), 'fsr' (AMD's) or null. It is also the name of the engine's download
 // and of the "are they here" flag in its status.
 const upscalerFiles = (value, engine) =>
-  (value === 'dlss' ? 'dlss' : value === 'fsr3' ? (engine && engine.fsr3 ? null : 'fsr') : value === 'fsr4' ? 'fsr' : null);
+  (value === 'dlss' ? 'dlss' : value === 'fsr3' ? (engine && engine.fsr3 ? null : 'fsr')
+    : value === 'fsr4' ? (engine && engine.fsr ? null : 'fsr') : null);
+// AMD frame generation needs AMD's files/provider on Windows and for FSR 4 on Linux; FSR 3 is built into the Linux runtime.
+const frameGenFiles = (value, engine) =>
+  (value === 'fsr3' ? (engine && engine.frame_gen_fsr3 ? null : 'fsr')
+    : value === 'fsr4' ? (engine && engine.frame_gen_fsr4 ? null : 'fsr') : null);
 const filesName = { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR' };
 
 function showUpscalerNotes(value) {
@@ -281,6 +289,8 @@ function showUpscalerNotes(value) {
 
 async function saveSetting(s, value) {
   try {
+    // Keep the previous choice before saving the new one, so a failed preparation restores the right value.
+    if (s.id === 'frame_gen') frameGenBefore = frameGenBefore || '0';
     await invoke('set_setting', { id: s.id, value });
     if (s.id === 'iris') await loadMods();
     if (s.id === 'show_vault') showVault(value === '1');
@@ -297,15 +307,30 @@ async function saveSetting(s, value) {
       }
       upscalerBefore = value;
     }
-    if (s.id === 'frame_gen' && value === '1') {
+    if (s.id === 'frame_gen' && (value === 'fsr3' || value === 'fsr4')) {
+      // AMD FSR frame generation: FSR 3 is built into Linux; FSR 4 builds its Linux provider on first use and Windows needs AMD's DLL.
+      const files = frameGenFiles(value, status && status.engine);
+      if (files && !(status && status.engine && status.engine[files])) {
+        lastError = '';
+        dlssFor = 'frame_gen_fsr';
+        frameGenTarget = value;
+        $('settings-hint').textContent = 'Preparing AMD FSR Frame Generation…';
+        await invoke('get_fsr');
+        setBusy('fsr');
+        return;
+      }
+    }
+    if (s.id === 'frame_gen' && (value === '1' || value === 'dynamic')) {
       // Frame Generation needs two more NVIDIA files; the engine fetches only what is missing, so this is quick when they are there.
       lastError = '';
       dlssFor = 'frame_gen';
+      frameGenTarget = value;
       $('settings-hint').textContent = 'Downloading NVIDIA DLSS Frame Generation…';
       await invoke('get_dlss');
       setBusy('dlss');
       return;
     }
+    if (s.id === 'frame_gen') frameGenBefore = value;
     toast('Saved.');
   } catch (e) {
     toast(String(e), true);
@@ -359,10 +384,12 @@ listen('engine-done', async ({ payload }) => {
     }
   } else if (job === 'dlss' || job === 'fsr') {
     if (code === 0) {
-      toast((dlssFor === 'frame_gen' ? 'DLSS Frame Generation' : filesName[job]) + ' is ready. It applies the next time the game starts.');
-    } else if (dlssFor === 'frame_gen') {
-      await invoke('set_setting', { id: 'frame_gen', value: '0' }).catch(() => {});
-      toast('DLSS Frame Generation could not be downloaded' + (lastError ? ': ' + lastError : '.'), true);
+      if (dlssFor === 'frame_gen' || dlssFor === 'frame_gen_fsr') frameGenBefore = frameGenTarget;
+      const name = dlssFor === 'frame_gen' ? 'DLSS Frame Generation' : dlssFor === 'frame_gen_fsr' ? 'AMD FSR Frame Generation' : filesName[job];
+      toast(name + ' is ready. It applies the next time the game starts.');
+    } else if (dlssFor === 'frame_gen' || dlssFor === 'frame_gen_fsr') {
+      await invoke('set_setting', { id: 'frame_gen', value: frameGenBefore || '0' }).catch(() => {});
+      toast((dlssFor === 'frame_gen_fsr' ? 'AMD FSR Frame Generation' : 'DLSS Frame Generation') + ' could not be prepared' + (lastError ? ': ' + lastError : '.'), true);
     } else {
       // Without the DLLs the runtime would fall back on its own; say so now and put the old choice back.
       await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore, status && status.engine) === job ? 'taau' : upscalerBefore }).catch(() => {});

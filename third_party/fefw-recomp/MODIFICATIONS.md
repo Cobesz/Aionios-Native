@@ -1073,3 +1073,35 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - **Verification**: `nxrt_tests --all` on Linux passed with Windows-only host tests skipped; Python tool tests
   passed; the full engine `prepare` from the retail 3.0.0 `.nup` and `play --headless` were verified on Bazzite
   (RADV/Vulkan replay, SDL3 audio, title screen rendered, 60 fps steady load). See `docs/LINUX.md`.
+
+## 2026-12-29 — FSR 3 and FSR 4 frame generation on Windows and Linux
+
+- **FSR frame generation provider** (`runtime/src/gfx/extras/framegen_ffx.cpp`, `.h`,
+  `runtime/cmake/ffx_framegen.cmake`, `runtime/third_party/amd_ffx_framegen_sdk/`): moved to the FidelityFX SDK v2.4.0
+  API and provider (FSR 3.1.6 effect + 3.1.7 replacement swapchain, FSR 4 4.0.2 ML effect). Windows loads AMD's
+  `amd_fidelityfx_framegeneration_vk.dll`; Linux links the FSR 3 provider built from the MIT SDK sources and loads
+  `fsr4fg-vk`'s `amd_fidelityfx_framegeneration_vk.so` for FSR 4. `ffxQuery(GET_VERSIONS)` + `ffxOverrideVersion`
+  pick 3.x or 4.x explicitly (`[dlss] frame_gen = fsr3|fsr4`, modes 3/5); FSR 4 falls back to FSR 3 with a log line
+  when the GPU/provider does not offer it. FSR 4 uses a 3.x configure-router context beside the FSR 4 effect context.
+  The provider is loaded once, swapchain functions are wrapped with a recursion guard, the FSR 4 effect context is
+  created lazily on the first real inputs, and queue submissions are serialized through the device queue lock.
+- **Queue families** (`runtime/src/gfx/vk_device.cpp`): when the graphics family has only one queue (RADV), a second
+  present-capable compute/graphics family with three queues is created for the FFX present/acquire/compute callbacks;
+  the game queue stays in the graphics family. `VK_EXT_shader_image_atomic_int64` (`shaderImageInt64Atomics`) is
+  enabled for FSR 4 frame generation. `runtime/src/gfx/vk_renderer.cpp` skips the queue mutex around the FFX proxy
+  present (the callbacks take it) and resets FFX before waiting for idle in `destroy_all`.
+- **Platform split** (`runtime/src/gfx/extras/framegen_linux.cpp`, `runtime/platform/linux/gfx_stubs_linux.cpp`,
+  `runtime/cmake/gfx.cmake`): Linux gets a real `framegen.h` implementation (FSR 3/4 via `framegen_ffx.cpp`; DLSS
+  reports unavailable); Windows keeps `framegen.cpp`, excludes `framegen_linux.cpp`; `framegen.cpp` also understands
+  mode 5 (`fsr4`), copies camera data, clears the camera and resets/shuts down FFX. `framegen.h` gains camera inputs
+  and `framegen_swapchain_owned()`.
+- **Camera for frame generation** (`runtime/src/gfx/extras/temporal.cpp`, `.h`, `temporal_camera.h`,
+  `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/api_dlss_replay.cpp`, `runtime/tests/test_temporal_camera.cpp`):
+  `temporal_note_gbuffer` also runs when frame generation is requested; `temporal_current_camera` /
+  `temporal_clear_camera` expose the frame's G-buffer camera to frame generation. `parse_temporal_camera` (header
+  `temporal_camera.h`, unit-tested) understands XC3's row-major G-buffer camera block (3x4 view at floats 0..11, 4x4
+  projection at 12..27) as well as the older column-major layout, and `temporal_jitter_block` jitters the correct
+  matrix for both.
+- **Settings and UI** (`runtime/src/gfx/play/play_ui.cpp`, `runtime/src/gfx/overlay.cpp`, `config/keys.tsv`,
+  `runtime/docs/CONFIG.md`): F1 and the launcher list FSR 3 and FSR 4 frame generation (`fsr3`, `fsr4`), with FSR 4
+  named in the overlay; the launcher prepares the files through the setup engine's `fsr` job. CONFIG.md regenerated.

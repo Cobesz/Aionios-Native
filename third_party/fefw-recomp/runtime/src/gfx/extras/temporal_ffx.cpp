@@ -3,7 +3,7 @@
 // amd_fidelityfx_loader_vk.dll + amd_fidelityfx_upscaler_vk.dll (MIT, signed), or the v1.1.4 amd_fidelityfx_vk.dll; [upscale] fsr_dll names
 // one explicitly, otherwise upscalers\fsr3\ (where the launcher's download puts them) or the executable's folder is searched. One upscaler DLL
 // holds both: [dlss] upscaler = fsr3 asks it for 3.1, fsr4 for 4.x, which it offers on the Radeon cards AMD supports only; elsewhere fsr4 runs as 3.1.
-// On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v1.1.4 sources (MIT, cmake/ffx_sdk.cmake), because AMD publishes only
+// On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v2.4.0 sources (MIT, cmake/ffx_framegen.cmake), because AMD publishes only
 // Windows Vulkan DLLs; FSR 4.1.2 uses a Linux amd_fidelityfx_upscaler_vk.so built from AMD's SDK v2.4.0 DLL (third_party/fsr4up-vk,
 // tools/setup/xc3_setup.py fsr), looked up in the same places with the .so extension. If it is missing or the card cannot run it, FSR 3.1 runs.
 #include <windows.h>
@@ -376,7 +376,7 @@ public:
             destroy_ = &ffxDestroyContext;
             query_ = &ffxQuery;
             dispatch_ = &ffxDispatch;
-            NXLOG_I(kTag, "FidelityFX API built in (FidelityFX SDK v1.1.4 sources, Vulkan backend)");
+            NXLOG_I(kTag, "FidelityFX API built in (FidelityFX SDK v2.4.0 sources, Vulkan backend)");
             return true;
 #else
             NXLOG_W(kTag, "the linked FidelityFX SDK is not part of this build");
