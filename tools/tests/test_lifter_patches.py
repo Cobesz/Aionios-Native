@@ -33,6 +33,21 @@ class PatchToolTests(unittest.TestCase):
         out = ap.apply_hunks(list(original), hunks, "test.patch", "recomp/nxrecomp/x.py")
         self.assertEqual(out, ["a", "B", "C", "extra", "D", "e"])
 
+    def test_apply_one_keeps_lf_for_verification_and_reapply(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            nx = Path(tmp)
+            target = nx / "recomp/nxrecomp/example.py"
+            target.parent.mkdir(parents=True)
+            patch = nx / "example.patch"
+            patch.write_bytes(b"--- a/recomp/nxrecomp/example.py\n+++ b/recomp/nxrecomp/example.py\n"
+                              b"@@ -1,2 +1,2 @@\n first\n-old\n+new\n")
+            for ending in (b"\n", b""):
+                with self.subTest(ending=ending):
+                    target.write_bytes(b"first\nold" + ending)
+                    self.assertEqual(ap.apply_one(nx, patch), "applied")
+                    self.assertEqual(target.read_bytes(), b"first\nnew" + ending)
+                    self.assertEqual(ap.apply_one(nx, patch), "ok")
+
     def test_patch_applied_requires_the_added_line(self):
         p = PATCH_DIR / "0002-register-pac-forms.patch"
         files = ap.parse_patch(p)

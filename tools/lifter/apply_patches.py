@@ -164,7 +164,7 @@ def apply_one(nx, patch_path):
         trailing_nl = target.read_bytes().endswith(b"\n")
         updated = apply_hunks(list(original), hunks, patch_path.name, rel)
         if updated != original:
-            target.write_text("\n".join(updated) + ("\n" if trailing_nl else ""), encoding="utf-8")
+            target.write_text("\n".join(updated) + ("\n" if trailing_nl else ""), encoding="utf-8", newline="\n")
     # Confirm the postcondition so a wrong partial write cannot be reported as success.
     check = {
         rel: [(old, new) for _, old, new in hunks]
