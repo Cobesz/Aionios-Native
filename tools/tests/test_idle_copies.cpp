@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nvn_idle_copies.h"
+#include "../extras/ffx_cache.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -16,15 +17,38 @@ int main() {
     assert(vram_short_mb(6000, 5000, 8192) == 1512);
     assert(vram_short_mb(6000, 0, 8192) == 0);         // no figure from the driver
     assert(vram_short_mb(6400, 15227, 15995) == 0);
+    assert(!vram_near_limit(5975, 7000, 8192));
+    assert(vram_near_limit(5976, 7000, 8192));
+    assert(!vram_near_limit(7000, 0, 8192));
+    assert(vram_near_limit(7000, 7000, 8192));
 
     constexpr uint64_t kMiB = 1ull << 20;
     const std::vector<IdleCopy> all = {{0, 0, 160 * kMiB, 0, false}, {0, 1, 160 * kMiB, 12, false}, {1, 0, 32 * kMiB, 90, true},
-                                       {1, 1, 160 * kMiB, 40, false}, {2, 0, 8 * kMiB, 9, false}, {2, 1, 0, 99, false}};
+                                       {1, 1, 160 * kMiB, 40, false}, {2, 0, 8 * kMiB, 4, false}, {2, 1, 0, 99, false}};
     auto go = pick_idle_copies(all, 100 * kMiB);
     assert(go.size() == 1 && go[0].mirror == 1 && go[0].chunk == 1);    // the longest idle one, and no more than needed
     go = pick_idle_copies(all, 4096 * kMiB);
     assert(go.size() == 2 && go[1].mirror == 0 && go[1].chunk == 1);    // never one in use, nor the card's own results
     assert(pick_idle_copies(all, 0).empty() && pick_idle_copies({}, kMiB).empty());
+    assert(pick_idle_copies({{0, 0, kMiB, 9, false}}, kMiB).empty());
+    assert(pick_idle_copies({{0, 0, kMiB, 4, false}}, kMiB, true).empty());
+    assert(pick_idle_copies({{0, 0, kMiB, 5, false}}, kMiB, true).size() == 1);
+    assert(pick_idle_copies({{0, 0, kMiB, 5, true}}, kMiB, true).empty());
+
+    using namespace std::chrono_literals;
+    using Clock = std::chrono::steady_clock;
+    struct Slot { int ctx; Clock::time_point used; };
+    const auto now = Clock::now();
+    std::vector<Slot> sizes;
+    using nxrt::extras::take_idle_ffx;
+    assert(!take_idle_ffx(sizes, now));
+    sizes = {{1, now - 59s}, {2, now}, {3, now - 60s}, {4, now - 47s}, {5, now - 28s}};
+    assert(take_idle_ffx(sizes, now) == 3 && sizes.size() == 4);
+    assert(!take_idle_ffx(sizes, now));
+    assert(take_idle_ffx(sizes, now + 60s) == 1);
+    assert(!take_idle_ffx(sizes, now + 60s) && sizes.size() == 3 && sizes.front().ctx == 2);
+    sizes = {{4, now}, {5, now}, {6, now}, {7, now}};
+    assert(!take_idle_ffx(sizes, now + 60s));  // tied, no clear victim
     std::printf("idle copies: PASS\n");
     return 0;
 }

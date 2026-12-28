@@ -12,9 +12,11 @@
 #include <map>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "extras/ffx_memory.h"
+#include "extras/ffx_cache.h"
 #include "extras/temporal.h"
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
@@ -323,7 +325,14 @@ void cmd_pipeline_barrier(VkCommandBuffer cb, VkPipelineStageFlags src_stage, Vk
 }
 
 PFN_vkVoidFunction fx_device_proc(VkDevice dev, const char* name) {
-    const PFN_vkVoidFunction p = vkGetDeviceProcAddr(dev, name);
+    PFN_vkVoidFunction p = vkGetDeviceProcAddr(dev, name);
+    // The SDK may ask for the extension spelling on a core Vulkan 1.3 device.
+    if (!p && name) {
+        const std::string_view key(name);
+        if (key == "vkGetImageMemoryRequirements2KHR" || key == "vkGetBufferMemoryRequirements2KHR" ||
+            key == "vkGetDeviceImageMemoryRequirementsKHR" || key == "vkGetDeviceBufferMemoryRequirementsKHR")
+            p = vkGetDeviceProcAddr(dev, std::string(key.substr(0, key.size() - 3)).c_str());
+    }
     if (name && std::strcmp(name, "vkCmdPipelineBarrier") == 0) {
         g_barrier = reinterpret_cast<PfnCmdBarrier>(p);
         g_barrier_device = dev;
@@ -338,7 +347,7 @@ PFN_vkVoidFunction fx_device_proc(VkDevice dev, const char* name) {
         g_destroy_image = reinterpret_cast<PfnDestroyImage>(p);
         return reinterpret_cast<PFN_vkVoidFunction>(&image_destroyed);
     }
-    if (const PFN_vkVoidFunction mine = FfxMemory::get().proc(name, p)) return mine;
+    if (const PFN_vkVoidFunction mine = FfxMemory::get().upscale_proc(name, p)) return mine;
     return p;
 }
 
@@ -426,7 +435,7 @@ public:
             if (version_.rfind("FSR 4", 0) == 0 && !follow_size_active_) {
                 // Provider resolved to FSR 4.x even without an explicit fsr_version = 4*: isolate future resizes immediately.
                 follow_size_active_ = true;
-                slots_.push_back(Slot{ctx_, f.render, f.out, ++slot_tick_});
+                slots_.push_back(Slot{ctx_, f.render, f.out, std::chrono::steady_clock::now()});
                 ctx_ = nullptr;
                 active_ = &slots_.back().ctx;
             }
@@ -588,6 +597,8 @@ private:
         cd.maxRenderSize = {render.width, render.height};
         cd.maxUpscaleSize = {out.width, out.height};
         cd.fpMessage = &on_message;
+        const auto& memory = FfxMemory::get();
+        uint32_t before = memory.failures();
         ffxReturnCode_t r = create_(&ctx_, &cd.header, nullptr);
         if (r != FFX_API_RETURN_OK) {   // the v1.1.4 DLL knows only the older backend descriptor
             ffxCreateBackendVKDesc_DEPRECATED old = {};
@@ -599,6 +610,7 @@ private:
             if (override_ready) ov.header.pNext = api4 ? &ver.header : &old.header;
             cd.header.pNext = override_ready ? &ov.header : (api4 ? &ver.header : &old.header);
             ctx_ = nullptr;
+            before = memory.failures();
             r = create_(&ctx_, &cd.header, nullptr);
         }
         if (r != FFX_API_RETURN_OK) {
@@ -606,6 +618,8 @@ private:
             ctx_ = nullptr;
             return false;
         }
+        // Some providers report success despite a failed Vulkan allocation. Never cache or dispatch that context.
+        if (!memory.accept_context(ctx_, before, destroy_)) return false;
         max_render_ = render;
         max_out_ = out;
         ffxQueryGetProviderVersion pv = {};
@@ -639,7 +653,7 @@ private:
     struct Slot {
         ffxContext ctx = nullptr;
         VkExtent2D render = {}, out = {};
-        uint64_t used = 0;
+        std::chrono::steady_clock::time_point used;
         bool fresh = true;   // no history yet: the first dispatch into a new context must reset
     };
     // Which slot the dispatch is about to use, as an index because slots_ can reallocate. -1 = the single ctx_.
@@ -654,7 +668,7 @@ private:
     Slot* slot_for(VkExtent2D render, VkExtent2D out) {
         for (Slot& s : slots_) {
             if (s.render.width == render.width && s.render.height == render.height && s.out.width == out.width && s.out.height == out.height) {
-                s.used = ++slot_tick_;
+                s.used = std::chrono::steady_clock::now();
                 active_ = &s.ctx;
                 cur_slot_ = static_cast<size_t>(&s - slots_.data());
                 return &s;
@@ -670,11 +684,12 @@ private:
         slots_.push_back(Slot{});
         active_slot_ = &slots_.back();
         cur_slot_ = slots_.size() - 1;
-        active_slot_->used = ++slot_tick_;
+        active_slot_->used = std::chrono::steady_clock::now();
         active_ = &active_slot_->ctx;
         ctx_ = nullptr;   // make() would otherwise destroy the previous slot's context
         if (!make(render, out)) {
             active_ = nullptr;
+            active_slot_ = nullptr;
             if (!slots_.empty()) slots_.pop_back();
             cur_slot_ = static_cast<size_t>(-1);
             return nullptr;
@@ -702,7 +717,6 @@ private:
 
     std::vector<Version> versions_;
     bool versions_asked_ = false;
-    uint64_t slot_tick_ = 0;
     uint32_t seen_gen_ = 0;
     bool follow_size_active_ = false;
     bool depth_inverted_ = true;   // what the contexts were made for
@@ -712,6 +726,19 @@ private:
     std::string version_;
     bool non_linear_ = false;   // HANDOVER 95.9: set from work\fsr_flags.txt when the context is made
     bool failed_ = false;
+
+public:
+    std::function<void()> take_idle_context() {
+        auto ctx = take_idle_ffx(slots_, std::chrono::steady_clock::now());
+        if (!ctx) return {};
+        // Erasing a slot moves its neighbours. slot_for rebinds the selected
+        // context before dispatch, including on a cache hit.
+        cur_slot_ = static_cast<size_t>(-1);
+        active_ = nullptr;
+        active_slot_ = nullptr;
+        NXLOG_I(kTag, "retiring an idle context under memory pressure, %zu cached", slots_.size());
+        return [ctx, destroy = destroy_]() mutable { destroy(&ctx, nullptr); };
+    }
 };
 
 }  // namespace
@@ -739,6 +766,11 @@ std::string temporal_ffx_active_version() {
 }
 
 bool temporal_ffx_available() { return !find_dll().empty(); }
+
+std::function<void()> take_idle_ffx_context() {
+    auto* f = static_cast<Ffx*>(temporal_ffx(nullptr));
+    return f ? f->take_idle_context() : std::function<void()>{};
+}
 
 TemporalBackend* temporal_ffx(void* gfx_device) {
     static Ffx* inst = nullptr;

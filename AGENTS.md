@@ -92,12 +92,3 @@ python tools/ci/check_invariants.py     # no private paths, no game data, ASCII 
 
 If you change a file under `third_party/fefw-recomp/`, add the change to that directory's `MODIFICATIONS.md` —
 GPL-3.0 requires a modification notice.
-
-## Agent instructions
-
-- Read `.opencode/instructions/ARCHITECTURE.md` for the topology, then the matching
-  `.opencode/instructions/{actions,domain,conventions}/` files for the area you touch.
-- `opencode.json` wires every `.opencode/instructions/*.md` file into OpenCode sessions.
-- Record significant decisions as ADRs in `.opencode/instructions/adr/` (incrementing four-digit prefix);
-  update the matching action, domain or convention doc and the canonical `docs/` page in the same change.
-- Do not add docs that only restate this file; keep one source of truth and link to it.

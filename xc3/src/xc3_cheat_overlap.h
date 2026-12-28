@@ -74,6 +74,14 @@ inline const std::vector<Own>& list() {
     constexpr Range kItem{0x32f850, 0x330010};            // an item is given to the player, gold among them
     constexpr Range kGaugeSet{0x1b1760, 0x1b17ec};        // an Art's gauge is set
     static const std::vector<Own> all = {
+        {"early_level_down", {{0xa196f0, 0xa196f8}}, [](const W& w) {
+             return any(w, {"level", "levels"}) && any(w, {"lower", "lowering", "down", "decrease"}); }},
+        {"vault_hero_hp", {{0x27680c, 0x276820}, {0x27689c, 0x2768b0}}, [](const W& w) {
+             return any(w, {"vault"}) && any(w, {"hp", "health"}) && !any(w, {"target", "escort", "protection", "enemy", "enemies"}); }},
+        {"vault_target_hp", {{0x2a3af8, 0x2a3afc}, {0x2a49fc, 0x2a4a00}}, [](const W& w) {
+             return any(w, {"vault"}) && any(w, {"hp", "health"}) && any(w, {"target", "escort", "protection"}); }},
+        {"vault_build_points", {{0x2a2988, 0x2a299c}}, [](const W& w) {
+             return any(w, {"build", "vault"}) && any(w, {"points", "bp"}); }},
         {"reward_exp", {}, [](const W& w) { return names_exp(w, false); }},
         {"reward_class_exp", {}, [](const W& w) { return names_exp(w, true); }},
         {"reward_gold", {kItem, {0x356f10, 0x356fc4}}, [](const W& w) { return any(w, {"gold", "money"}); }},

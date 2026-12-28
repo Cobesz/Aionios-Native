@@ -88,7 +88,9 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Contrast, saturation, black level, gamma (advanced) | `controls.ini` | `[picture] contrast`, `saturation`, `black`, `gamma` | `1`, `1`, `0`, `1` |
 | Console mode, language | `nxrt.ini` | `[am] operation_mode`, `[system] language` | `docked`, `auto` |
 | Menu language | `controls.ini` | `[fps] menu_lang` | `en`; `zh` |
-| Play as heroes | `nxrt.ini` | `[xc3] hero_leader` | `false`. `true`: ZL with L or R also switches to the hero travelling with the party, in the field and in battle. A save made while a hero leads loads anywhere, but on a console or in a version before this setting L and R cannot switch away from the hero: switch back to one of the six before taking a save there. In Future Redeemed it is the seventh member of the party |
+| Remember battle tactics | `nxrt.ini` | `[xc3] remember_tactics` | `off` (default), `session` or `always`. Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place. The stored choices are `last_tactics` and `last_tactics_fr`. Enemy targets are chosen afresh. |
+| Play as heroes | `nxrt.ini` | `[xc3] hero_leader` | `false`. `true`: ZL with L or R also switches to the hero travelling with the party, in the field and in battle. A save made while a hero leads loads anywhere, but on a console or in a version before this setting L and R cannot switch away from the hero: switch back to one of the six before taking a save there. In Future Redeemed it is the seventh member of the party. Switching works immediately. Restart after enabling this in F1 to load ladder and supply drop actions from your own game. Mods that replace a hero's field motions take priority. The Hero battle panel setting controls the left side in combat. |
+| Hero battle panel | `nxrt.ini` | `[xc3] hero_palette` | `tactics` (default) or `interlink`. With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to start or take control of the top, middle or bottom pair when available. Control returns to the hero when the link or the battle ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics. |
 | Steady walking in Heroes' Vault | `nxrt.ini` | `[xc3] vault_steady_walk` | `false`: the game's own way, where your character stops for a moment whenever an auto-attack starts while you move. `true` keeps the speed. Only the character you lead, only while the stick is held; being hit still pushes you back |
 | Chain Attack animations | `nxrt.ini` | `[xc3] chain_attack_speed` | `off`. `2x`, `4x`: the animations of the Arts you pick in a Chain Attack, and of its finisher (an Ouroboros Order's too), run at that speed while you hold X (the button the game shows as X). `skip`: always, at up to 8 times the speed. Nothing is cut, so hits and damage stay the same; choosing orders and Arts stays at normal speed. 2x needs 60 frames a second from your PC, 4x 120 and 8x 240: a slower PC reaches less. Your frame limit does not matter, about 60 of those frames a second are shown |
 | Event Theater in sequence | `nxrt.ini` | `[xc3] theater_sequence` | `off`. `chapter`: after a scene the next one you have unlocked plays, to the end of its chapter; `all`: to the end of the list. Hold X to skip to the next scene. To go back to the list, hold X and then B as well until the picture is black (or B alone as a scene ends) |
@@ -308,11 +310,21 @@ only, not in the launcher, so that a player always meets the question in the gam
 | Chain Attack fill rate | `nxrt.ini` | `[xc3] chain_gauge_fill` | `1`; 1x to 10x |
 | Items picked up | `nxrt.ini` | `[xc3] item_amount` | `1`; 1x to 10x |
 | Pick-up range | `nxrt.ini` | `[xc3] pickup_reach` | `1` (1.8 m); 1x to 100x (180 m) |
+| Lower levels early | `nxrt.ini` | `[xc3] early_level_down` | `false` |
+| Vault hero HP | `nxrt.ini` | `[xc3] vault_hero_hp` | `1`; 1x, 2x, 5x or 10x |
+| Vault protection target HP | `nxrt.ini` | `[xc3] vault_target_hp` | `1`; 1x, 2x, 5x or 10x |
+| Vault Build Points | `nxrt.ini` | `[xc3] vault_build_points` | `1`; 1x, 2x, 5x or 10x |
 | Affinity Points rate | `nxrt.ini` | `[xc3] affinity_points` | `1`; 1x to 10x |
 
 The rates apply to enemies defeated in battle, from the next one on, while the game runs. They do nothing while
 `cheats` is off. **Meal duration** is how long the bonus of a meal lasts; it applies from the next meal, and a meal already
 eaten keeps the time it was given, also after the cheats are switched off.
+
+You can also preset **Lower levels early** and the three **Vault** options in the launcher's Game settings.
+They take effect only after you turn on Cheats in F1. Reopen Level Up at a rest spot to lower levels before
+finishing the story. The game handles the exchange for Bonus EXP. Vault hero and protection target HP apply
+from the next mission. Vault Build Points apply at results and leave the first-clear bonus and cap alone.
+Turning cheats off leaves confirmed level changes and earned points in your save.
 
 The battle cheats cover your whole party, heroes and Ouroboros forms included; enemies are not changed. **No fall damage** lets the party land from any height unhurt;
 falling out of the map still puts you back at the last landmark. **Pick any hero** changes who can be chosen on the main menu's Heroes page, in the main game only. *Heroes met*: everyone who has

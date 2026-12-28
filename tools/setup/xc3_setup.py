@@ -1892,21 +1892,33 @@ def game_env(L, headless=False):
     return env
 
 
-def convert_mods(L, env, log):
+def convert_mods(L, env, log, vault=False):
     """Models that mods bring for the Switch 1 version get this version's shaders before the game starts
     (tools/mods/model_convert.py: beside this file in a release, in tools/mods of a checkout). The runtime reads the
     results in place of the mod's files. Whatever goes wrong here, the game starts."""
     env.pop("NXRT_MODS_CONVERTED", None)
+    env.pop("AIONIOS_HERO_MOTIONS", None)
+    heroes = not vault and env.get("NXRT_XC3_HERO_LEADER", ini_get(L.ini, "xc3", "hero_leader")).lower() in (
+        "true", "1", "on", "yes")
+    mods = L.mods.is_dir() or L.mods_converted.is_dir()
+    if not heroes and not mods:
+        return
     try:
-        if not L.mods.is_dir() and not L.mods_converted.is_dir():
-            return
         import importlib.util
         here = Path(__file__).resolve().parent
         p = next(p for p in (here / "model_convert.py", here.parent / "mods" / "model_convert.py") if p.is_file())
         spec = importlib.util.spec_from_file_location("model_convert", p)
         tool = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(tool)
-        if tool.prepare(L.mods, L.dlc, L.mods_converted, L.ini if L.ini.is_file() else None, PROGRAM_ID, log):
+        if heroes:
+            try:
+                # model_convert puts its own directory first on the embedded interpreter's search path.
+                import hero_motion
+                directory = hero_motion.prepare(tool.Game(L.dlc), L.data / "cache" / "hero-motion", log)
+                env["AIONIOS_HERO_MOTIONS"] = str(directory.resolve())
+            except Exception as exc:
+                log("Play as heroes: extra field actions unavailable (%s)" % exc)
+        if mods and tool.prepare(L.mods, L.dlc, L.mods_converted, L.ini if L.ini.is_file() else None, PROGRAM_ID, log):
             env["NXRT_MODS_CONVERTED"] = str(L.mods_converted)
     except Exception as exc:
         log("mods: Switch 1 models could not be converted (%s: %s)" % (type(exc).__name__, exc))
@@ -2059,7 +2071,7 @@ def play_once(a, seconds):
     if not a.vault:
         combat_environment(L, env)
     configure_ffmpeg(L, env, Reporter(L.logs / "setup.log").log)
-    convert_mods(L, env, Reporter(L.logs / "setup.log").log)
+    convert_mods(L, env, Reporter(L.logs / "setup.log").log, vault=a.vault)
     if not a.no_shaders:
         # A shader the game builds at run time is in no archive, so the runtime meets it untranslated. It runs this
         # command in the background when that happens and links the shader's program as soon as the result is there.

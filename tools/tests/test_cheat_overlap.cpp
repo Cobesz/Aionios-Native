@@ -37,6 +37,15 @@ int main() {
     assert(keys("Fall Damage -1 (No Fall Damage)") == "no_fall_damage");
     assert(keys("Zero falling damage to party") == "no_fall_damage");
     assert(keys("Unlock All Heroes") == "any_hero");
+    assert(keys("Allow level down early") == "early_level_down");
+    assert(keys("Heroes' Vault hero HP 5x") == "vault_hero_hp");
+    assert(keys("Heroes' Vault protection target HP") == "vault_target_hp");
+    assert(keys("Build Points x2") == "vault_build_points");
+    assert(keys("Heroes' Vault enemy HP").empty());
+    assert(at(0xa196f4) == "early_level_down");
+    assert(at(0x2768a8) == "vault_hero_hp");
+    assert(at(0x2a49fc) == "vault_target_hp");
+    assert(at(0x2a2998) == "vault_build_points");
     assert(keys("Any hero in party") == "any_hero");
     assert(keys("Damage x10") == "");
     assert(keys("Max Talent Arts Gauges") == "talent_arts_ready");

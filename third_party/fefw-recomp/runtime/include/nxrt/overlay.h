@@ -7,6 +7,7 @@
 // Changes made in the menu that touch the swapchain or the window (present mode, fullscreen) are applied by apply_pending(),
 // which the frame loop calls before Renderer::begin_frame().
 #pragma once
+#include <atomic>
 #include <functional>
 #include <memory>
 #include <string>
@@ -69,6 +70,9 @@ struct HudCanvas {
                        float rounding, uint32_t tint_rgba = 0xFFFFFFFFu) const;
     void set_ribbon_3d(const Ribbon3DVertex* verts, uint32_t count, const Ribbon3DParams& params) const;
 };
+
+// A game HUD element can coexist with the optional plug-in HUD. Published only while visible.
+inline std::atomic<void (*)(const HudCanvas&, bool zh)> game_hud{nullptr};
 
 // Lightweight game-agnostic searchable destination picker window (toggled by caller, e.g. F4).
 struct PickerItem {

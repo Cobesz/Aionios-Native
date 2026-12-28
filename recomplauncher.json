@@ -2138,9 +2138,171 @@
       "group": "Game"
     },
     {
+      "id": "remember_tactics",
+      "label": "Remember battle tactics",
+      "help": "Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "xc3/remember_tactics": "off"
+          }
+        },
+        {
+          "label": "This session",
+          "set": {
+            "xc3/remember_tactics": "session"
+          }
+        },
+        {
+          "label": "Across sessions",
+          "set": {
+            "xc3/remember_tactics": "always"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/remember_tactics": "off"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "early_level_down",
+      "label": "Lower levels early",
+      "help": "Requires Cheats enabled in F1. Lower levels at a rest spot before clearing the story. Reopen the Level Up menu after changing this. Confirmed level and Bonus EXP changes stay in your save.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "xc3/early_level_down": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "xc3/early_level_down": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/early_level_down": "false"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_hero_hp",
+      "label": "Vault hero HP",
+      "help": "Requires Cheats enabled in F1. Multiplies your heroes' base HP from the start of the next mission.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_hero_hp": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_hero_hp": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_hero_hp": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_hero_hp": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_hero_hp": "1"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_target_hp",
+      "label": "Vault protection target HP",
+      "help": "Requires Cheats enabled in F1. Multiplies the protected target's HP from the start of the next protection mission.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_target_hp": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_target_hp": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_target_hp": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_target_hp": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_target_hp": "1"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_build_points",
+      "label": "Vault Build Points",
+      "help": "Requires Cheats enabled in F1. Multiplies Build Points earned at mission results. The first-clear bonus and the points cap stay the same. Earned points stay in your save.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_build_points": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_build_points": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_build_points": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_build_points": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_build_points": "1"
+      },
+      "group": "Game"
+    },
+    {
       "id": "hero_leader",
       "label": "Play as heroes",
-      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. Applies live in the F1 menu.",
+      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",
       "in": "main",
       "choices": [
         {
@@ -2158,6 +2320,30 @@
       ],
       "defaults": {
         "xc3/hero_leader": "false"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "hero_palette",
+      "label": "Hero battle panel",
+      "help": "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to start or take control of the top, middle or bottom pair when available. Control returns to the hero when the link or the battle ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Tactics",
+          "set": {
+            "xc3/hero_palette": "tactics"
+          }
+        },
+        {
+          "label": "Interlink pairs",
+          "set": {
+            "xc3/hero_palette": "interlink"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/hero_palette": "tactics"
       },
       "group": "Game"
     },

@@ -9,6 +9,8 @@ midhook 71014433a0   # frame gate: v0 = this frame's target time in seconds, bef
 # The same hook keeps the game's own frame rate (u32 at 0x7101b089a0, 30 or 60, read through 0x710143d4e0) equal to
 # the frame rate reached while the gate is lifted, so per-frame animation keeps its speed ([xc3] rate_sync).
 
+midhook 710148d448   # 30 Hz tick countdown only: s0 = elapsed seconds, s1 = maximum step
+
 # The 3D camera's field of view. The game camera keeps its vertical field of view in degrees at +0xb4; 0x7100016xxx
 # copies it (or a blend of it with a second camera) into the render camera's +0x1f8, which the projection
 # (0x7101468980), the culling frustum and about twenty render passes read. xc3_boot.cpp adds [xc3] fov degrees at
@@ -130,3 +132,20 @@ entryhook 7101155cc0   # one shape of the UI is worked out (x0 = its group, x1 +
 entryhook 710072c240   # may this hero not be picked (x0 = world, w1 = character)
 entryhook 7100370c70   # does the story hold the hero's place (x0 = world)
 entryhook 710072bfe0   # the list of the Heroes page (x0 = &world, w3 = with those not met)
+
+# Tactics (xc3_tactics.cpp). The battle update runs on the main thread.
+midhook 71001b61b8     # route a hero's d-pad through the Tactics reader, after the shoulder commands are built
+midhook 71001b744c     # palette chosen (w8), battle x19, leader's fighter x21
+midhook 71001b75f8     # Tactics available, before the game consumes orders
+midhook 71001b77bc     # resulting toggles in w22, before the game clears input
+entryhook 71001b9640   # a battle begins
+entryhook 71001b96a0   # last opportunity to restore the Hero before field controls take over
+midhook 7100256cd0     # inactive Interlink pair x22, requested pilot w0, before the game's eligibility checks
+entryhook 710073d920   # UI sound, identified by the caller in the Tactics palette
+
+# Optional rest spot and Heroes' Vault cheats (xc3_cheats.cpp)
+midhook 7100a196f4     # result of the level-down unlock check in the Bonus EXP menu
+midhook 71002768ac     # both endpoints of the Vault fighter's HP curve have been copied
+midhook 71002a2998     # earned Build Points, before writing the results
+midhook 71002a3af8     # mission type from the stage table
+midhook 71002a49fc     # protection target found, about to read its HP ratio

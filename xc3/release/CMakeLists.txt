@@ -164,6 +164,7 @@ add_library(xc3_rt SHARED
     "${XC3_ROOT}/xc3/src/xc3_cheats.cpp"
     "${XC3_ROOT}/xc3/src/xc3_rewards.cpp"
     "${XC3_ROOT}/xc3/src/xc3_leader.cpp"
+    "${XC3_ROOT}/xc3/src/xc3_tactics.cpp"
     "${XC3_ROOT}/xc3/src/xc3_theater.cpp"
     "${XC3_ROOT}/xc3/src/xc3_film.cpp"
     "${XC3_ROOT}/xc3/src/xc3_chain_speed.cpp"
