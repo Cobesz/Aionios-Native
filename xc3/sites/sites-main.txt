@@ -137,6 +137,8 @@ midhook 71001b744c     # palette chosen (w8), battle x19, leader's fighter x21
 midhook 71001b75f8     # Tactics available, before the game consumes orders
 midhook 71001b77bc     # resulting toggles in w22, before the game clears input
 entryhook 71001b9640   # a battle begins
+entryhook 71001b96a0   # last opportunity to restore the Hero before field controls take over
+midhook 7100256cd0     # inactive Interlink pair x22, requested pilot w0, before the game's eligibility checks
 entryhook 710073d920   # UI sound, identified by the caller in the Tactics palette
 
 # Optional rest spot and Heroes' Vault cheats (xc3_cheats.cpp)

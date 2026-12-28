@@ -22,12 +22,7 @@ std::atomic<bool> g_hero{false};
 std::atomic<uint32_t> g_pairs{0};
 bool g_show_pairs = false;
 int g_pick = -1;
-struct Visit {
-    uint32_t hero = 0;
-    int pair = 0;
-    bool entered = false;
-    unsigned waiting = 0;
-};
+using xc3::tactics::Visit;
 Visit g_visit;
 enum class Mode { Off, Session, Always };
 Mode g_mode = Mode::Off;
@@ -69,7 +64,7 @@ void settings() {
 }
 
 // The three records follow the game's pair order, independent of formation and who is piloting.
-// Only offer a live form when its transition has finished. Never start or extend an Interlink.
+// Only offer a live form when its transition has finished.
 uint32_t pair_status(uint64_t links) {
     uint32_t status = 1u << 24;
     for (unsigned i = 0; i < 3; ++i) {
@@ -82,41 +77,69 @@ uint32_t pair_status(uint64_t links) {
     return status;
 }
 
+// The native selector has just looked for a request for this inactive pair.
+// Prefer its choice. Otherwise use the first available pilot just like the
+// manual Interlink palette. The game's own eligibility and cooldown checks
+// still run before it schedules a transformation.
+int request_link(Ctx* c, uint64_t, void*) {
+    if (!g_visit.hero || g_visit.phase != Visit::Request) return 0;
+    const auto p = c->x[22];
+    const auto links = manager(0x1ace1f8);
+    if (!links || p != links + 0xf0 * g_visit.pair) return 0;
+    g_visit.phase = Visit::Starting;
+    c->x[0] = Visit::pilot(static_cast<uint32_t>(c->x[0]), field(p, 0x94) == 1, field(p, 0xbc) == 1);
+    return 0;
+}
+
 void interlink(Ctx* c, uint64_t b) {
     const auto leader = c->x[21];
     const int pick = g_pick;
     g_pick = -1;
-    if (!leader || !g_show_pairs || (field(b, 0x56b) & 1) || !(field(b, 0x53c) & 1) ||
-        (read<uint64_t>(b + 0x478) & 0x1800)) {
+    if (read<uint64_t>(b + 0x478) & 0x1800) {
         g_visit = {};
         return;
     }
+    if (pick < 0 || g_visit.hero || !leader || !g_show_pairs || !xc3_hero_pairs() ||
+        (field(b, 0x56b) & 1) || !(field(b, 0x53c) & 1) || field(b, 0x538) != 1 ||
+        field(b, 0x558) || field(b, 0x556) || !xc3_hero_fighter(c, leader)) return;
     const auto links = manager(0x1ace1f8);
-    if (!links || field(b, 0x538) != 1 || field(b, 0x558) || field(b, 0x556)) return;
-    const auto id = read<uint32_t>(leader + 0xd0);
-    if (pick >= 0 && !g_visit.hero && xc3_hero_pairs() && xc3_hero_fighter(c, leader)) {
-        const auto p = links + 0xf0 * pick;
-        if (field(p, 0xd4) && !field(p, 0xd7) && xc3_change_leader(c, b, leader, read<uint32_t>(p + 0x20), true)) {
-            g_visit = {id, pick};
-        }
-        return;
-    }
-    if (!g_visit.hero) return;
-    const auto p = links + 0xf0 * g_visit.pair;
-    const auto slot = field(leader, 0x164);
-    if (field(p, 0xd7)) return;
+    if (!links) return;
+    const auto p = links + 0xf0 * pick;
+    if (field(p, 0xd7) || field(p, 0xd2) >= 0xbe || field(p, 0xd3) >= 0xbe) return;
+    Visit visit{read<uint32_t>(leader + 0xd0), pick, Visit::Request, 0, b, field(p, 0xd2), field(p, 0xd3)};
     if (field(p, 0xd4)) {
-        if (read<uint32_t>(p + 0x20) == id) g_visit.entered = true;
-        else if (id != g_visit.hero || g_visit.entered || ++g_visit.waiting >= 30) g_visit = {};
-        return;
+        if (!xc3_change_leader(c, b, leader, read<uint32_t>(p + 0x20), true)) return;
+        visit.phase = Visit::Switching;
     }
-    // On release the game gives control to a pilot before allowing a switch again.
-    // Allow at most a second of battle updates, and only while that pair still leads.
-    if (g_visit.entered && (slot == field(p, 0xd2) || slot == field(p, 0xd3))) {
-        const bool ok = xc3_change_leader(c, b, leader, g_visit.hero, false);
-        if (!ok && ++g_visit.waiting < 30) return;
+    g_visit = visit;
+}
+
+// Orders stop running when a fight ends. Follow this visit from the battle
+// update instead, including the game's handoff from the form to either pilot.
+bool follow_visit(Ctx* c, uint64_t leader) {
+    const auto b = read<uint64_t>(g_base + 0x1b27b68);
+    if (!leader || !g_show_pairs || !b || b != g_visit.battle || (field(b, 0x56b) & 1) ||
+        (read<uint64_t>(b + 0x478) & 0x1800) || g_visit.phase == Visit::Request) return false;
+    const auto links = manager(0x1ace1f8);
+    if (!links) return false;
+    const auto p = links + 0xf0 * g_visit.pair;
+    const auto id = read<uint32_t>(leader + 0xd0);
+    const auto slot = field(leader, 0x164);
+    const auto target = read<uint32_t>(p + 0x20);
+    const bool active = field(p, 0xd4) != 0;
+    const bool locked = field(b, 0x558) || field(b, 0x556);
+    switch (g_visit.next(field(b, 0x53c) & 1, active, field(p, 0xd7), active && target == id,
+                         id == g_visit.hero, slot, locked)) {
+    case Visit::Cancel: return false;
+    case Visit::Wait: return true;
+    case Visit::TakeForm:
+        if (field(b, 0x538) == 1 && xc3_change_leader(c, b, leader, target, true))
+            g_visit.phase = Visit::Switching;
+        return true;
+    case Visit::RestoreHero:
+        return !xc3_change_leader(c, b, leader, g_visit.hero, false);
     }
-    g_visit = {};
+    return false;
 }
 
 // The game only reaches this point when orders are allowed. Restore once, before it applies
@@ -179,19 +202,32 @@ int direction(Ctx* c, uint64_t, void*) {
 
 bool xc3_hero_tactics() { return g_hero.load(std::memory_order_relaxed); }
 uint32_t xc3_hero_pairs() { return g_pairs.load(std::memory_order_relaxed); }
-void xc3_tactics_end_tick(bool weapon_out) {
+void xc3_tactics_end_tick(Ctx* c, uint64_t leader) {
+    if (g_visit.hero && !follow_visit(c, leader)) g_visit = {};
     g_pick = -1;  // never defer a blocked input to another tick
-    if (weapon_out) return;
+    if (leader && (field(leader, 0x187) & 2)) return;
     g_hero.store(false, std::memory_order_relaxed);
     g_pairs.store(0, std::memory_order_relaxed);
 }
 
 void xc3_tactics_install(uint64_t base) {
     g_base = base;
+    nxrt::hook_add_mid(base + 0x256cd0, request_link);
     nxrt::hook_add_mid(base + 0x1b61b8, direction);
     nxrt::hook_add_mid(base + 0x1b744c, palette);
     nxrt::hook_add_mid(base + 0x1b75f8, restore);
     nxrt::hook_add_mid(base + 0x1b77bc, remember);
+    // Return before battle teardown locks leader changes, even if the form is still active.
+    nxrt::hook_add_entry(base + 0x1b96a0, [](Ctx* c, uint64_t, void*) {
+        const auto b = c->x[0];
+        if (!g_visit.hero || g_visit.battle != b || g_visit.phase != Visit::Controlling) return 0;
+        const auto all = read<uint64_t>(g_base + 0x1b27dd0);
+        const auto slot = all ? field(all, 0x677a6) : 0xbe;
+        const auto leader = slot < 0xbe ? read<uint64_t>(all + 0xa0 + 32 * slot) : 0;
+        g_visit.phase = Visit::Returning;
+        if (!follow_visit(c, leader)) g_visit = {};
+        return 0;
+    });
     nxrt::hook_add_entry(base + 0x1b9640, [](Ctx* c, uint64_t, void*) {
         // Enemy-initiated battle. Don't restore twice if we drew first.
         if (!(field(c->x[0], 0x53d) & 1)) g_pending = true;

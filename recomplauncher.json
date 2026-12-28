@@ -2322,7 +2322,7 @@
     {
       "id": "hero_palette",
       "label": "Hero battle panel",
-      "help": "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to control the top, middle or bottom pair while linked. Control returns to the hero when the link ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
+      "help": "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to start or take control of the top, middle or bottom pair when available. Control returns to the hero when the link or the battle ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
       "in": "main",
       "choices": [
         {

@@ -85,10 +85,15 @@ uint8_t* player_pad() {
 }
 
 // The leader's fighter (0x71002185a0) and the bit the battle's update tests itself (0x71001b6094). It stays set in Ouroboros form.
-bool weapon_out() {
+uint64_t current_leader() {
     const uint64_t all = rd<uint64_t>(at(kFighters));
     const uint8_t slot = all ? rd<uint8_t>(all + 0x677a6) : 0xff;
     const uint64_t who = slot <= 0xbd ? rd<uint64_t>(all + 0xa0 + 32ull * slot) : 0;
+    return who;
+}
+
+bool weapon_out() {
+    const auto who = current_leader();
     return who && (rd<uint8_t>(who + 0x187) & 2);
 }
 
@@ -117,7 +122,7 @@ void reader(Ctx* c) {
     enter();
     g_reader[I](c);
     leave();
-    if constexpr (I == 0) xc3_tactics_end_tick(weapon_out());
+    if constexpr (I == 0) xc3_tactics_end_tick(c, current_leader());
 }
 
 // ---- a Chain Attack ---------------------------------------------------------------------------------------------------------------

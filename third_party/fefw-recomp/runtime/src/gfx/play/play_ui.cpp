@@ -2011,8 +2011,8 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
         static constexpr const char* kPanelZh[] = {"战术", "灵衔连结组合"};
         static constexpr const char* kPanelEn[] = {"Tactics", "Interlink pairs"};
         card_ini_choice(p, "hero_palette", "英雄战斗面板", "Hero battle panel",
-                        "操控英雄时选择左侧面板。战术模式无需按住 ZL。灵衔连结模式显示三组等级，按上、下、左分别操控已连结的上、中、下组。连结结束后自动切回英雄，手动切换则取消返回。按住 ZL 可使用战术。追加剧情中只显示战术。",
-                        "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to control the top, middle or bottom pair while linked. Control returns to the hero when the link ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
+                        "操控英雄时选择左侧面板。战术模式无需按住 ZL。灵衔连结模式显示三组等级，按上、下、左分别发动上、中、下组的可用连结并接管操控，也可接管已连结的组合。连结或战斗结束后自动切回英雄，手动切换则取消返回。按住 ZL 可使用战术。追加剧情中只显示战术。",
+                        "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to start or take control of the top, middle or bottom pair when available. Control returns to the hero when the link or the battle ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
                         "xc3", "hero_palette", "tactics", kPanel, kPanelZh, kPanelEn, 2, false);
         card_ini_choice(p, "vault_steady_walk", "英雄宝库中保持移动速度", "Steady walking in Heroes' Vault",
                         "在英雄宝库中，按住方向移动时发动自动攻击，角色会短暂停下再重新加速，游戏本身就是如此。开启后保持速度。实时生效。",
