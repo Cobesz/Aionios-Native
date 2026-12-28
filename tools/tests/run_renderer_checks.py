@@ -48,6 +48,7 @@ def main() -> None:
         run(build("test_cheat_overlap"))
         run(build("test_nav_line"))
         run(build("test_idle_copies"))
+        run(build("test_dmabuf_policy"))
         run(build("test_battle_music"))
         run(build("test_save_date"))
         run(build("test_prompts", "-I", volk, "-I", vendor / "runtime/include"))

@@ -83,6 +83,30 @@ const bool g_hitch_registered = (nxrt::hitch_add_counter("texprep_staged_kb", []
 
 State& S() { return *g_state; }
 
+#ifndef _WIN32
+namespace {
+struct PrepareCall {
+    const Texture* t;
+    const TexCaps* caps;
+    PreparedTexture* out;
+    bool result = false;
+};
+void prepare_call(void* arg) {
+    auto* c = static_cast<PrepareCall*>(arg);
+    c->result = prepare_texture(*c->t, *c->caps, *c->out);
+}
+struct HashCall {
+    const Texture* t;
+    uint64_t* h;
+};
+void hash_call(void* arg) {
+    auto* c = static_cast<HashCall*>(arg);
+    if (c->t->mem) *c->h = hash_bytes(c->t->mem, static_cast<size_t>(c->t->storage_size));
+    else texture_hash_virtual(*c->t, *c->h);
+}
+}  // namespace
+#endif
+
 bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out, bool& crashed) {
 #ifdef _WIN32
     __try {
@@ -92,12 +116,17 @@ bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out
         return false;
     }
 #else
-    (void)crashed;
-    return prepare_texture(t, caps, out);
+    // A page the game unmapped must not take the process down (the same contract as the Windows SEH guard).
+    PrepareCall call{&t, &caps, &out};
+    if (nxrt_fault_catch(prepare_call, &call)) {
+        crashed = true;
+        return false;
+    }
+    return call.result;
 #endif
 }
 
-// Reads the storage under SEH: a page the game unmapped must not take the process down.
+// Reads the storage under SEH/guarded faults: a page the game unmapped must not take the process down.
 bool hash_guarded(const Texture& t, uint64_t& h) {
 #ifdef _WIN32
     __try {
@@ -110,11 +139,8 @@ bool hash_guarded(const Texture& t, uint64_t& h) {
         return false;
     }
 #else
-    if (t.mem) {
-        h = hash_bytes(t.mem, static_cast<size_t>(t.storage_size));
-        return true;
-    }
-    return texture_hash_virtual(t, h);
+    HashCall call{&t, &h};
+    return nxrt_fault_catch(hash_call, &call) == 0;
 #endif
 }
 

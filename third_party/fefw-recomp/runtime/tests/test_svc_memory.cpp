@@ -11,9 +11,11 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 #ifndef _WIN32
 #include <cstdio>
@@ -760,6 +762,112 @@ NXTEST(vamm_dmabuf_write_protection_tracks_writes) {
     ww::region_destroy(r);
     ww::set_capture_owns_vamm(false);
     CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+// Binding/unbinding replaces the guest mapping while other guest threads may write to the pool. Every store must
+// survive the transition (the transition guard parks write faults until the new mapping is fully in place).
+NXTEST(dmabuf_bind_unbind_does_not_lose_concurrent_writes) {
+    setup();
+    const uint64_t size = 2 * kMiB;
+    const uint64_t addr = mem::kAliasBase + 0x200000;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK(fd >= 0);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    const size_t npages = static_cast<size_t>(size / kPg);
+    std::vector<uint32_t> expected(npages, 0);
+    std::atomic<bool> stop{false};
+    std::thread writer([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            for (size_t p = 0; p < npages; ++p) {
+                const uint32_t v = expected[p] + 1;
+                *reinterpret_cast<volatile uint32_t*>(addr + p * kPg) = v;
+                expected[p] = v;
+            }
+        }
+    });
+    bool transition_failed = false;
+    for (int i = 0; i < 40; ++i) {
+        if (!mem::host_dmabuf_bind(addr, size, fd) || !mem::host_dmabuf_unbind(addr, size)) {
+            transition_failed = true;
+            break;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    writer.join();
+    CHECK(!transition_failed);
+    // The loop uses an even number of successful transitions, so the range is anonymous again here.
+    CHECK(!mem::host_dmabuf_covers(addr, size));
+    size_t lost = 0;
+    for (size_t p = 0; p < npages; ++p)
+        if (*reinterpret_cast<volatile uint32_t*>(addr + p * kPg) != expected[p]) ++lost;
+    CHECK_EQ(lost, 0u);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+NXTEST(dmabuf_bind_and_unbind_preserve_page_protections) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x340000;
+    const uint64_t size = 2 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    *word_at(addr) = 0x1357u;
+    *word_at(addr + kPg) = 0x2468u;
+    DWORD old = 0;
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + kPg), kPg, PAGE_READONLY, &old));
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    MEMORY_BASIC_INFORMATION mbi{};
+    CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + kPg), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.Protect, static_cast<DWORD>(PAGE_READONLY));
+    CHECK_EQ(*word_at(addr), 0x1357u);
+    CHECK_EQ(*word_at(addr + kPg), 0x2468u);
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + kPg), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.Protect, static_cast<DWORD>(PAGE_READONLY));
+    CHECK_EQ(*word_at(addr), 0x1357u);
+    CHECK_EQ(*word_at(addr + kPg), 0x2468u);
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + kPg), kPg, PAGE_READWRITE, &old));
+    *word_at(addr + kPg) = 0x9ABCu;
+    CHECK_EQ(*word_at(addr + kPg), 0x9ABCu);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+NXTEST(dmabuf_bind_rejects_invalid_inputs_and_keeps_old_mapping) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x300000;
+    const uint64_t size = 2 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    *word_at(addr) = 0xAA55u;
+    *word_at(addr + kPg) = 0x55AAu;
+    CHECK(!mem::host_dmabuf_bind(addr, size, -1));
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    CHECK(!mem::host_dmabuf_bind(addr, size, fd));            // overlapping bind refused, existing mapping kept
+    CHECK(!mem::host_dmabuf_unbind(addr, size * 2));          // wrong size refused
+    CHECK(mem::host_dmabuf_covers(addr, size));
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK(!mem::host_dmabuf_covers(addr, size));
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
     CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
     std::fclose(tf);
     teardown();

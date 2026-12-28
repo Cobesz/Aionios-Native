@@ -139,33 +139,62 @@ uint64_t import_stride() {
 uint64_t import_overlap() { return import_stride() / 4; }
 
 #ifndef _WIN32
-bool dmabuf_import_available(const gfx::Device& dev) {
-    // AMD/RADV is where userptr BOs go through the amdgpu HMM re-pin path this replaces; other Linux drivers keep
-    // the VK_EXT_external_memory_host import they already had.
-    return dev.features().external_memory_dmabuf && dev.properties().vendorID == 0x1002;
+VkBufferUsageFlags pool_buffer_usage(const gfx::Device& dev) {
+    return VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
+           VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
+           VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
+           (dev.features().transform_feedback ? (VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
+                                                 VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
 }
+
+struct DmabufImportSupport {
+    bool available = false;
+    bool dedicated_only = false;
+};
+
+// Ask Vulkan for the exact buffer usage/handle type the pool imports use, instead of inferring dma-buf support from
+// the vendor ID: some AMD/Mesa combinations lack export or need a dedicated allocation, and other drivers may support it.
+DmabufImportSupport dmabuf_support(const gfx::Device& dev) {
+    DmabufImportSupport out;
+    if (!dev.features().external_memory_dmabuf) return out;
+    VkPhysicalDeviceExternalBufferInfo info = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_BUFFER_INFO};
+    info.usage = pool_buffer_usage(dev);
+    info.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    VkExternalBufferProperties props = {VK_STRUCTURE_TYPE_EXTERNAL_BUFFER_PROPERTIES};
+    vkGetPhysicalDeviceExternalBufferProperties(dev.physical(), &info, &props);
+    const VkExternalMemoryProperties& p = props.externalMemoryProperties;
+    const DmabufExportSupport policy = dmabuf_export_support(
+        (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT) != 0,
+        (p.externalMemoryFeatures & VK_EXTERNAL_MEMORY_FEATURE_DEDICATED_ONLY_BIT) != 0,
+        (p.compatibleHandleTypes & VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT) != 0);
+    out.available = policy.supported;
+    out.dedicated_only = policy.dedicated_only;
+    return out;
+}
+
+bool dmabuf_import_available(const gfx::Device& dev) { return dmabuf_support(dev).available; }
+
+enum class DmabufImportResult { Fallback, Imported, Failed };
+
 // A pool chunk backed by a Vulkan host-visible GTT allocation exported as a dma-buf, with the guest pages of the
 // chunk remapped onto that BO (mem::host_dmabuf_bind). amdgpu's submission path walks every page of every userptr
 // BO in the command buffer's BO list and re-pins it through HMM (about 8 us per MiB per submission); a native BO
-// is validated once and submitted in linear time. Returns false (leaving c clean) when this device cannot export
-// dma-bufs or the guest range cannot be remapped, so the caller falls back to VK_EXT_external_memory_host.
-bool dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_t size) {
-    if (!dmabuf_import_available(dev)) return false;
+// is validated once and submitted in linear time. Fallback (leaving c clean) when this device/usages cannot export
+// dma-bufs or the guest range cannot be remapped, so the caller uses VK_EXT_external_memory_host.
+DmabufImportResult dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_t size) {
+    const DmabufImportSupport support = dmabuf_support(dev);
+    if (!support.available) return DmabufImportResult::Fallback;
     PFN_vkGetMemoryFdKHR get_fd = reinterpret_cast<PFN_vkGetMemoryFdKHR>(vkGetDeviceProcAddr(dev.device(), "vkGetMemoryFdKHR"));
-    if (!get_fd) return false;
+    if (!get_fd) return DmabufImportResult::Fallback;
 
     VkExternalMemoryBufferCreateInfo ebi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
     ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
     VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ebi};
     bci.size = size;
-    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
-                (dev.features().transform_feedback ? (VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
-                                                      VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
+    bci.usage = pool_buffer_usage(dev);
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VkBuffer buffer = VK_NULL_HANDLE;
-    if (vkCreateBuffer(dev.device(), &bci, nullptr, &buffer) != VK_SUCCESS) return false;
+    if (vkCreateBuffer(dev.device(), &bci, nullptr, &buffer) != VK_SUCCESS) return DmabufImportResult::Fallback;
     VkMemoryRequirements req = {};
     vkGetBufferMemoryRequirements(dev.device(), buffer, &req);
 
@@ -192,10 +221,13 @@ bool dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_
     if (ty == UINT32_MAX) ty = pick_type(kHost, false);
     if (ty == UINT32_MAX) {
         vkDestroyBuffer(dev.device(), buffer, nullptr);
-        return false;
+        return DmabufImportResult::Fallback;
     }
+    VkMemoryDedicatedAllocateInfo dedicated = {VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
+    dedicated.buffer = buffer;
     VkExportMemoryAllocateInfo exai = {VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
     exai.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_DMA_BUF_BIT_EXT;
+    exai.pNext = support.dedicated_only ? &dedicated : nullptr;
     VkMemoryAllocateInfo mai = {VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, &exai};
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = ty;
@@ -203,7 +235,7 @@ bool dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_
     VkResult r = vkAllocateMemory(dev.device(), &mai, nullptr, &mem);
     if (r != VK_SUCCESS) {
         vkDestroyBuffer(dev.device(), buffer, nullptr);
-        return false;
+        return DmabufImportResult::Fallback;
     }
     VkMemoryGetFdInfoKHR gfi = {VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
     gfi.memory = mem;
@@ -214,21 +246,27 @@ bool dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_
         if (fd >= 0) ::close(fd);
         vkFreeMemory(dev.device(), mem, nullptr);
         vkDestroyBuffer(dev.device(), buffer, nullptr);
-        return false;
+        return DmabufImportResult::Fallback;
     }
     const bool bound = mem::host_dmabuf_bind(start, size, fd);
     ::close(fd);
     if (!bound) {
         vkFreeMemory(dev.device(), mem, nullptr);
         vkDestroyBuffer(dev.device(), buffer, nullptr);
-        return false;
+        return DmabufImportResult::Fallback;   // bind failed before replacing the guest pages (or rolled back)
     }
     r = vkBindBufferMemory(dev.device(), buffer, mem, 0);
     if (r != VK_SUCCESS) {
-        mem::host_dmabuf_unbind(start, size);
-        vkFreeMemory(dev.device(), mem, nullptr);
-        vkDestroyBuffer(dev.device(), buffer, nullptr);
-        return false;
+        if (mem::host_dmabuf_unbind(start, size)) {
+            vkFreeMemory(dev.device(), mem, nullptr);
+            vkDestroyBuffer(dev.device(), buffer, nullptr);
+            return DmabufImportResult::Fallback;
+        }
+        // The guest pages are still mapped onto this BO: freeing it would leave dangling mappings. Keep the
+        // handles alive (a leaked allocation only on a failed mprotect/mremap) and stop importing this chunk.
+        NXLOG_E(kTag, "pool chunk at 0x%llx: vkBindBufferMemory failed (%d) and the dma-buf guest mapping could not be restored; keeping the BO alive",
+                static_cast<unsigned long long>(start), static_cast<int>(r));
+        return DmabufImportResult::Failed;
     }
     c.mem = mem;
     c.buffer = buffer;
@@ -237,7 +275,7 @@ bool dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t start, uint64_
     c.size = size;
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true)) NXLOG_I(kTag, "pool imports use native dma-buf BOs (no userptr revalidation per submit)");
-    return true;
+    return DmabufImportResult::Imported;
 }
 #endif
 
@@ -252,16 +290,24 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     const uint64_t start = reinterpret_cast<uint64_t>(g->base) + off;
 
 #ifndef _WIN32
-    // Linux/RADV: use a native dma-buf BO when the range is a private reservation (all XC3 pools: MapPhysicalMemory
-    // pages in the alias window). Pools imported through a heap private view keep the host-pointer path below.
-    if (!g->viewed && dmabuf_import_chunk(dev, c, start, size)) {
-        vk_gauge_memory_allocs().add(1);
-        vk_gauge_memory_bytes().add(static_cast<int64_t>(size));
-        vk_gauge_buffers().add(1);
-        counters().pools_imported.fetch_add(1);
-        NXLOG_D(kTag, "pool %p %s %zu of %zu imported through dma-buf at 0x%llx, 0x%llx bytes", static_cast<void*>(g->base), what, index, count,
-                static_cast<unsigned long long>(start), static_cast<unsigned long long>(size));
-        return true;
+    // Linux: use a native dma-buf BO when the exact buffer usage/handle query supports exporting and the range is a
+    // private reservation (all XC3 pools: MapPhysicalMemory pages in the alias window). Pools imported through a heap
+    // private view keep the host-pointer path below.
+    if (!g->viewed) {
+        const DmabufImportResult dm = dmabuf_import_chunk(dev, c, start, size);
+        if (dm == DmabufImportResult::Imported) {
+            vk_gauge_memory_allocs().add(1);
+            vk_gauge_memory_bytes().add(static_cast<int64_t>(size));
+            vk_gauge_buffers().add(1);
+            counters().pools_imported.fetch_add(1);
+            NXLOG_D(kTag, "pool %p %s %zu of %zu imported through dma-buf at 0x%llx, 0x%llx bytes", static_cast<void*>(g->base), what, index, count,
+                    static_cast<unsigned long long>(start), static_cast<unsigned long long>(size));
+            return true;
+        }
+        if (dm == DmabufImportResult::Failed) {
+            c.failed = true;
+            return false;
+        }
     }
 #endif
 
@@ -356,7 +402,14 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
 
 void destroy_chunk(PoolChunk& c) {
     gfx::Device& dev = device();
-    if (c.dmabuf) mem::host_dmabuf_unbind(c.host_addr, c.size);   // restore anonymous guest pages while the BO is alive
+    if (c.dmabuf && !mem::host_dmabuf_unbind(c.host_addr, c.size)) {
+        // The guest pages are still mapped onto this BO. Freeing it would leave dangling mappings; leak the BO
+        // (and its buffer) instead of releasing GPU memory under a live guest mapping.
+        NXLOG_E(kTag, "pool chunk at 0x%llx: could not restore guest pages from dma-buf; keeping BO %p alive",
+                static_cast<unsigned long long>(c.host_addr), reinterpret_cast<void*>(c.mem));
+        c = PoolChunk{};
+        return;
+    }
     if (c.buffer) buffer_views_forget(c.buffer);
     if (c.buffer) { vkDestroyBuffer(dev.device(), c.buffer, nullptr); vk_gauge_buffers().sub(1); }
     if (c.mem) {

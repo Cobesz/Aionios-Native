@@ -1,8 +1,7 @@
 # Linux port — implementation and plan
 
 This page records the native Linux x86-64 build of Aionios Native and its portable AppImage (launcher, setup
-engine, runtime, shader tools). The decision record is
-[ADR 0002](../.opencode/instructions/adr/0002-linux-native-target-and-appimage.md). The port builds from the same
+engine, runtime, shader tools). The port builds from the same
 sources as Windows, keeps the Windows path behind `#ifdef _WIN32`/`WIN32` guards, and ships no game data.
 The status, verified results and remaining gaps are in [Implementation status](#implementation-status) below;
 the rest of the page is the design and the phase plan that was followed.
@@ -79,9 +78,17 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   `-EFAULT` -> `VK_ERROR_DEVICE_LOST`). A host-visible cached-coherent GTT `VkDeviceMemory` is now exported as a
   dma-buf and mapped over the guest VAMM pages; `VirtualFree(MEM_DECOMMIT)`/`VirtualAlloc(MEM_COMMIT)` keep the
   same BO pages. The opening cutscene then runs at a locked 60.0 fps (was 24 fps; render submit 0.2-0.6 ms). The
-  native path applies to AMD (0x1002) when `VK_KHR_external_memory_fd` and `VK_EXT_external_memory_dma_buf` are
-  offered; other drivers fall back to the host-pointer import. `test_svc_memory.map_physical_memory_dmabuf_backed`
-  covers bind/decommit/remap/unbind.
+  native path asks `vkGetPhysicalDeviceExternalBufferProperties` for the exact pool buffer usage and dma-buf handle
+  type (checking export support and `DEDICATED_ONLY_BIT`, and chaining `VkMemoryDedicatedAllocateInfo` when required)
+  rather than keying on the vendor ID; any unsupported driver, GPU or Mesa version falls back to the host-pointer
+  import. Mapping replacement protects writable guest pages and parks write faults in the signal handler until the
+  new mapping and its permissions are complete, so concurrent CPU writes or background pool prefetches cannot lose a
+  store; mprotect/remap failures restore the old mapping before the dma-buf BO is freed, and chunk destruction keeps
+  a BO alive rather than freeing it under a still-live guest mapping. `test_svc_memory.map_physical_memory_dmabuf_backed`,
+  `dmabuf_bind_unbind_does_not_lose_concurrent_writes` and `dmabuf_bind_rejects_invalid_inputs_and_keeps_old_mapping`
+  cover bind/decommit/remap/unbind, the concurrent-write transition and failure paths. Background texture preparation
+  and storage hashing now use the Linux fault guard (`nxrt_fault_catch`) like the Windows SEH path, so a texture page
+  the game unmaps or decommits while a background job reads it skips that job instead of crashing.
 - VAMM pool mirrors on Linux use **page-protection write tracking on dma-buf-backed pages**. The guest CPU mapping is
   now separate from the GPU's BO, so making written pages read-only with `mprotect` is safe and the GPU is unaffected;
   `write_watch.cpp` tracks CPU writes through the existing SIGSEGV handler, keeps a sparse written-word bitmap, and
@@ -389,7 +396,6 @@ usr/share/applications/aionios.desktop, usr/share/icons/...
 - The user's dump path is never written into tracked files, scripts or logs committed to the repository.
 - When the port lands, update [BUILD.md](BUILD.md), [ENVIRONMENT.md](ENVIRONMENT.md),
   [QUICKSTART.md](QUICKSTART.md), [SETTINGS.md](SETTINGS.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md),
-  `README.md`, [tools/setup/README.md](../tools/setup/README.md) and the matching
-  `.opencode/instructions/` pages, and mark the ADR's status accordingly.
+  `README.md` and [tools/setup/README.md](../tools/setup/README.md), and update the implementation status above.
 - Invariants stay enforced by `python tools/ci/check_invariants.py` and `python tools/ci/check_links.py`, with
   `check_package_private.py` run over the AppImage payload.

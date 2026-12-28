@@ -53,6 +53,7 @@ class RecompLauncherManifestTests(unittest.TestCase):
         for name in ("self_update.py", "ffmpeg_cache.py", "pipeline_seed.py", "pipelines.seed"):
             self.assertIn('"%s"' % name, src)
         self.assertIn('"xc3_boot.res"', src)
+        self.assertIn('"hero_motion.py"', src)
         app_run = (ROOT / "tools" / "build" / "linux" / "AppRun").read_text(encoding="utf-8")
         self.assertIn("fsr", app_run)
 

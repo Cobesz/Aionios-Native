@@ -267,7 +267,7 @@ def main(argv=None):
     eng = root / "engine"
     for f in ("xc3_setup.py", "self_update.py", "ffmpeg_cache.py", "pipeline_seed.py", "pipelines.seed"):
         shutil.copy2(REPO / "tools" / "setup" / f, eng / f)
-    for f in ("exefs_patch.py", "model_convert.py", "arh_index.py"):
+    for f in ("exefs_patch.py", "model_convert.py", "hero_motion.py", "arh_index.py"):
         p = REPO / "tools" / "mods" / f
         if p.is_file():
             shutil.copy2(p, eng / f)

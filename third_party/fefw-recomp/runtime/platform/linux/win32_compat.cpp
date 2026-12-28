@@ -484,13 +484,126 @@ bool dmabuf_overlaps_locked(uint64_t b, uint64_t e) {
     return it != g_dmabuf_ranges.end() && it->first < e;
 }
 
-bool dmabuf_apply_perms_locked(uint64_t base, uint64_t size) {
-    for (uint64_t pos = base, end = base + size; pos < end;) {
-        const uint64_t page = pos & ~uint64_t{0xFFF};
+// A transition that replaces the guest mapping of a dma-buf range is serialized by g_mem_mu, but ordinary guest CPU
+// writes do not take that lock. While a transition is active the range's writable pages are made read-only first;
+// a write fault on any address in the active range parks in the signal handler until the new mapping and its final
+// permissions are in place, then retries the instruction against the new mapping. That closes the copy/MAP_FIXED
+// window in which a concurrent guest write could otherwise be lost (background pool imports race with the game's CPU
+// writes as well as render-thread imports).
+std::atomic<uint64_t> g_dmabuf_transition_lo{0};
+std::atomic<uint64_t> g_dmabuf_transition_hi{0};
+std::atomic<uint32_t> g_dmabuf_transition_gen{0};
+// Recent transition ranges (ring, single writer under g_mem_mu): a signal handler can run just after the transition
+// cleared the active flag. A fault from that window is retried when the page's current VMA permissions allow it.
+constexpr int kDmabufRecent = 8;
+std::atomic<uint64_t> g_dmabuf_recent_lo[kDmabufRecent];
+std::atomic<uint64_t> g_dmabuf_recent_hi[kDmabufRecent];
+std::atomic<uint32_t> g_dmabuf_recent_next{0};
+std::atomic<uint64_t> g_dmabuf_ref_cache_lo{0};
+std::atomic<uint64_t> g_dmabuf_ref_cache_hi{0};
+
+void dmabuf_transition_begin(uint64_t base, uint64_t size) {
+    g_dmabuf_transition_lo.store(base, std::memory_order_relaxed);
+    g_dmabuf_transition_hi.store(base + size, std::memory_order_release);
+    const uint32_t i = g_dmabuf_recent_next.fetch_add(1, std::memory_order_relaxed) % kDmabufRecent;
+    g_dmabuf_recent_lo[i].store(base, std::memory_order_relaxed);
+    g_dmabuf_recent_hi[i].store(base + size, std::memory_order_release);
+}
+
+void dmabuf_transition_end() {
+    g_dmabuf_transition_hi.store(0, std::memory_order_release);
+    g_dmabuf_transition_gen.fetch_add(1, std::memory_order_acq_rel);
+    ::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_dmabuf_transition_gen), FUTEX_WAKE_PRIVATE, INT_MAX, nullptr, nullptr, 0);
+}
+
+// Called from fault_signal_handler before any vectored handler: wait until the active mapping replacement is finished.
+// Returns true when addr was inside an active transition range (the caller retries the faulting instruction).
+bool dmabuf_transition_wait(uint64_t addr) {
+    uint64_t hi = g_dmabuf_transition_hi.load(std::memory_order_acquire);
+    if (!hi) return false;
+    const uint64_t lo = g_dmabuf_transition_lo.load(std::memory_order_relaxed);
+    if (addr < lo || addr >= hi) return false;
+    while (g_dmabuf_transition_hi.load(std::memory_order_acquire) != 0) {
+        const uint32_t gen = g_dmabuf_transition_gen.load(std::memory_order_acquire);
+        if (g_dmabuf_transition_hi.load(std::memory_order_acquire) == 0) break;
+        ::syscall(SYS_futex, reinterpret_cast<uint32_t*>(&g_dmabuf_transition_gen), FUTEX_WAIT_PRIVATE, gen, nullptr, nullptr, nullptr);
+    }
+    return true;   // the retry runs against the new mapping
+}
+
+bool dmabuf_recent_has(uint64_t addr) {
+    for (int i = 0; i < kDmabufRecent; ++i) {
+        const uint64_t hi = g_dmabuf_recent_hi[i].load(std::memory_order_acquire);
+        if (hi && addr >= g_dmabuf_recent_lo[i].load(std::memory_order_relaxed) && addr < hi) return true;
+    }
+    return false;
+}
+
+// Slow, async-signal-safe check used only for an unhandled fault in a recently transitioned dma-buf range: read the
+// current perms for the faulting page straight from /proc/self/maps. True when the access may now succeed (a stale
+// fault from a mapping transition lets the instruction retry), false when it is genuinely still inaccessible.
+bool dmabuf_page_accessible_now(uint64_t addr, bool write) {
+    const int fd = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, "/proc/self/maps", O_RDONLY | O_CLOEXEC, 0));
+    if (fd < 0) return false;
+    char buf[4096];
+    char line[512];
+    size_t line_len = 0;
+    bool found = false, allowed = false;
+    for (;;) {
+        const ssize_t n = static_cast<ssize_t>(::syscall(SYS_read, fd, buf, sizeof buf));
+        if (n <= 0) break;
+        for (ssize_t i = 0; i < n && !found; ++i) {
+            const char c = buf[i];
+            if (c == '\n') {
+                if (line_len) {
+                    line[line_len < sizeof line ? line_len : sizeof line - 1] = '\0';
+                    const char* p = line;
+                    uint64_t s = 0, e = 0;
+                    bool any = false;
+                    while (*p) {
+                        const int h = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10 : -1;
+                        if (h < 0) break;
+                        s = (s << 4) | static_cast<uint64_t>(h);
+                        any = true;
+                        ++p;
+                    }
+                    if (any && *p == '-') {
+                        ++p;
+                        any = false;
+                        while (*p) {
+                            const int h = *p >= '0' && *p <= '9' ? *p - '0' : *p >= 'a' && *p <= 'f' ? *p - 'a' + 10 : -1;
+                            if (h < 0) break;
+                            e = (e << 4) | static_cast<uint64_t>(h);
+                            any = true;
+                            ++p;
+                        }
+                        if (any && *p == ' ' && p[1] == 'r') {
+                            p += 1;
+                            if (addr >= s && addr < e) {
+                                found = true;
+                                allowed = (p[0] == 'r') && (!write || p[1] == 'w');
+                            }
+                        }
+                    }
+                }
+                line_len = 0;
+            } else if (line_len < sizeof line - 1) {
+                line[line_len++] = c;
+            }
+        }
+        if (found) break;
+    }
+    ::syscall(SYS_close, fd);
+    return found && allowed;
+}
+
+bool dmabuf_apply_perms_to_locked(uint64_t map_base, uint64_t table_base, uint64_t size) {
+    for (uint64_t pos = 0; pos < size;) {
+        const uint64_t a = table_base + pos;
         int prot = PROT_NONE;
-        uint64_t next = end;
-        if (MemRegion* r = find_region_locked(pos)) {
-            const size_t p = static_cast<size_t>((page - r->base) / 4096);
+        uint64_t next = size;
+        if (MemRegion* r = find_region_locked(a)) {
+            const size_t p = static_cast<size_t>((a - r->base) / 4096);
             const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
             prot = pr ? posix_from_prot(pr) : PROT_NONE;
             size_t q = p + 1;
@@ -500,10 +613,40 @@ bool dmabuf_apply_perms_locked(uint64_t base, uint64_t size) {
                 if (prot2 != prot) break;
                 ++q;
             }
-            next = std::min(end, r->base + static_cast<uint64_t>(q) * 4096);
+            const uint64_t end_addr = r->base + static_cast<uint64_t>(q) * 4096;
+            if (end_addr > table_base) next = std::min(size, end_addr - table_base);
         }
-        if (::mprotect(reinterpret_cast<void*>(pos), next - pos, prot) != 0) return false;
+        if (::mprotect(reinterpret_cast<void*>(map_base + pos), next - pos, prot) != 0) return false;
         pos = next;
+    }
+    return true;
+}
+
+bool dmabuf_apply_perms_locked(uint64_t base, uint64_t size) { return dmabuf_apply_perms_to_locked(base, base, size); }
+
+// Take write permission away from the range's writable pages before copying; a guest store from another thread then
+// faults and waits in dmabuf_transition_wait until the replacement mapping is complete and final perms are restored.
+bool dmabuf_stop_writes_locked(uint64_t base, uint64_t size) {
+    for (uint64_t pos = 0; pos < size;) {
+        const uint64_t a = base + pos;
+        MemRegion* r = find_region_locked(a);
+        if (!r) return false;
+        const size_t p = static_cast<size_t>((a - r->base) / 4096);
+        const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
+        const int prot = pr ? posix_from_prot(pr) : 0;
+        size_t q = p + 1;
+        while (q < r->prot.size()) {
+            const uint8_t pr2 = r->prot[q];
+            const int prot2 = pr2 ? posix_from_prot(pr2) : 0;
+            if (prot2 != prot) break;
+            ++q;
+        }
+        const uint64_t end_addr = r->base + static_cast<uint64_t>(q) * 4096;
+        const uint64_t len = std::min(end_addr, base + size) - a;
+        if (prot & PROT_WRITE) {
+            if (::mprotect(reinterpret_cast<void*>(a), len, (prot & ~PROT_WRITE) | PROT_READ) != 0) return false;
+        }
+        pos = a + len - base;
     }
     return true;
 }
@@ -521,26 +664,57 @@ bool dmabuf_bind_locked(uint64_t base, uint64_t size, int fd) {
     }
     void* tmp = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (tmp == MAP_FAILED) return false;
-    for (uint64_t a = base; a < end; a += 4096) {
-        MemRegion* r = find_region_locked(a);
-        const size_t p = static_cast<size_t>((a - r->base) / 4096);
-        const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
-        if (pr && (posix_from_prot(pr) & PROT_READ))
-            std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
-        else
-            std::memset(static_cast<uint8_t*>(tmp) + (a - base), 0, 4096);
+    dmabuf_transition_begin(base, size);
+    bool ok = false;
+    bool stopped = dmabuf_stop_writes_locked(base, size);
+    if (stopped) {
+        for (uint64_t a = base; a < end; a += 4096) {
+            MemRegion* r = find_region_locked(a);
+            const size_t p = r ? static_cast<size_t>((a - r->base) / 4096) : 0;
+            const uint8_t pr = r && p < r->prot.size() ? r->prot[p] : 0;
+            if (pr && (posix_from_prot(pr) & PROT_READ))
+                std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
+            else
+                std::memset(static_cast<uint8_t*>(tmp) + (a - base), 0, 4096);
+        }
+        // Map the dma-buf writable like the original path: mapping it PROT_NONE and mprotecting it up later left
+        // pages unreadable on amdgpu. The old pages are read-only while copying and write faults park until the
+        // final per-page protections are applied below.
+        void* got = ::mmap(reinterpret_cast<void*>(base), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
+        if (got == reinterpret_cast<void*>(base)) {
+            if (dmabuf_apply_perms_locked(base, size)) {
+                g_dmabuf_ranges[base] = size;
+                ok = true;
+            } else {
+                // mprotect failed after the mapping was replaced: rebuild the old anonymous mapping from the copy
+                // before returning, so the caller may safely free the dma-buf BO.
+                bool restored = false;
+                void* rb = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+                if (rb != MAP_FAILED) {
+                    std::memcpy(rb, tmp, size);
+                    if (!dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(rb), base, size))
+                        ::mprotect(rb, size, PROT_READ | PROT_WRITE);
+                    void* moved = ::mremap(rb, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(base));
+                    if (moved == reinterpret_cast<void*>(base)) restored = true;
+                    else if (moved != MAP_FAILED) ::munmap(moved, size);
+                }
+                if (!restored) {
+                    // Cannot safely leave the BO unmapped or free it: keep the dma-buf mapping recorded and report
+                    // the bind as usable rather than creating a dangling guest mapping.
+                    g_dmabuf_ranges[base] = size;
+                    ok = true;
+                }
+            }
+        } else if (got != MAP_FAILED) {
+            ::munmap(got, size);
+        }
+        if (!ok) dmabuf_apply_perms_locked(base, size);   // old mapping (or restored anonymous pages) keeps its perms
+    } else {
+        dmabuf_apply_perms_locked(base, size);
     }
-    void* got = ::mmap(reinterpret_cast<void*>(base), size, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_FIXED, fd, 0);
     ::munmap(tmp, size);
-    if (got != reinterpret_cast<void*>(base)) {
-        if (got != MAP_FAILED) ::munmap(got, size);
-        return false;
-    }
-    // Same address range, still registered: VirtualQuery reads r->prot, and no protection change invalidates the
-    // /proc/self/maps cache here.
-    g_dmabuf_ranges[base] = size;
-    dmabuf_apply_perms_locked(base, end - base);
-    return true;
+    dmabuf_transition_end();
+    return ok;
 }
 
 bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
@@ -548,32 +722,37 @@ bool dmabuf_unbind_locked(uint64_t base, uint64_t size) {
     if (it == g_dmabuf_ranges.end() || it->second != size) return false;
     void* tmp = ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (tmp == MAP_FAILED) return false;
-    for (uint64_t a = base; a < base + size; a += 4096) {
-        MemRegion* r = find_region_locked(a);
-        if (!r) continue;
-        const size_t p = static_cast<size_t>((a - r->base) / 4096);
-        const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
-        if (pr && (posix_from_prot(pr) & PROT_READ))
-            std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
+    dmabuf_transition_begin(base, size);
+    bool ok = false;
+    bool tmp_owned = true;
+    bool stopped = dmabuf_stop_writes_locked(base, size);
+    if (stopped) {
+        for (uint64_t a = base; a < base + size; a += 4096) {
+            MemRegion* r = find_region_locked(a);
+            if (!r) continue;
+            const size_t p = static_cast<size_t>((a - r->base) / 4096);
+            const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
+            if (pr && (posix_from_prot(pr) & PROT_READ))
+                std::memcpy(static_cast<uint8_t*>(tmp) + (a - base), reinterpret_cast<const void*>(a), 4096);
+        }
+        if (dmabuf_apply_perms_to_locked(reinterpret_cast<uint64_t>(tmp), base, size)) {
+            void* got = ::mremap(tmp, size, size, MREMAP_MAYMOVE | MREMAP_FIXED, reinterpret_cast<void*>(base));
+            if (got == reinterpret_cast<void*>(base)) {
+                tmp_owned = false;
+                g_dmabuf_ranges.erase(it);
+                ok = true;
+            } else if (got != MAP_FAILED) {
+                tmp_owned = false;
+                ::munmap(got, size);
+            }
+        }
+        if (!ok) dmabuf_apply_perms_locked(base, size);   // old dma-buf mapping stays in place
+    } else {
+        dmabuf_apply_perms_locked(base, size);
     }
-    void* got = ::mmap(reinterpret_cast<void*>(base), size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
-    if (got != reinterpret_cast<void*>(base)) {
-        if (got != MAP_FAILED) ::munmap(got, size);
-        ::munmap(tmp, size);
-        return false;
-    }
-    for (uint64_t a = base; a < base + size; a += 4096) {
-        MemRegion* r = find_region_locked(a);
-        if (!r) continue;
-        const size_t p = static_cast<size_t>((a - r->base) / 4096);
-        const uint8_t pr = p < r->prot.size() ? r->prot[p] : 0;
-        if (pr && (posix_from_prot(pr) & PROT_READ))
-            std::memcpy(reinterpret_cast<void*>(a), static_cast<uint8_t*>(tmp) + (a - base), 4096);
-    }
-    ::munmap(tmp, size);
-    g_dmabuf_ranges.erase(it);
-    dmabuf_apply_perms_locked(base, size);
-    return true;
+    if (tmp_owned) ::munmap(tmp, size);
+    dmabuf_transition_end();
+    return ok;
 }
 
 // ---- signals / vectored exception handlers ---------------------------------------------------------------------
@@ -652,11 +831,13 @@ void fault_signal_handler(int sig, siginfo_t* info, void* ucontext) {
     context_from_ucontext(&ctx, uc);
     const uint64_t addr = reinterpret_cast<uint64_t>(info ? info->si_addr : nullptr);
     const auto& g = uc->uc_mcontext.gregs;
+    bool write = false;
     if (sig == SIGSEGV || sig == SIGBUS) {
+        if (dmabuf_transition_wait(addr)) return;   // retry after the mapping replacement completed
         rec.ExceptionCode = EXCEPTION_ACCESS_VIOLATION;
         rec.ExceptionAddress = reinterpret_cast<PVOID>(ctx.Rip);
         rec.NumberParameters = 2;
-        const bool write = (static_cast<unsigned long>(g[REG_ERR]) & 2u) != 0;
+        write = (static_cast<unsigned long>(g[REG_ERR]) & 2u) != 0;
         rec.ExceptionInformation[0] = write ? 1 : 0;
         rec.ExceptionInformation[1] = addr;
     } else if (sig == SIGILL) {
@@ -672,6 +853,9 @@ void fault_signal_handler(int sig, siginfo_t* info, void* ucontext) {
         return;
     }
     if (dispatch_exception(rec, ctx) == EXCEPTION_CONTINUE_EXECUTION) return;
+    // A fault that raced with the end of a dma-buf mapping transition (the handler ran after the active range was
+    // cleared) is stale if the page is readable/writable now: retry it instead of treating it as a guest crash.
+    if ((sig == SIGSEGV || sig == SIGBUS) && dmabuf_recent_has(addr) && dmabuf_page_accessible_now(addr, write)) return;
     // Nothing handled it: a C-level fault guard (tests, host probes) takes it; otherwise restore the default action
     // and let the signal kill the process (a crash report was written by the unhandled filter if the runtime installed one).
     if (t_fault_catch) siglongjmp(*t_fault_catch, 1);
