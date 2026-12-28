@@ -6,6 +6,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,12 @@ bool host_dmabuf_bind(uint64_t addr, uint64_t size, int fd);
 bool host_dmabuf_unbind(uint64_t addr, uint64_t size);
 bool host_gpu_backed(uint64_t addr, uint64_t size);
 bool host_dmabuf_covers(uint64_t addr, uint64_t size);   // every page of [addr, addr + size) is remapped onto a dma-buf
+
+// Keep MapPhysicalMemory pages mapped until the last copy of the import is dropped.
+// Unmap asks the importer to finish deferred destruction outside the kernel memory lock.
+struct PhysicalImport;
+using DrainImports = void (*)(uint64_t addr, uint64_t size);
+std::shared_ptr<PhysicalImport> hold_physical_import(uint64_t addr, uint64_t size, DrainImports drain);
 
 // ---- heap section ---------------------------------------------------------------------------------------------------
 // One pagefile-backed section (SEC_RESERVE, nothing is charged until committed) with a primary view at kHeapBase. Under Wine

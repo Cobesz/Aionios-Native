@@ -7258,13 +7258,19 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
     const bool known_hash = (cs.hash == "0794aaf86ae7fd58" || cs.hash == "6139946183e76e3d" || cs.hash == "9d2efe26d94e3ac0");
     const bool known_names = (src_b && dst_b && src_b->name == "cp_t_cb0_20" && dst_b->name == "cp_i_cb0_24_");
     if (!known_hash && !known_names) return false;
-    if (src->b.width < 1920 || src->b.height < 1080 || src->b.width >= dst->b.width || dst->b.width != 3840 || dst->b.height != 2160)
-        return false;
+    if (src->b.width >= dst->b.width || dst->b.width != 3840 || dst->b.height != 2160) return false;
+    // In handheld mode the game's final 1280x720 image can already be a 1920x1080
+    // upscaler output. Binding the destination for compute permanently forces it back
+    // to 4K and can spend seconds compiling an unnecessary pipeline on the render thread.
+    const bool handheld = src->b.width < 1920 || src->b.height < 1080;
+    if (handheld && (cs.hash != "9d2efe26d94e3ac0" || src->b.width != 1280 || src->b.height != 720)) return false;
     const float src_sc = tex_scale(src);
     const float out_sc = output_scale_live();
     const uint32_t q_out_h = quality_output_height_live();
     if (src_sc == 1.0f && out_sc == 1.0f && q_out_h == 0) return false;
     const VkExtent3D se = tex_image_extent(src, 0);
+    if (handheld && !handheld_output_copy(se, tex_image_extent(dst, 0), tex_vk_format(src), tex_vk_format(dst), q_out_h))
+        return false;
     const float dst_want_est = (q_out_h > 0) ? (static_cast<float>(q_out_h) / static_cast<float>(dst->b.height))
                                              : (out_sc > 1.0f ? std::max(1.0f, std::min(out_sc, std::round(out_sc * 1080.0f) / static_cast<float>(dst->b.height))) : 1.0f);
     // At a 3840x2160 output `dst` is not scaled. With the console's own sizes (render quality "console") the shader is then the right thing and
@@ -9005,11 +9011,16 @@ void run_list(const CmdList& list, int depth, const CounterCaller* caller,
                         g_cw[1].active = -1;
                     }
                     CounterScan scan{p.type, g_xfb_active, S.stage[kGeometry] != nullptr};
-                    scan.remaining(r, depth, caller, lists, next_list);
+                    const auto& features = device().features();
+                    // Without native generated queries, choosing a statistics query
+                    // also requires the geometry stages of the entire window.
+                    if ((!gen || features.primitives_generated) && CounterScan::stream_draw(list, r, gen))
+                        scan.stream = true;
+                    else
+                        scan.remaining(r, depth, caller, lists, next_list);
                     if (!scan.needs_query()) break;
                     // Independent statistics keep staggered windows independent on older devices too.
                     // A homogeneous GS window counts GS output, not input assembly primitives.
-                    const auto& features = device().features();
                     const bool stats = features.pipeline_statistics_query && !(scan.gs_draw && scan.plain_draw);
                     const bool stream = !gen || (scan.stream && !features.primitives_generated && !stats &&
                                                  cw_ready(g_cw[1], true) && stream_results_ready());

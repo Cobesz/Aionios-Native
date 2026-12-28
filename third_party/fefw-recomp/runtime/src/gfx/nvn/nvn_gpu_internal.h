@@ -34,6 +34,9 @@ bool on_render_thread();
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
 VkDevice vkdev();
+// The two internal timelines start at zero and never signal UINT64_MAX.
+enum class Timeline { Render, Present };
+uint64_t checked_completion(gfx::Device& dev, Timeline which, VkResult result, uint64_t value, uint64_t previous);
 
 struct Counters {
     std::atomic<uint64_t> submits{0}, lists_replayed{0}, draws{0}, draws_skipped{0}, dispatches{0}, clears{0}, copies{0}, presents{0};
@@ -280,6 +283,13 @@ float render_scale();                                   // [gfx] render_scale (1
 float render_scale_live();                              // active scene-side scale (1 until known)
 float output_scale_live();                              // active output-side scale (1 until known)
 uint32_t quality_output_height_live();                  // [upscale] render_quality output height (0 if unset/console)
+// A handheld 720p source can already contain the full upscaled frame. Only copy when
+// both actual images match the requested output, without conversion or resampling.
+inline bool handheld_output_copy(VkExtent3D src, VkExtent3D dst, VkFormat src_fmt, VkFormat dst_fmt, uint32_t out_h) {
+    return out_h && src.height == out_h && src.width == (out_h * 16 + 4) / 9 &&
+           src.width == dst.width && src.height == dst.height && src.depth == 1 && dst.depth == 1 &&
+           src_fmt == VK_FORMAT_R8G8B8A8_UNORM && dst_fmt == src_fmt;
+}
 // Pure helper shared by attachment_scale() and unit tests to decide the resolution scale of a target texture.
 float compute_attachment_scale(int width, int height, int target, int flags, bool compressed, int block_w, int block_h,
                                float scene, float out, int out_min, int min_w, bool quality_set, int quality_out_h,

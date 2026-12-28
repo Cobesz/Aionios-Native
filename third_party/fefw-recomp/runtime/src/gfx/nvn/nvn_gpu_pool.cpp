@@ -60,6 +60,7 @@ struct PoolChunk {
 // view of the section (never the same host pointer twice: the spec lets a driver refuse importing the same pointer again). A longer range
 // that crosses a stride boundary gets a span: one more import over the strides it touches (rare; logged).
 struct PoolGpu {
+    std::shared_ptr<mem::PhysicalImport> host_import;   // outlives every direct Vulkan import, including deferred chunks
     uint8_t* base = nullptr;          // aligned start of the pool's imports
     VkDeviceSize size = 0;            // aligned size
     bool failed = false;
@@ -365,6 +366,8 @@ void destroy_chunk(PoolChunk& c) {
     c = PoolChunk{};
 }
 
+void drain_imports(uint64_t addr, uint64_t size);
+
 // The Vulkan side of a pool. A pool no larger than one chunk (every pool, with [nvn] pool_import_chunk_mb = 0) is imported here, whole; a
 // larger one only gets its chunk table here, and its chunks are imported as they are touched (pool_chunk).
 PoolGpu* import_pool(MemoryPool* p) {
@@ -404,6 +407,15 @@ PoolGpu* import_pool(MemoryPool* p) {
     g->base = reinterpret_cast<uint8_t*>(start);
     g->size = size;
     g->viewed = viewed;
+    if (!viewed) {
+        g->host_import = mem::hold_physical_import(start, size, drain_imports);
+        // A queued prefetch can lose the race with Finalize and Unmap before registering.
+        // Recheck after taking the hold, before passing the address to the driver.
+        if (p->dead.load()) {
+            delete g;
+            return nullptr;
+        }
+    }
     if (chunked) {
         g->stride = stride;
         g->clen = stride + ov;
@@ -490,6 +502,22 @@ std::condition_variable g_pf_cv;
 std::deque<Ref<MemoryPool>> g_pf_queue;
 std::thread g_pf_thread;
 bool g_pf_stop = false;
+MemoryPool* g_pf_active = nullptr;   // borrowed from the worker's Ref while holding g_pf_mu
+
+void drain_imports(uint64_t addr, uint64_t size) {
+    const auto overlaps = [&](const MemoryPool* p) {
+        const uint64_t base = reinterpret_cast<uint64_t>(p->base);
+        return base < addr + size && addr < base + p->size;
+    };
+    {
+        std::unique_lock lk(g_pf_mu);
+        // A draw can take over a queued import. Discard the worker's extra reference once
+        // finalized, and let an overlapping in-flight import publish and drop its reference.
+        std::erase_if(g_pf_queue, [&](const auto& p) { return p->dead.load() && overlaps(p.get()); });
+        g_pf_cv.wait(lk, [&] { return !g_pf_active || !overlaps(g_pf_active); });
+    }
+    finish();   // runs deferred destructors on the render thread after the submitted work
+}
 
 void prefetch_loop() {
     log_set_thread_name("nvn-pool-import");
@@ -501,15 +529,21 @@ void prefetch_loop() {
             if (g_pf_stop) return;
             p = std::move(g_pf_queue.front());
             g_pf_queue.pop_front();
+            int expect = 1;
+            if (!p->prefetch.compare_exchange_strong(expect, 3)) {
+                p = nullptr;  // the render thread took it first
+                continue;
+            }
+            g_pf_active = p.get();
         }
-        int expect = 1;
-        if (!p->prefetch.compare_exchange_strong(expect, 3)) continue;   // the render thread needed it first and imports it itself
         PoolGpu* g = nullptr;
         if (!p->dead.load()) g = import_pool(p.get());
         {
             std::lock_guard<std::mutex> lk(g_pf_mu);
             p->prefetched.store(g);
             p->prefetch.store(2);
+            g_pf_active = nullptr;
+            p = nullptr;
         }
         g_pf_cv.notify_all();
     }
@@ -702,7 +736,7 @@ void pool_gpu_destroy(PoolGpu* p) {
         if (spread && (c.buffer || c.mem || c.view)) {
             PoolChunk moved = c;
             c = PoolChunk{};
-            defer_destroy([moved]() mutable { destroy_chunk(moved); });
+            defer_destroy([moved, hold = p->host_import]() mutable { destroy_chunk(moved); });
         } else {
             destroy_chunk(c);
         }
@@ -711,7 +745,7 @@ void pool_gpu_destroy(PoolGpu* p) {
         if (spread && (c.buffer || c.mem || c.view)) {
             PoolChunk moved = c;
             c = PoolChunk{};
-            defer_destroy([moved]() mutable { destroy_chunk(moved); });
+            defer_destroy([moved, hold = p->host_import]() mutable { destroy_chunk(moved); });
         } else {
             destroy_chunk(c);
         }

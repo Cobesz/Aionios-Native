@@ -114,9 +114,12 @@ inline uint8_t* rec_begin(void (*run)(const uint8_t*), size_t bytes) {
     p_pending = need;
     return reinterpret_cast<uint8_t*>(r + 1);
 }
-inline void rec_end(bool flush) {
+// Publish a batch, even when it contains draws. Publishing each draw bounces
+// the tail between cores and adds a full fence to a hot path. The boundaries
+// that require completion still publish *and* drain via sync_now().
+inline void rec_end() {
     p_tail += p_pending;
-    if (flush || ++p_unpublished >= 24) publish();
+    if (++p_unpublished >= 24) publish();
 }
 
 void sync_now() {
@@ -176,14 +179,14 @@ bool resolve_producer() {
 
 // ---- shims -------------------------------------------------------------------------------------------------------------------------
 // Plain: no argument points anywhere, the arguments are the record.
-template <class Tag, class F, bool Flush> struct Plain;
-template <class Tag, class... A, bool Flush> struct Plain<Tag, void (VKAPI_PTR*)(A...), Flush> {
+template <class Tag, class F> struct Plain;
+template <class Tag, class... A> struct Plain<Tag, void (VKAPI_PTR*)(A...)> {
     static inline void (VKAPI_PTR* real)(A...) = nullptr;
     static void run(const uint8_t* p) { std::apply(real, *reinterpret_cast<const std::tuple<A...>*>(p)); }
     static VKAPI_ATTR void VKAPI_CALL shim(A... a) {
         if (!t_producer) { real(a...); return; }
         new (rec_begin(run, sizeof(std::tuple<A...>))) std::tuple<A...>(a...);
-        rec_end(Flush);
+        rec_end();
     }
 };
 // Direct: wait for the ring, then the driver.
@@ -195,7 +198,7 @@ template <class Tag, class R, class... A> struct Direct<Tag, R (VKAPI_PTR*)(A...
         return real(a...);
     }
 };
-#define CS_PLAIN(name, flush) do { struct T_##name; using S = Plain<T_##name, PFN_##name, flush>; \
+#define CS_PLAIN(name) do { struct T_##name; using S = Plain<T_##name, PFN_##name>; \
         if (name && name != S::shim) { S::real = name; name = S::shim; } } while (0)
 #define CS_DIRECT(name) do { struct T_##name; using S = Direct<T_##name, PFN_##name>; \
         if (name && name != S::shim) { S::real = name; name = S::shim; } } while (0)
@@ -234,7 +237,7 @@ VKAPI_ATTR void VKAPI_CALL s_BindDescriptorSets(VkCommandBuffer cb, VkPipelineBi
     Put q{b + sizeof(R_BindSets)};
     *r = {cb, bp, layout, first, n, nd, q.arr(sets, n), nullptr};
     r->dyn = q.arr(dyn, nd);
-    rec_end(false);
+    rec_end();
 }
 
 struct R_Vb2 { VkCommandBuffer cb; uint32_t first, n; const VkBuffer* b; const VkDeviceSize* o; const VkDeviceSize* s; const VkDeviceSize* st; };
@@ -248,7 +251,7 @@ VKAPI_ATTR void VKAPI_CALL s_BindVertexBuffers2(VkCommandBuffer cb, uint32_t fir
     Put q{b + sizeof(R_Vb2)};
     r->cb = cb; r->first = first; r->n = n;
     r->b = q.arr(bufs, n); r->o = q.arr(offs, n); r->s = q.arr(sizes, n); r->st = q.arr(strides, n);
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_BindVertexBuffers(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkBuffer* bufs, const VkDeviceSize* offs) {
     if (!t_producer) { real_vkCmdBindVertexBuffers(cb, first, n, bufs, offs); return; }
@@ -259,7 +262,7 @@ VKAPI_ATTR void VKAPI_CALL s_BindVertexBuffers(VkCommandBuffer cb, uint32_t firs
     Put q{b + sizeof(R_Vb2)};
     r->cb = cb; r->first = first; r->n = n;
     r->b = q.arr(bufs, n); r->o = q.arr(offs, n); r->s = nullptr; r->st = nullptr;
-    rec_end(false);
+    rec_end();
 }
 
 inline int write_kind(VkDescriptorType t) {   // 0 image, 1 buffer, 2 texel buffer, -1 not copied here
@@ -296,7 +299,7 @@ VKAPI_ATTR void VKAPI_CALL s_PushDescriptorSetKHR(VkCommandBuffer cb, VkPipeline
         else if (k == 1) ww[i].pBufferInfo = q.arr(w[i].pBufferInfo, w[i].descriptorCount);
         else ww[i].pTexelBufferView = q.arr(w[i].pTexelBufferView, w[i].descriptorCount);
     }
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_PushDescriptorSetWithTemplateKHR(VkCommandBuffer cb, VkDescriptorUpdateTemplate t, VkPipelineLayout layout, uint32_t set,
                                                               const void* data) {
@@ -313,7 +316,7 @@ VKAPI_ATTR void VKAPI_CALL s_PushConstants(VkCommandBuffer cb, VkPipelineLayout 
     auto* r = reinterpret_cast<R_PushConst*>(b);
     Put q{b + sizeof(R_PushConst)};
     *r = {cb, layout, stages, off, size, q.arr(static_cast<const uint8_t*>(data), size)};
-    rec_end(false);
+    rec_end();
 }
 
 struct R_Rects { VkCommandBuffer cb; uint32_t first, n; const void* a; };
@@ -324,7 +327,7 @@ VKAPI_ATTR void VKAPI_CALL s_SetViewport(VkCommandBuffer cb, uint32_t first, uin
     auto* r = reinterpret_cast<R_Rects*>(b);
     Put q{b + sizeof(R_Rects)};
     *r = {cb, first, n, q.arr(v, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_SetScissor(VkCommandBuffer cb, uint32_t first, uint32_t n, const VkRect2D* v) {
     if (!t_producer) { real_vkCmdSetScissor(cb, first, n, v); return; }
@@ -333,7 +336,7 @@ VKAPI_ATTR void VKAPI_CALL s_SetScissor(VkCommandBuffer cb, uint32_t first, uint
     auto* r = reinterpret_cast<R_Rects*>(b);
     Put q{b + sizeof(R_Rects)};
     *r = {cb, first, n, q.arr(v, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_SetViewportWithCount(VkCommandBuffer cb, uint32_t n, const VkViewport* v) {
     if (!t_producer) { real_vkCmdSetViewportWithCount(cb, n, v); return; }
@@ -342,7 +345,7 @@ VKAPI_ATTR void VKAPI_CALL s_SetViewportWithCount(VkCommandBuffer cb, uint32_t n
     auto* r = reinterpret_cast<R_Rects*>(b);
     Put q{b + sizeof(R_Rects)};
     *r = {cb, 0, n, q.arr(v, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_SetScissorWithCount(VkCommandBuffer cb, uint32_t n, const VkRect2D* v) {
     if (!t_producer) { real_vkCmdSetScissorWithCount(cb, n, v); return; }
@@ -351,7 +354,7 @@ VKAPI_ATTR void VKAPI_CALL s_SetScissorWithCount(VkCommandBuffer cb, uint32_t n,
     auto* r = reinterpret_cast<R_Rects*>(b);
     Put q{b + sizeof(R_Rects)};
     *r = {cb, 0, n, q.arr(v, n)};
-    rec_end(false);
+    rec_end();
 }
 struct R_Blend { VkCommandBuffer cb; float c[4]; };
 VKAPI_ATTR void VKAPI_CALL s_SetBlendConstants(VkCommandBuffer cb, const float c[4]) {
@@ -360,7 +363,7 @@ VKAPI_ATTR void VKAPI_CALL s_SetBlendConstants(VkCommandBuffer cb, const float c
                                                        real_vkCmdSetBlendConstants(x->cb, x->c); }, sizeof(R_Blend)));
     r->cb = cb;
     std::memcpy(r->c, c, sizeof r->c);
-    rec_end(false);
+    rec_end();
 }
 
 struct R_BeginRendering { VkCommandBuffer cb; VkRenderingInfo ri; VkRenderingAttachmentInfo depth, stencil; };
@@ -378,7 +381,7 @@ VKAPI_ATTR void VKAPI_CALL s_BeginRendering(VkCommandBuffer cb, const VkRenderin
     r->ri.pColorAttachments = q.arr(ri->pColorAttachments, ri->colorAttachmentCount);
     if (ri->pDepthAttachment) { r->depth = *ri->pDepthAttachment; r->ri.pDepthAttachment = &r->depth; }
     if (ri->pStencilAttachment) { r->stencil = *ri->pStencilAttachment; r->ri.pStencilAttachment = &r->stencil; }
-    rec_end(false);
+    rec_end();
 }
 
 struct R_Barrier2 { VkCommandBuffer cb; VkDependencyInfo di; };
@@ -399,7 +402,7 @@ VKAPI_ATTR void VKAPI_CALL s_PipelineBarrier2(VkCommandBuffer cb, const VkDepend
     r->di.pMemoryBarriers = q.arr(di->pMemoryBarriers, di->memoryBarrierCount);
     r->di.pBufferMemoryBarriers = q.arr(di->pBufferMemoryBarriers, di->bufferMemoryBarrierCount);
     r->di.pImageMemoryBarriers = q.arr(di->pImageMemoryBarriers, di->imageMemoryBarrierCount);
-    rec_end(false);
+    rec_end();
 }
 
 struct R_Update { VkCommandBuffer cb; VkBuffer buf; VkDeviceSize off, size; const void* data; };
@@ -410,7 +413,7 @@ VKAPI_ATTR void VKAPI_CALL s_UpdateBuffer(VkCommandBuffer cb, VkBuffer buf, VkDe
     auto* r = reinterpret_cast<R_Update*>(b);
     Put q{b + sizeof(R_Update)};
     *r = {cb, buf, off, size, q.arr(static_cast<const uint8_t*>(data), static_cast<size_t>(size))};
-    rec_end(false);
+    rec_end();
 }
 
 struct R_Copy { VkCommandBuffer cb; uint64_t src, dst; VkImageLayout sl, dl; uint32_t n; VkFilter filter; const void* regions; };
@@ -422,7 +425,7 @@ VKAPI_ATTR void VKAPI_CALL s_CopyBuffer(VkCommandBuffer cb, VkBuffer src, VkBuff
     auto* r = reinterpret_cast<R_Copy*>(b);
     Put q{b + sizeof(R_Copy)};
     *r = {cb, reinterpret_cast<uint64_t>(src), reinterpret_cast<uint64_t>(dst), {}, {}, n, {}, q.arr(rg, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_CopyBufferToImage(VkCommandBuffer cb, VkBuffer src, VkImage dst, VkImageLayout dl, uint32_t n, const VkBufferImageCopy* rg) {
     if (!t_producer) { real_vkCmdCopyBufferToImage(cb, src, dst, dl, n, rg); return; }
@@ -432,7 +435,7 @@ VKAPI_ATTR void VKAPI_CALL s_CopyBufferToImage(VkCommandBuffer cb, VkBuffer src,
     auto* r = reinterpret_cast<R_Copy*>(b);
     Put q{b + sizeof(R_Copy)};
     *r = {cb, reinterpret_cast<uint64_t>(src), reinterpret_cast<uint64_t>(dst), {}, dl, n, {}, q.arr(rg, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_CopyImageToBuffer(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkBuffer dst, uint32_t n, const VkBufferImageCopy* rg) {
     if (!t_producer) { real_vkCmdCopyImageToBuffer(cb, src, sl, dst, n, rg); return; }
@@ -442,7 +445,7 @@ VKAPI_ATTR void VKAPI_CALL s_CopyImageToBuffer(VkCommandBuffer cb, VkImage src, 
     auto* r = reinterpret_cast<R_Copy*>(b);
     Put q{b + sizeof(R_Copy)};
     *r = {cb, reinterpret_cast<uint64_t>(src), reinterpret_cast<uint64_t>(dst), sl, {}, n, {}, q.arr(rg, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_CopyImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageCopy* rg) {
     if (!t_producer) { real_vkCmdCopyImage(cb, src, sl, dst, dl, n, rg); return; }
@@ -452,7 +455,7 @@ VKAPI_ATTR void VKAPI_CALL s_CopyImage(VkCommandBuffer cb, VkImage src, VkImageL
     auto* r = reinterpret_cast<R_Copy*>(b);
     Put q{b + sizeof(R_Copy)};
     *r = {cb, reinterpret_cast<uint64_t>(src), reinterpret_cast<uint64_t>(dst), sl, dl, n, {}, q.arr(rg, n)};
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_BlitImage(VkCommandBuffer cb, VkImage src, VkImageLayout sl, VkImage dst, VkImageLayout dl, uint32_t n, const VkImageBlit* rg,
                                        VkFilter filter) {
@@ -463,7 +466,7 @@ VKAPI_ATTR void VKAPI_CALL s_BlitImage(VkCommandBuffer cb, VkImage src, VkImageL
     auto* r = reinterpret_cast<R_Copy*>(b);
     Put q{b + sizeof(R_Copy)};
     *r = {cb, reinterpret_cast<uint64_t>(src), reinterpret_cast<uint64_t>(dst), sl, dl, n, filter, q.arr(rg, n)};
-    rec_end(false);
+    rec_end();
 }
 
 struct R_ClearAtt { VkCommandBuffer cb; uint32_t na, nr; const VkClearAttachment* a; const VkClearRect* r; };
@@ -476,7 +479,7 @@ VKAPI_ATTR void VKAPI_CALL s_ClearAttachments(VkCommandBuffer cb, uint32_t na, c
     Put q{b + sizeof(R_ClearAtt)};
     *r = {cb, na, nr, q.arr(a, na), nullptr};
     r->r = q.arr(rc, nr);
-    rec_end(false);
+    rec_end();
 }
 struct R_ClearImg { VkCommandBuffer cb; VkImage img; VkImageLayout layout; uint32_t n; VkClearColorValue color; VkClearDepthStencilValue ds;
                     const VkImageSubresourceRange* ranges; };
@@ -489,7 +492,7 @@ VKAPI_ATTR void VKAPI_CALL s_ClearColorImage(VkCommandBuffer cb, VkImage img, Vk
     Put q{b + sizeof(R_ClearImg)};
     r->cb = cb; r->img = img; r->layout = layout; r->n = n; r->color = *c; r->ds = {};
     r->ranges = q.arr(rg, n);
-    rec_end(false);
+    rec_end();
 }
 VKAPI_ATTR void VKAPI_CALL s_ClearDepthStencilImage(VkCommandBuffer cb, VkImage img, VkImageLayout layout, const VkClearDepthStencilValue* c, uint32_t n,
                                                     const VkImageSubresourceRange* rg) {
@@ -500,7 +503,7 @@ VKAPI_ATTR void VKAPI_CALL s_ClearDepthStencilImage(VkCommandBuffer cb, VkImage 
     Put q{b + sizeof(R_ClearImg)};
     r->cb = cb; r->img = img; r->layout = layout; r->n = n; r->color = {}; r->ds = *c;
     r->ranges = q.arr(rg, n);
-    rec_end(false);
+    rec_end();
 }
 
 #define CS_CUSTOM(name, fn) do { if (name && name != fn) { real_##name = name; name = fn; } } while (0)
@@ -539,48 +542,48 @@ void cmd_thread_install() {
     CS_CUSTOM(vkCmdClearAttachments, s_ClearAttachments);
     CS_CUSTOM(vkCmdClearColorImage, s_ClearColorImage);
     CS_CUSTOM(vkCmdClearDepthStencilImage, s_ClearDepthStencilImage);
-    // no pointers: the arguments are the record (a draw publishes what is written)
-    CS_PLAIN(vkCmdBindPipeline, false);
-    CS_PLAIN(vkCmdBindIndexBuffer, false);
-    CS_PLAIN(vkCmdDraw, true);
-    CS_PLAIN(vkCmdDrawIndexed, true);
-    CS_PLAIN(vkCmdDrawIndirect, true);
-    CS_PLAIN(vkCmdDrawIndexedIndirect, true);
-    CS_PLAIN(vkCmdDrawIndirectCount, true);
-    CS_PLAIN(vkCmdDrawIndexedIndirectCount, true);
-    CS_PLAIN(vkCmdDrawIndirectByteCountEXT, true);
-    CS_PLAIN(vkCmdDispatch, true);
-    CS_PLAIN(vkCmdDispatchIndirect, true);
-    CS_PLAIN(vkCmdEndRendering, true);
-    CS_PLAIN(vkCmdBeginQuery, false);
-    CS_PLAIN(vkCmdEndQuery, false);
-    CS_PLAIN(vkCmdBeginQueryIndexedEXT, false);
-    CS_PLAIN(vkCmdEndQueryIndexedEXT, false);
-    CS_PLAIN(vkCmdResetQueryPool, false);
-    CS_PLAIN(vkCmdCopyQueryPoolResults, false);
-    CS_PLAIN(vkCmdFillBuffer, false);
-    CS_PLAIN(vkCmdWriteTimestamp, false);
-    CS_PLAIN(vkCmdWriteTimestamp2, false);
-    CS_PLAIN(vkCmdEndDebugUtilsLabelEXT, false);
-    CS_PLAIN(vkCmdSetCheckpointNV, false);      // the marker is a value the driver hands back, not memory it reads
-    CS_PLAIN(vkCmdSetCullMode, false);
-    CS_PLAIN(vkCmdSetDepthBias, false);
-    CS_PLAIN(vkCmdSetDepthBiasEnable, false);
-    CS_PLAIN(vkCmdSetDepthBounds, false);
-    CS_PLAIN(vkCmdSetDepthBoundsTestEnable, false);
-    CS_PLAIN(vkCmdSetDepthCompareOp, false);
-    CS_PLAIN(vkCmdSetDepthTestEnable, false);
-    CS_PLAIN(vkCmdSetDepthWriteEnable, false);
-    CS_PLAIN(vkCmdSetFrontFace, false);
-    CS_PLAIN(vkCmdSetLineWidth, false);
-    CS_PLAIN(vkCmdSetPrimitiveRestartEnable, false);
-    CS_PLAIN(vkCmdSetPrimitiveTopology, false);
-    CS_PLAIN(vkCmdSetRasterizerDiscardEnable, false);
-    CS_PLAIN(vkCmdSetStencilCompareMask, false);
-    CS_PLAIN(vkCmdSetStencilOp, false);
-    CS_PLAIN(vkCmdSetStencilReference, false);
-    CS_PLAIN(vkCmdSetStencilTestEnable, false);
-    CS_PLAIN(vkCmdSetStencilWriteMask, false);
+    // no pointers: the arguments are the record
+    CS_PLAIN(vkCmdBindPipeline);
+    CS_PLAIN(vkCmdBindIndexBuffer);
+    CS_PLAIN(vkCmdDraw);
+    CS_PLAIN(vkCmdDrawIndexed);
+    CS_PLAIN(vkCmdDrawIndirect);
+    CS_PLAIN(vkCmdDrawIndexedIndirect);
+    CS_PLAIN(vkCmdDrawIndirectCount);
+    CS_PLAIN(vkCmdDrawIndexedIndirectCount);
+    CS_PLAIN(vkCmdDrawIndirectByteCountEXT);
+    CS_PLAIN(vkCmdDispatch);
+    CS_PLAIN(vkCmdDispatchIndirect);
+    CS_PLAIN(vkCmdEndRendering);
+    CS_PLAIN(vkCmdBeginQuery);
+    CS_PLAIN(vkCmdEndQuery);
+    CS_PLAIN(vkCmdBeginQueryIndexedEXT);
+    CS_PLAIN(vkCmdEndQueryIndexedEXT);
+    CS_PLAIN(vkCmdResetQueryPool);
+    CS_PLAIN(vkCmdCopyQueryPoolResults);
+    CS_PLAIN(vkCmdFillBuffer);
+    CS_PLAIN(vkCmdWriteTimestamp);
+    CS_PLAIN(vkCmdWriteTimestamp2);
+    CS_PLAIN(vkCmdEndDebugUtilsLabelEXT);
+    CS_PLAIN(vkCmdSetCheckpointNV);      // the marker is a value the driver hands back, not memory it reads
+    CS_PLAIN(vkCmdSetCullMode);
+    CS_PLAIN(vkCmdSetDepthBias);
+    CS_PLAIN(vkCmdSetDepthBiasEnable);
+    CS_PLAIN(vkCmdSetDepthBounds);
+    CS_PLAIN(vkCmdSetDepthBoundsTestEnable);
+    CS_PLAIN(vkCmdSetDepthCompareOp);
+    CS_PLAIN(vkCmdSetDepthTestEnable);
+    CS_PLAIN(vkCmdSetDepthWriteEnable);
+    CS_PLAIN(vkCmdSetFrontFace);
+    CS_PLAIN(vkCmdSetLineWidth);
+    CS_PLAIN(vkCmdSetPrimitiveRestartEnable);
+    CS_PLAIN(vkCmdSetPrimitiveTopology);
+    CS_PLAIN(vkCmdSetRasterizerDiscardEnable);
+    CS_PLAIN(vkCmdSetStencilCompareMask);
+    CS_PLAIN(vkCmdSetStencilOp);
+    CS_PLAIN(vkCmdSetStencilReference);
+    CS_PLAIN(vkCmdSetStencilTestEnable);
+    CS_PLAIN(vkCmdSetStencilWriteMask);
     // the rest: the ring first, then the driver
     CS_DIRECT(vkCmdBeginDebugUtilsLabelEXT);
     CS_DIRECT(vkCmdBeginTransformFeedbackEXT);

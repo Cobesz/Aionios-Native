@@ -628,11 +628,20 @@ UNIT_FLAGS = {
     "main/c_016c": ["-O3", "-include", "xc3_query.h"],
     "main/c_014d": ["-include", "xc3_vector.h"],
     "main/c_0150": ["-include", "xc3_occlusion.h"],
+    "main/c_0158": ["-include", "xc3_grass_cells.h"],
     "main/c_0168": ["-O3"],  # recursive visibility traversal
 }
 # Calls in the 3.0.0 lift replaced by the header's version, which gets the lifted function as its fallback:
 # (the guest return address before the call, the function, the replacement).
 UNIT_CALLS = {
+    "main/c_0158": [
+        ("710102a654", "f_7101492ae0", "xc3_grass_trig<false>"),
+        ("710102a664", "f_7101492af0", "xc3_grass_trig<true>"),
+        ("710102a8a4", "f_7101492ae0", "xc3_grass_trig<false>"),
+        ("710102a8b4", "f_7101492af0", "xc3_grass_trig<true>"),
+        ("710102aa80", "f_7101492ae0", "xc3_grass_trig<false>"),
+        ("710102aa90", "f_7101492af0", "xc3_grass_trig<true>"),
+    ],
     "main/c_014d": [("7100fa03b8", "f_7100f9fff0", "xc3_planes"), ("7100fa05b8", "f_7100f9fff0", "xc3_planes")],
     "main/c_0150": [("7100fc6ab0", "f_7100fc6c20", "xc3_occluders"), ("7100fc7790", "f_7100fc77a0", "xc3_sightline")],
 }
@@ -646,11 +655,23 @@ def unit_flags(L, source):
 
 
 def unit_code(rel, data):
-    """Specialise only the calls listed for a unit of the 3.0.0 lift.
+    """Specialise selected calls and the grass cell walk in the 3.0.0 lift.
 
     Both build paths compile a private copy beside the object. Leave other
     callers and the original lift intact. An unfamiliar lift runs unchanged.
     """
+    if rel == "main/c_0158":
+        # Insert hints at the function entry and the top of its cell loop.
+        # Keep the original instructions and labels, including all branches.
+        entry = b"void f_7101025820(Ctx *__restrict c) {"
+        loop = b"L_71010258ec:"
+        if data.count(entry) != 1 or data.count(loop) != 1:
+            return data
+        start = data.index(entry) + len(entry)
+        if not start < data.index(loop) < data.find(b"\n}", start):
+            return data
+        data = data.replace(entry, entry + b"\n  Xc3GrassPrefetch grass;")
+        data = data.replace(loop, loop + b" grass.visit(c->x[22]);")
     calls = [(b"0x%s" % lr.encode() + b"ULL; %s(c);" % fn.encode(), fn.encode(), to.encode())
              for lr, fn, to in UNIT_CALLS.get(rel, [])]
     if all(data.count(call) == 1 for call, _, _ in calls):
@@ -660,7 +681,7 @@ def unit_code(rel, data):
 
 
 def unit_source(rel, source, output):
-    """The file to compile for a unit: the lifted source, or a copy at `output` with its calls replaced."""
+    """The file to compile for a unit: the lifted source, or a specialised copy at `output`."""
     if rel not in UNIT_CALLS:
         return source
     output.write_bytes(unit_code(rel, source.read_bytes()))

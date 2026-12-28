@@ -169,12 +169,18 @@ void pipeline_cache_flush();
 // pipelines whose shaders the game has all set stay in memory; the others are made again from the driver's cache when it sets them. The shader
 // parts of those are also built ahead (nvn_gpl.cpp), so a draw whose pipeline is still being built links it from the parts.
 struct PipeUpgrade;
+// A pipeline list may have been recorded on a GPU with different depth attachment support.
+struct PrewarmDepthFormats {
+    VkFormat depth24, depth24_stencil8;
+    bool adapt(GraphicsKey& key) const;
+};
 void prewarm_init();                                                      // loads the key file, queues its keys, starts the cache saver (idempotent)
 void prewarm_record(const GraphicsKey& key);                              // a draw used this key (built, linked or waiting for its parts)
 size_t prewarm_program(const ShaderInfo* const stages[6]);                // a program got its shaders: the recorded pipelines this completes go first in line (how many)
 // True with *out: the pipeline was built ahead. False: build it here, except that when a background build of it is under way and can_link()
 // says the draw can link it from parts now, *later gets the whole pipeline that will replace the linked one (link with no upgrade of its own).
 bool prewarm_take(const GraphicsKey& key, VkPipeline* out, const std::function<bool()>& can_link, std::shared_ptr<PipeUpgrade>* later);
+bool prewarm_enqueue(std::function<void()> job);  // priority work for a skipped draw, rejected after shutdown or device loss
 // A whole pipeline built on a prewarm worker for a draw that cannot be linked from parts (no fragment shader, tessellation): the draw is
 // skipped until ->state is 1 and ->pipe is in (gpl_take_upgrade). Null: no workers, build it at the draw.
 std::shared_ptr<PipeUpgrade> prewarm_build_async(const GraphicsKey& key, const ProgLayout& layout);

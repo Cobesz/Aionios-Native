@@ -22,6 +22,26 @@ namespace fs = std::filesystem;
 namespace gpu = nxrt::nvn::be::gpu;
 using namespace std::chrono_literals;
 
+NXTEST(recorded_depth_attachments_follow_device_support) {
+    const gpu::PrewarmDepthFormats native{VK_FORMAT_X8_D24_UNORM_PACK32, VK_FORMAT_D24_UNORM_S8_UINT};
+    const gpu::PrewarmDepthFormats fallback{VK_FORMAT_D32_SFLOAT, VK_FORMAT_D32_SFLOAT_S8_UINT};
+    const gpu::PrewarmDepthFormats missing{VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED};
+    gpu::GraphicsKey key{};
+    CHECK(missing.adapt(key));
+    key.depth_format = VK_FORMAT_X8_D24_UNORM_PACK32;
+    CHECK(native.adapt(key));
+    CHECK_EQ(key.depth_format, static_cast<uint32_t>(VK_FORMAT_X8_D24_UNORM_PACK32));
+    CHECK(fallback.adapt(key));
+    CHECK_EQ(key.depth_format, static_cast<uint32_t>(VK_FORMAT_D32_SFLOAT));
+    CHECK_EQ(key.stencil_format, 0u);
+    key.depth_format = key.stencil_format = VK_FORMAT_D24_UNORM_S8_UINT;
+    CHECK(fallback.adapt(key));
+    CHECK_EQ(key.depth_format, static_cast<uint32_t>(VK_FORMAT_D32_SFLOAT_S8_UINT));
+    CHECK_EQ(key.stencil_format, key.depth_format);
+    key.depth_format = VK_FORMAT_X8_D24_UNORM_PACK32;
+    CHECK(!missing.adapt(key));
+}
+
 namespace {
 
 struct Rgba { int r, g, b, a; };

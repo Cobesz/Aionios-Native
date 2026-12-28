@@ -72,4 +72,49 @@ int main() {
     repeated.emit(Op::DrawArrays, P_DrawArrays{});
     assert(!scan(repeated, written).needs_query());
     assert(scan(repeated, gen).stream);
+
+    // A stream draw proves the answer for both adjacent resets. A later
+    // boundary for just one of them must not affect the other one.
+    CmdList pair;
+    pair.emit(Op::ResetCounter, P_Counter{gen});
+    pair.emit(Op::ResetCounter, P_Counter{written});
+    pair.emit(Op::BeginXfb, P_Counter{});
+    for (int i = 0; i < 4096; ++i) pair.emit_empty(Op::Nop);
+    pair.emit(Op::DrawTexture, P_DrawTexture{});
+    auto hinted = [&](bool generated) {
+        RecordReader reset_at(pair);
+        assert(reset_at.next());
+        if (!generated) assert(reset_at.next());
+        return CounterScan::stream_draw(pair, reset_at, generated);
+    };
+    assert(!hinted(true) && !hinted(false));
+    pair.emit(Op::PauseXfb, P_Counter{});
+    pair.emit(Op::DrawElements, P_DrawElements{});
+    assert(!hinted(true) && !hinted(false));
+    pair.emit(Op::ResumeXfb, P_Counter{});
+    pair.emit(Op::DrawArrays, P_DrawArrays{});
+    pair.emit(Op::EndXfb, P_Counter{});
+    assert(hinted(true) && hinted(false));
+    pair.emit(Op::ReportCounter, P_Counter{gen});
+    assert(!hinted(true) && hinted(false));
+    pair.emit(Op::CallCommands, P_CallCommands{2}, ids, sizeof ids);
+    assert(!hinted(false));
+
+    pair.reset();
+    pair.emit(Op::ResetCounter, P_Counter{gen});
+    pair.emit(Op::ResetCounter, P_Counter{written});
+    pair.emit(Op::ReportCounter, P_Counter{written});
+    pair.emit(Op::BeginXfb, P_Counter{});
+    pair.emit(Op::DrawIndirect, P_DrawIndirect{});
+    assert(hinted(true) && !hinted(false));
+    pair.emit(Op::ResetCounter, P_Counter{gen});
+    assert(!hinted(true));
+    pair.emit(Op::DrawXfb, P_DrawXfb{});
+    // The reset is inside feedback. Only the full scan knows its incoming state.
+    RecordReader resumed(pair);
+    for (int i = 0; i < 6; ++i) assert(resumed.next());
+    assert(!CounterScan::stream_draw(pair, resumed, true));
+    CounterScan fallback{gen, true, false};
+    fallback.list(resumed, 0);
+    assert(fallback.needs_query() && fallback.stream);
 }
