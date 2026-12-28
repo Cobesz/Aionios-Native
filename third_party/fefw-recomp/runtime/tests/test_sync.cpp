@@ -40,6 +40,7 @@ void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms
 // Joins every thread, but no longer than 20 s overall. On timeout the whole test process is ended with exit code 3, so a
 // deadlock fails the run instead of hanging CTest.
 void join_watched(const char* test, Threads& ts) {
+#ifdef _WIN32
     std::vector<HANDLE> handles;
     for (auto& t : ts) handles.push_back(static_cast<HANDLE>(t.native_handle()));
     if (!handles.empty() &&
@@ -48,6 +49,9 @@ void join_watched(const char* test, Threads& ts) {
         std::fflush(stdout);
         std::_Exit(3);
     }
+#else
+    (void)test;
+#endif
     for (auto& t : ts) t.join();
 }
 

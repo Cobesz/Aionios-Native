@@ -33,7 +33,10 @@ class MovieCacheTests(unittest.TestCase):
         self.layout.ini.write_text("[media]\nhwdec = on\n")
         with patch("urllib.request.urlopen", side_effect=OSError("offline")) as get:
             setup.configure_ffmpeg(self.layout, self.env, self.logs.append)
-            get.assert_called_once()
+            if setup.IS_WIN:
+                get.assert_called_once()
+            else:
+                get.assert_not_called()   # the pinned FFmpeg build is Windows-only; Linux stays CPU-only
         self.assertNotIn("XC3_FFMPEG_DIR", self.env)
         self.assertIn("CPU", self.logs[-1])
 

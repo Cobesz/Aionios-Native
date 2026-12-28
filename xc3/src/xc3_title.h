@@ -59,6 +59,7 @@ constexpr Ribbons kRibbons{{
 
 // The strip with the port's lettering, straight-alpha RGBA. Empty: no such font.
 inline std::vector<uint8_t> lettering(const Ribbon &r) {
+#ifdef _WIN32
     // Rasterise the system font at high resolution, then fit its ink bounds
     // (including the italic overhang) into the centre of the red gradient.
     constexpr int width = 6144, height = 512;
@@ -116,6 +117,11 @@ inline std::vector<uint8_t> lettering(const Ribbon &r) {
     if (bitmap) DeleteObject(bitmap);
     if (font) DeleteObject(font);
     return result;
+#else
+    // Linux: the GDI font rasteriser is Windows-only; the ribbon keeps the game's own texture (no runtime retitle).
+    (void)r;
+    return {};
+#endif
 }
 
 // FNV-1a 64 over the strip's blocks, row by row (as nxrt::gfx::Bc7Match).

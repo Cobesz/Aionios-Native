@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "nxrt/hd_rumble.h"
 #include "nxrt/input.h"
 #include "nxrt/log.h"
+#include "steam_input.h"
 
 namespace nxrt::platform {
 namespace {
@@ -33,8 +35,12 @@ char g_title[192] = {};   // the last title set on the window (window_title()); 
 struct OpenPad {
     SDL_JoystickID id;
     SDL_Gamepad* pad;
+    bool steam_virtual = false;   // Steam Input's virtual gamepad (28DE:11FF) on Linux
 };
 std::vector<OpenPad> g_pads;
+#ifndef _WIN32
+bool g_steam_launch = false;      // this process was started by Steam; Steam Input gets the pads it manages
+#endif
 
 input::Event make_event(input::EventType type, uint64_t ts) {
     input::Event e;
@@ -124,6 +130,8 @@ input::PadKind pad_kind(SDL_Gamepad* pad) {
         case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
         case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
             return input::PadKind::Switch;
+        case SDL_GAMEPAD_TYPE_STEAM:
+            return input::PadKind::Xbox;   // Steam Controller and Steam Input's virtual pad carry the Xbox-style ABXY layout
         default:
             return input::PadKind::Other;
     }
@@ -138,17 +146,63 @@ const char* pad_kind_name(input::PadKind k) {
     }
 }
 
+#ifndef _WIN32
+// True while Steam Input's virtual gamepad is open: its buttons, axes and hot-plug events are authoritative then, and
+// the physical pads Steam is remapping must stay out of the game (they would undo Steam Input's remapping).
+bool has_steam_virtual_pad() {
+    for (const OpenPad& p : g_pads) {
+        if (p.steam_virtual) return true;
+    }
+    return false;
+}
+
+bool is_steam_virtual_id(SDL_JoystickID id) {
+    return steam_input::is_virtual_gamepad(SDL_GetGamepadVendorForID(id), SDL_GetGamepadProductForID(id));
+}
+
+void drop_physical_pads(uint64_t ts) {
+    for (auto it = g_pads.begin(); it != g_pads.end();) {
+        if (it->steam_virtual) {
+            ++it;
+            continue;
+        }
+        const OpenPad gone = *it;
+        it = g_pads.erase(it);
+        hdrumble::pad_closed(gone.pad);
+        SDL_CloseGamepad(gone.pad);
+        input::gamepad_remove_info(gone.id);
+        NXLOG_I(kTag, "gamepad %u removed: Steam Input virtual gamepad takes over", static_cast<unsigned>(gone.id));
+        input::Event e = make_event(input::EventType::GamepadRemoved, ts);
+        e.u.gamepad.id = gone.id;
+        input::queue_push(e);
+    }
+}
+#endif
+
 // Opens a gamepad that SDL reports as added and fills its info entry.
 void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
     for (const OpenPad& p : g_pads) {
         if (p.id == id) return;  // duplicate notification for a pad already open
     }
+    bool steam_virtual = false;
+#ifndef _WIN32
+    steam_virtual = is_steam_virtual_id(id);
+    if (!steam_virtual && has_steam_virtual_pad()) {
+        const char* name = SDL_GetGamepadNameForID(id);
+        NXLOG_I(kTag, "gamepad %u ignored (%s): Steam Input virtual gamepad is active", static_cast<unsigned>(id),
+                name ? name : "unknown");
+        return;
+    }
+#endif
     SDL_Gamepad* pad = SDL_OpenGamepad(id);
     if (!pad) {
         NXLOG_W(kTag, "gamepad %u: open failed: %s", static_cast<unsigned>(id), SDL_GetError());
         return;
     }
-    g_pads.push_back({id, pad});
+#ifndef _WIN32
+    if (steam_virtual) drop_physical_pads(ts);
+#endif
+    g_pads.push_back({id, pad, steam_virtual});
     hdrumble::pad_opened(pad);   // HD Rumble takes the pad when it is in use and knows the controller; virtual pads are never taken
 
     input::GamepadInfo info;
@@ -163,8 +217,8 @@ void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
     info.kind = pad_kind(pad);
     input::gamepad_set_info(info);
 
-    NXLOG_I(kTag, "gamepad %u added: \"%s\" kind=%s rumble=%d gyro=%d", static_cast<unsigned>(id), info.name,
-            pad_kind_name(info.kind), info.rumble ? 1 : 0, info.gyro ? 1 : 0);
+    NXLOG_I(kTag, "gamepad %u added: \"%s\" kind=%s rumble=%d gyro=%d%s", static_cast<unsigned>(id), info.name,
+            pad_kind_name(info.kind), info.rumble ? 1 : 0, info.gyro ? 1 : 0, steam_virtual ? " (Steam Input)" : "");
     // Motion sensors: enabled when the pad has them, skipped silently when it does not.
     const bool accel_on =
         SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL) && SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
@@ -183,6 +237,7 @@ void gamepad_opened(SDL_JoystickID id, uint64_t ts) {
 void gamepad_closed(SDL_JoystickID id, uint64_t ts) {
     for (auto it = g_pads.begin(); it != g_pads.end(); ++it) {
         if (it->id != id) continue;
+        const bool was_virtual = it->steam_virtual;
         hdrumble::pad_closed(it->pad);
         SDL_CloseGamepad(it->pad);
         g_pads.erase(it);
@@ -191,6 +246,26 @@ void gamepad_closed(SDL_JoystickID id, uint64_t ts) {
         input::Event e = make_event(input::EventType::GamepadRemoved, ts);
         e.u.gamepad.id = id;
         input::queue_push(e);
+#ifndef _WIN32
+        // Steam Input stopped managing the controller(s): fall back to the physical gamepads SDL still knows about.
+        if (was_virtual && !has_steam_virtual_pad()) {
+            int count = 0;
+            SDL_JoystickID* ids = SDL_GetGamepads(&count);
+            for (int i = 0; ids && i < count; ++i) {
+                const SDL_JoystickID pid = ids[i];
+                if (is_steam_virtual_id(pid)) continue;
+                bool open = false;
+                for (const OpenPad& p : g_pads) {
+                    if (p.id == pid) {
+                        open = true;
+                        break;
+                    }
+                }
+                if (!open) gamepad_opened(pid, ts ? ts : SDL_GetTicksNS());
+            }
+            SDL_free(ids);
+        }
+#endif
         return;
     }
 }
@@ -361,6 +436,17 @@ bool init(const InitOptions& opt) {
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SYSTEM_SCALE, "0");
     SDL_SetHint(SDL_HINT_MOUSE_RELATIVE_SPEED_SCALE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+#ifndef _WIN32
+    // SteamDeck/Game Mode and desktop Steam shortcuts: let SDL enumerate Steam Input's virtual gamepad instead of only
+    // the physical controller. Steam usually exports this itself; set it here for native launches through older wrappers.
+    // SDL reads this variable directly before its joystick subsystem enumerates devices.
+    g_steam_launch = steam_input::launched_by_steam(
+        std::getenv("SteamClientLaunch"), std::getenv("SteamAppId"), std::getenv("SteamGameId"),
+        std::getenv("SteamVirtualGamepadInfo"));
+    if (g_steam_launch) {
+        SDL_setenv_unsafe("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "1", 0);
+    }
+#endif
 
     SDL_InitFlags flags = SDL_INIT_VIDEO | SDL_INIT_EVENTS;
     if (opt.gamepads) flags |= SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD;
@@ -373,6 +459,9 @@ bool init(const InitOptions& opt) {
     const int v = SDL_GetVersion();
     NXLOG_I(kTag, "SDL %d.%d.%d initialised (gamepads %s)", SDL_VERSIONNUM_MAJOR(v), SDL_VERSIONNUM_MINOR(v),
             SDL_VERSIONNUM_MICRO(v), opt.gamepads ? "on" : "off");
+#ifndef _WIN32
+    if (g_steam_launch) NXLOG_I(kTag, "Steam launch detected: Steam Input virtual gamepad accepted");
+#endif
     return true;
 }
 

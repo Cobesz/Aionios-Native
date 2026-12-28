@@ -4,8 +4,9 @@ Symptom first. Each section says what to look at, and what it usually means.
 
 If the build from source failed, go to [QUICKSTART.md](QUICKSTART.md#common-failures) instead.
 
-The project is early: the game boots, plays the title movie, shows the Extra Content screen and runs the opening
-cutscene at 60 fps. Gameplay past the opening has not been tested, so problems there are expected and worth reporting.
+The project is early: the game boots, plays the title movie, shows the Extra Content screen, runs the opening
+cutscene and reaches the playable field and first battle at 60 fps in scripted Linux headless runs. A complete
+playthrough has not been verified, so problems later in the game are expected and worth reporting.
 
 ## Read the log before anything else
 

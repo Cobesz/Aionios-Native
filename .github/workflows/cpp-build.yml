@@ -132,3 +132,107 @@ jobs:
           cmake --build build/ci-xc3-rt --target xc3_rt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+  # Linux runtime and test compilation: the Linux port has portable POSIX shims and Linux-only backends that a Windows
+  # build cannot catch. It uses the same Ubuntu 22.04 / clang-18 / glibc 2.35 baseline as the AppImage job.
+  linux-cpp-build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect C++ or CMake changes
+        id: changes
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            changed=$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)
+          else
+            before="${{ github.event.before }}"
+            changed=""
+            if [ -n "$before" ] && [ "$before" != "0000000000000000000000000000000000000000" ]; then
+              changed=$(git diff --name-only "$before" HEAD 2>/dev/null || true)
+            fi
+            if [ -z "$changed" ]; then
+              changed=$(git diff --name-only HEAD^1 HEAD 2>/dev/null || true)
+            fi
+          fi
+          if [ -z "$changed" ]; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          hit=$(printf '%s\n' "$changed" | grep -E '^(third_party/fefw-recomp/runtime/|xc3/src/|xc3/release/|\.github/workflows/cpp-build\.yml)' || true)
+          if [ -n "$hit" ]; then
+            echo "C++/CMake changes detected:"
+            echo "$hit"
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No C++/CMake changes; skipping Linux C++ build."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install Linux build and test packages
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          set -eux
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+          # apt-cache show returns 0 even when a package is unknown, so check for a real candidate.
+          if ! apt-cache policy clang-18 2>/dev/null | grep -Eq 'Candidate: [0-9]'; then
+            sudo install -d -m 0755 /etc/apt/keyrings
+            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
+            echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list >/dev/null
+            sudo apt-get update
+          fi
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config git \
+            clang-18 lld-18 tzdata libvorbis-dev libogg-dev libvpx-dev zlib1g-dev \
+            libasound2-dev libpulse-dev libpipewire-0.3-dev \
+            libudev-dev libusb-1.0-0-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev
+          if ! command -v cmake >/dev/null || [ "$(cmake --version | head -1 | awk '{print $3}')" = "3.22.1" ]; then
+            curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
+            sudo tar -C /usr/local --strip-components=1 -xzf /tmp/cmake.tar.gz
+          fi
+
+      - name: Cache FetchContent sources
+        if: steps.changes.outputs.run == 'true'
+        uses: actions/cache@v4
+        with:
+          path: work/deps
+          key: aionios-linux-cpp-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake') }}
+
+      - name: Configure runtime and tests (Linux)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          cmake -S third_party/fefw-recomp/runtime -B xc3/build/linux-ci-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DNXRT_BUILD_TESTS=ON -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_GAMES=ON -DNXRT_ASTC2BC7=OFF \
+            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" \
+            -DNXRT_RECOMP_INCLUDE="$GITHUB_WORKSPACE/third_party/fefw-recomp/recomp/include" \
+            -DNXRT_TEST_GAME=xc3ns2
+
+      - name: Build and run nxrt_tests (Linux)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          cmake --build xc3/build/linux-ci-tests --target nxrt_tests -j"$(nproc)"
+          xc3/build/linux-ci-tests/nxrt_tests --all
+
+      - name: Configure xc3_rt (Linux shared library)
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          cmake -S xc3/release -B xc3/build/linux-ci-rt -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+            -DXC2_BUILD_STAMP="$(git describe --tags --always --dirty)" \
+            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" -DNXRT_ASTC2BC7=OFF \
+            -DXC3_LTO=OFF -DXC3_PGO=off
+
+      - name: Build xc3_rt (Linux)
+        if: steps.changes.outputs.run == 'true'
+        run: cmake --build xc3/build/linux-ci-rt --target xc3_rt -j"$(nproc)"
+

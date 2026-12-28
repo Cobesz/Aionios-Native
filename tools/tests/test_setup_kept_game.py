@@ -89,8 +89,15 @@ class KeptGameTests(unittest.TestCase):
             quiet = setup.Reporter(None)                      # no log file: it would stay open under the folder
             stack.enter_context(mock.patch.object(setup, "Reporter", return_value=quiet))
             stack.enter_context(mock.patch.object(setup, "recipe_key", return_value={"recipe": 1}))
+            def run_stage(*a, _n=None):
+                ran.append(_n)
+                if _n == "stage_link":
+                    self.write(self.L.exe, b"exe")
+                elif _n == "stage_config":
+                    self.write(self.L.ini, b"[x]\n")
+
             for name in ("ensure_zig", "stage_extract") + AFTER_UNPACKING:
-                stack.enter_context(mock.patch.object(setup, name, side_effect=lambda *a, _n=name: ran.append(_n)))
+                stack.enter_context(mock.patch.object(setup, name, side_effect=lambda *a, _n=name: run_stage(*a, _n=_n)))
             stack.enter_context(contextlib.redirect_stdout(out))
             rc = setup.cmd_prepare(self.args)
         return rc, ran, out.getvalue()

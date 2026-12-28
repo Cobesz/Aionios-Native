@@ -14,6 +14,9 @@
 #include <string>
 #include <utility>
 #include <vector>
+#ifndef _WIN32
+#include <sys/mman.h>
+#endif
 
 NXTEST_GROUP(memory)
 
@@ -43,7 +46,8 @@ __declspec(noinline) void access_byte(uint64_t addr, bool write) {
 }
 
 // 1 when one byte at addr can be read (write = false) or written (write = true), 0 when it raises an access violation.
-// Kept free of C++ objects so that the __try block is legal.
+// Kept free of C++ objects so that the __try block is legal (Windows); Linux uses the host fault guard.
+#ifdef _WIN32
 __declspec(noinline) int touch(uint64_t addr, bool write) {
     int ok = 1;
     __try {
@@ -53,6 +57,13 @@ __declspec(noinline) int touch(uint64_t addr, bool write) {
     }
     return ok;
 }
+#else
+namespace { struct TouchCtx { uint64_t addr; bool write; }; void touch_call(void* p) { auto* c = static_cast<TouchCtx*>(p); access_byte(c->addr, c->write); } }
+__declspec(noinline) int touch(uint64_t addr, bool write) {
+    TouchCtx c{addr, write};
+    return nxrt_fault_catch(touch_call, &c) ? 0 : 1;
+}
+#endif
 
 uint32_t* word_at(uint64_t addr) { return reinterpret_cast<uint32_t*>(addr); }
 
@@ -643,6 +654,39 @@ NXTEST(alias_guard_reserves_until_released_or_mapped) {
     CHECK_EQ(host_state(base2), static_cast<DWORD>(MEM_FREE));
     nxrt::config_set("memory", "hold_window", "auto");
 }
+
+#ifndef _WIN32
+// Linux: VirtualQuery answers registered ranges from g_mem and stops free gaps at them, without a /proc/self/maps
+// reload on every VirtualAlloc/VirtualFree; releasing a registered region also drops it from the cached map.
+NXTEST(virtual_query_tracks_registered_mappings_without_map_reload) {
+    mem::shutdown();
+    nxrt::config_set("memory", "hold_window", "false");
+    CHECK(mem::init());
+    const uint64_t base = mem::alias_base();
+    mem::release_alias_guard();
+    MEMORY_BASIC_INFORMATION mbi{};
+    CHECK_EQ(VirtualQuery(reinterpret_cast<const void*>(base), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.State, static_cast<DWORD>(MEM_FREE));          // loads the cached maps snapshot while the window is empty
+    CHECK(mem::host_reserve_at(base + 2 * kGr, kGr, true));      // a new registered region, no maps invalidation
+    CHECK_EQ(host_state(base + 2 * kGr), static_cast<DWORD>(MEM_RESERVE));
+    CHECK_EQ(VirtualQuery(reinterpret_cast<const void*>(base + kGr), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.State, static_cast<DWORD>(MEM_FREE));
+    CHECK_EQ(mbi.RegionSize, static_cast<SIZE_T>(kGr));          // the free gap ends at the registered region
+    // Force a fresh maps snapshot while the region exists, then release it: the cached entry must go too.
+    void* raw = ::mmap(nullptr, kGr, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(raw != MAP_FAILED);
+    DWORD old = 0;
+    CHECK(VirtualProtect(raw, 4096, PAGE_READONLY, &old));
+    CHECK_EQ(VirtualQuery(raw, &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.State, static_cast<DWORD>(MEM_COMMIT));
+    CHECK(mem::host_release_at(base + 2 * kGr, kGr));
+    CHECK_EQ(host_state(base + 2 * kGr), static_cast<DWORD>(MEM_FREE));
+    CHECK(mem::host_range_is_free(base + 2 * kGr, kGr));
+    ::munmap(raw, kGr);
+    mem::shutdown();
+    nxrt::config_set("memory", "hold_window", "auto");
+}
+#endif
 
 // The window is ours for the whole session: nothing else can get in, before, between and after the pieces that are in use.
 NXTEST(alias_window_stays_held) {

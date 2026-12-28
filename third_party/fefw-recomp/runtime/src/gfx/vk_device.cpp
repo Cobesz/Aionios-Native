@@ -951,6 +951,17 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     if (features_.device_diagnostic_checkpoints) dev_exts.push_back(VK_NV_DEVICE_DIAGNOSTIC_CHECKPOINTS_EXTENSION_NAME);
     features_.external_memory_host = has_dext(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
     if (features_.external_memory_host) dev_exts.push_back(VK_EXT_EXTERNAL_MEMORY_HOST_EXTENSION_NAME);
+#ifndef _WIN32
+    // Linux/RADV: export a host-visible VkDeviceMemory allocation as a dma-buf so GPU pool chunks can be native BOs
+    // instead of userptr BOs (nvn_gpu_pool.cpp). Without this, amdgpu re-pins every userptr page on every submission.
+    features_.external_memory_dmabuf = has_dext(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME) &&
+                                       has_dext(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+    if (features_.external_memory_dmabuf) {
+        if (has_dext(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME)) dev_exts.push_back(VK_KHR_EXTERNAL_MEMORY_EXTENSION_NAME);
+        dev_exts.push_back(VK_KHR_EXTERNAL_MEMORY_FD_EXTENSION_NAME);
+        dev_exts.push_back(VK_EXT_EXTERNAL_MEMORY_DMA_BUF_EXTENSION_NAME);
+    }
+#endif
     features_.memory_budget = has_dext(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     if (features_.memory_budget) dev_exts.push_back(VK_EXT_MEMORY_BUDGET_EXTENSION_NAME);
     // [gfx] upscaler_memory_first: FSR's own memory is the last Windows moves off the card (extras/ffx_memory.h). auto: AMD's cards, the only

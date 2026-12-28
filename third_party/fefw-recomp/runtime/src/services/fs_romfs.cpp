@@ -103,10 +103,32 @@ bool to_wide(const std::string& s, std::wstring& out) {
 
 // Host paths that may exceed MAX_PATH get the extended-length prefix. The input must already use backslashes.
 std::wstring long_path(std::wstring p) {
+#ifdef _WIN32
     std::replace(p.begin(), p.end(), L'/', L'\\');
     if (p.size() < kLongPath || p.compare(0, 4, L"\\\\?\\") == 0) return p;
     if (p.compare(0, 2, L"\\\\") == 0) return L"\\\\?\\UNC\\" + p.substr(2);
     return L"\\\\?\\" + p;
+#else
+    // Linux: keep the path as it is; '/' is the separator (the extended-length \\?\ prefix is a Windows-only rule).
+    return p;
+#endif
+}
+
+// std::filesystem::path uses UTF-8 bytes on Linux; do not go through the locale-dependent wstring() conversions.
+inline std::wstring host_wstring(const std::filesystem::path& p) {
+#ifdef _WIN32
+    return p.wstring();
+#else
+    return nxrt_widen_s(p.native());
+#endif
+}
+
+inline std::filesystem::path host_path(const std::wstring& w) {
+#ifdef _WIN32
+    return std::filesystem::path(w);
+#else
+    return std::filesystem::path(nxrt_narrow_w(w));
+#endif
 }
 
 // One folder or file of the host tree. Layout fields are filled in once the tree is complete.
@@ -210,7 +232,11 @@ std::map<std::string, std::vector<std::string>> read_mod_layers(const std::files
     std::error_code ec;
     const std::filesystem::path p = mods_dir / ".mod_layers.tsv";
     if (!std::filesystem::is_regular_file(p, ec)) return out;
+#ifdef _WIN32
     std::ifstream in(long_path(p), std::ios::binary);
+#else
+    std::ifstream in(p, std::ios::binary);
+#endif
     if (!in) return out;
     std::string line;
     while (std::getline(in, line)) {
@@ -283,7 +309,7 @@ std::vector<std::filesystem::path> mod_romfs_roots(const std::filesystem::path& 
         std::vector<std::filesystem::path> hits;
         for (std::filesystem::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             std::string tid;
-            if (!it->is_directory(ec) || !to_utf8(it->path().filename().wstring(), tid) || !is_hex16(tid)) continue;
+            if (!it->is_directory(ec) || !to_utf8(host_wstring(it->path().filename()), tid) || !is_hex16(tid)) continue;
             const std::filesystem::path cand = it->path() / "romfs";
             if (!std::filesystem::is_directory(cand, ec)) continue;
             const std::string low = lower_ascii(tid);
@@ -309,7 +335,7 @@ std::vector<std::filesystem::path> mod_romfs_roots(const std::filesystem::path& 
         static std::set<std::filesystem::path> said;
         std::lock_guard<std::mutex> lk(mu);
         std::string name;
-        if (said.insert(mod).second && to_utf8(mod.filename().wstring(), name))
+        if (said.insert(mod).second && to_utf8(host_wstring(mod.filename()), name))
             NXLOG_W("mods", "mods: %s holds %zu variants: keep the folder of the one you want and remove the others", name.c_str(),
                     below.size());
     }
@@ -368,12 +394,12 @@ Converted converted_copy(const std::string& mod, const std::string& key, LooseMo
     std::wstring w;
     if (!to_wide(dir + "/" + mod + "/" + key, w)) return Converted::No;
     std::error_code ec;
-    const std::filesystem::path p = std::filesystem::absolute(std::filesystem::path(w), ec);
-    if (ec || !std::filesystem::is_regular_file(long_path(p.wstring()), ec)) return Converted::No;
-    const uint64_t size = std::filesystem::file_size(long_path(p.wstring()), ec);
+    const std::filesystem::path p = std::filesystem::absolute(host_path(w), ec);
+    if (ec || !std::filesystem::is_regular_file(host_path(long_path(host_wstring(p))), ec)) return Converted::No;
+    const uint64_t size = std::filesystem::file_size(host_path(long_path(host_wstring(p))), ec);
     if (ec) return Converted::No;
     if (size == 0) return Converted::LeaveOut;
-    f.path = long_path(p.wstring());
+    f.path = long_path(host_wstring(p));
     f.size = size;
     return Converted::Yes;
 }
@@ -385,14 +411,14 @@ void collect_loose(const std::filesystem::path& host, const std::string& rel, co
     std::error_code ec;
     for (std::filesystem::directory_iterator it(host, ec), end; !ec && it != end; it.increment(ec)) {
         std::string name;
-        if (!to_utf8(it->path().filename().wstring(), name) || name.empty()) continue;
+        if (!to_utf8(host_wstring(it->path().filename()), name) || name.empty()) continue;
         const std::filesystem::file_status stat = it->symlink_status(ec);
         if (ec || std::filesystem::is_symlink(stat)) continue;
         const std::string key = lower_ascii(rel.empty() ? name : rel + "/" + name);
         if (std::filesystem::is_directory(stat)) {
             collect_loose(it->path(), key, owner, out);
         } else if (std::filesystem::is_regular_file(stat) && !is_archive_name(key)) {
-            LooseModFile f{long_path(it->path().wstring()), it->file_size(ec), owner};
+            LooseModFile f{long_path(host_wstring(it->path())), it->file_size(ec), owner};
             if (ec) continue;
             if (converted_copy(owner, key, f) == Converted::LeaveOut) f = LooseModFile{{}, 0, owner};   // no path: see below
             out[key] = std::move(f);
@@ -408,7 +434,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
     std::filesystem::directory_iterator it(host, ec), end;
     for (; !ec && it != end; it.increment(ec)) {
         std::string name;
-        if (!to_utf8(it->path().filename().wstring(), name) || name.empty()) {
+        if (!to_utf8(host_wstring(it->path().filename()), name) || name.empty()) {
             NXLOG_W("mods", "mod %s: cannot use a file name under %s", st.name.c_str(), shown(dir).c_str());
             continue;
         }
@@ -429,7 +455,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
                 k.name = name;
                 k.path = dir.path + "/" + name;
                 k.is_dir = true;
-                k.host = long_path(it->path().wstring());
+                k.host = long_path(host_wstring(it->path()));
                 dir.kids.push_back(std::move(k));
                 kid = &dir.kids.back();
             }
@@ -447,7 +473,7 @@ void overlay_dir(Node& dir, const std::filesystem::path& host, ModStats& st,
             NXLOG_W("mods", "mod %s: cannot read the size of %s", st.name.c_str(), (dir.path + "/" + name).c_str());
             continue;
         }
-        const std::wstring wfile = long_path(it->path().wstring());
+        const std::wstring wfile = long_path(host_wstring(it->path()));
         const std::string full_rel = dir.path + "/" + name;
         if (loose_out) {
             std::string key = lower_ascii(full_rel);
@@ -728,7 +754,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
     std::vector<std::string> present;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
         std::string name;
-        if (!to_utf8(it->path().filename().wstring(), name)) continue;
+        if (!to_utf8(host_wstring(it->path().filename()), name)) continue;
         if (name.empty() || name[0] == '.') continue;  // skip launcher side-files (.mod_layers.tsv, etc.)
         if (std::filesystem::is_directory(it->symlink_status(ec))) present.push_back(name);
     }
@@ -788,10 +814,10 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
                     for (std::filesystem::recursive_directory_iterator it(opt_ard, lec), end; !lec && it != end; it.increment(lec)) {
                         if (!it->is_regular_file(lec)) continue;
                         std::string a_rel;
-                        if (!to_utf8(it->path().lexically_relative(opt_ard).wstring(), a_rel)) continue;
+                        if (!to_utf8(host_wstring(it->path().lexically_relative(opt_ard)), a_rel)) continue;
                         if (a_rel.size() < 5 || a_rel.compare(a_rel.size() - 4, 4, ".rec") != 0) continue;
                         a_rel.resize(a_rel.size() - 4);
-                        out.recs[normalize_rel_key(std::move(a_rel))] = long_path(it->path().wstring());
+                        out.recs[normalize_rel_key(std::move(a_rel))] = long_path(host_wstring(it->path()));
                     }
                 }
             }
@@ -812,10 +838,10 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
                 for (std::filesystem::recursive_directory_iterator it(recs_dir, rec_ec), end; !rec_ec && it != end; it.increment(rec_ec)) {
                     if (!it->is_regular_file(rec_ec)) continue;
                     std::string rel;
-                    if (!to_utf8(it->path().lexically_relative(recs_dir).wstring(), rel)) continue;
+                    if (!to_utf8(host_wstring(it->path().lexically_relative(recs_dir)), rel)) continue;
                     if (rel.size() < 5 || rel.compare(rel.size() - 4, 4, ".rec") != 0) continue;
                     rel.resize(rel.size() - 4);
-                    out.recs[normalize_rel_key(std::move(rel))] = long_path(it->path().wstring());
+                    out.recs[normalize_rel_key(std::move(rel))] = long_path(host_wstring(it->path()));
                 }
                 NXLOG_I("mods", "mods: %s: %zu archive record(s)", name.c_str(), out.recs.size() - before);
                 std::error_code tail_ec;
@@ -827,7 +853,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
                         this_has_tail = true;
                         TailSlice sl;
                         sl.kind = TailSlice::Kind::RawFile;
-                        sl.path = long_path(tail.wstring());
+                        sl.path = long_path(host_wstring(tail));
                         sl.offset = this_tail_base;
                         sl.size = sz;
                         sl.owner = name;
@@ -842,7 +868,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
             for (const std::filesystem::path& r : roots) {
                 const std::filesystem::path mod_arh = r / (arc.arh.empty() ? std::string("none.arh") : arc.arh);
                 if (std::filesystem::is_regular_file(mod_arh, arh_ec))
-                    out.arh_layers.push_back(ArhLayer{long_path(mod_arh.wstring()), this_tail_base, this_has_tail, name});
+                    out.arh_layers.push_back(ArhLayer{long_path(host_wstring(mod_arh)), this_tail_base, this_has_tail, name});
             }
         }
         if (program)
@@ -881,7 +907,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
 // Fills dir.kids from the host folder dir.host, recursively. False with msg set at the first entry that cannot be described.
 bool scan(Node& dir, std::string& msg) {
     std::error_code ec;
-    std::filesystem::directory_iterator it(std::filesystem::path(dir.host), ec);
+    std::filesystem::directory_iterator it(host_path(dir.host), ec);
     if (ec) {
         msg = "cannot read folder " + shown(dir);
         return false;
@@ -895,7 +921,7 @@ bool scan(Node& dir, std::string& msg) {
         if (it == end) break;
         const std::filesystem::directory_entry& e = *it;
         std::string name;
-        if (!to_utf8(e.path().filename().wstring(), name) || name.empty() || name.size() > kMaxName) {
+        if (!to_utf8(host_wstring(e.path().filename()), name) || name.empty() || name.size() > kMaxName) {
             msg = "name cannot be stored in a RomFS (1 to 255 bytes of UTF-8): " + shown(dir) + "/" + name;
             return false;
         }
@@ -906,7 +932,7 @@ bool scan(Node& dir, std::string& msg) {
             msg = "path too long for a RomFS (0x300 bytes): " + k.path;
             return false;
         }
-        k.host = long_path(e.path().wstring());
+        k.host = long_path(host_wstring(e.path()));
         std::error_code sec;
         const std::filesystem::file_status st = e.symlink_status(sec);
         if (sec) {
@@ -1187,14 +1213,14 @@ bool make_layout(const std::string& host_dir, Layout& L, std::string* err) {
         return false;
     }
     std::error_code ec;
-    const std::filesystem::path abs = std::filesystem::absolute(std::filesystem::path(wdir), ec);
+    const std::filesystem::path abs = std::filesystem::absolute(host_path(wdir), ec);
     if (ec || (!packaged && !std::filesystem::is_directory(abs, ec))) {
         if (err) *err = "not a folder: " + host_dir;
         return false;
     }
     Node root;
     root.is_dir = true;
-    root.host = long_path(abs.wstring());
+    root.host = long_path(host_wstring(abs));
     if (!(packaged ? scan_nup(host_dir, root, msg) : scan(root, msg))) {
         if (err) *err = msg;
         return false;
@@ -1542,17 +1568,17 @@ struct RomfsImage::Impl {
         };
         while (len > 0) {
             if (at < 0x30ull) {
-                const uint64_t n = std::min(len, 0x30ull - at);
+                const uint64_t n = std::min<uint64_t>(len, 0x30ull - at);
                 std::memcpy(dst, sl.xbc1_hdr.data() + at, static_cast<size_t>(n));
                 dst += n; at += n; len -= n;
             } else if (at < blocks_start) {
-                const uint64_t n = std::min(len, blocks_start - at);
+                const uint64_t n = std::min<uint64_t>(len, blocks_start - at);
                 std::memcpy(dst, zhdr + (at - 0x30ull), static_cast<size_t>(n));
                 dst += n; at += n; len -= n;
             } else if (at < trailer_start) {
                 const uint64_t rel = at - blocks_start;
                 constexpr uint64_t kFullBlock = 5ull + 65535ull;
-                const uint64_t bi = std::min(rel / kFullBlock, blocks - 1ull);
+                const uint64_t bi = std::min<uint64_t>(rel / kFullBlock, blocks - 1ull);
                 const uint64_t b_start = bi * kFullBlock;
                 const uint64_t raw_off = bi * 65535ull;
                 const uint16_t blen = static_cast<uint16_t>(std::min<uint64_t>(65535ull, sl.raw_size - raw_off));
@@ -1564,7 +1590,7 @@ struct RomfsImage::Impl {
                 };
                 const uint64_t in_b = rel - b_start;
                 if (in_b < 5ull) {
-                    const uint64_t n = std::min(len, 5ull - in_b);
+                    const uint64_t n = std::min<uint64_t>(len, 5ull - in_b);
                     std::memcpy(dst, bhdr + in_b, static_cast<size_t>(n));
                     dst += n; at += n; len -= n;
                 } else {

@@ -179,6 +179,7 @@ bool parse_seg_off(std::string_view s, unsigned& seg) {
 
 std::string undecorate(const std::string& raw) {
     if (raw.size() < 2 || raw[0] != '?') return raw;
+#ifdef _WIN32
     constexpr DWORD kFlags = UNDNAME_NO_ACCESS_SPECIFIERS | UNDNAME_NO_MEMBER_TYPE | UNDNAME_NO_ALLOCATION_LANGUAGE;
     char buf[4096];
     std::lock_guard lk(g_dbghelp_mu);
@@ -186,6 +187,10 @@ std::string undecorate(const std::string& raw) {
     if (n == 0) return raw;
     buf[sizeof buf - 1] = '\0';
     return buf;
+#else
+    // Linux (Itanium ABI): the map holds mangled names; demangle through the C++ ABI when available is optional, keep raw.
+    return raw;
+#endif
 }
 
 struct RawSymbol {
@@ -355,6 +360,7 @@ bool read_file(const std::string& path, std::string& text) {
 // there is none (the package flavour links with /PDBALTPATH:pkp.pdb: a bare name, which the caller resolves against the
 // exe folder anyway).
 std::string map_path_from_debug_directory(HMODULE mod) {
+#ifdef _WIN32
     const auto* base = reinterpret_cast<const unsigned char*>(mod);
     if (!base) return {};
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
@@ -376,12 +382,17 @@ std::string map_path_from_debug_directory(HMODULE mod) {
         return pdb.substr(0, dot) + ".map";
     }
     return {};
+#else
+    (void)mod;
+    return {};
+#endif
 }
 
 // "Timestamp is XXXXXXXX" of a map against a module's header: the map belongs to this build of that module. A map from
 // an older link has the same section names and plausible-looking addresses, so this is the only thing standing between a
 // dump and a confidently wrong function name (measured 2026-12-01: a five-day-old xc2_rt.map beside a fresh DLL).
 bool map_matches_module(const std::string& text, HMODULE mod) {
+#ifdef _WIN32
     constexpr std::string_view kTs = "Timestamp is ";
     const size_t p = text.find(kTs);
     if (p == std::string::npos || p > 4096) return false;
@@ -399,6 +410,11 @@ bool map_matches_module(const std::string& text, HMODULE mod) {
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
     if (nt->Signature != IMAGE_NT_SIGNATURE) return false;
     return digits == 8 && v == nt->FileHeader.TimeDateStamp;
+#else
+    // Linux: the linker map format is not the MSVC map; accept the file when it carries the timestamp header.
+    (void)mod;
+    return text.find("Timestamp is ") != std::string::npos || text.find("Address") != std::string::npos;
+#endif
 }
 
 // Defined below, once symbols_load_image_map exists: the map of the module this code is in, when that is not the exe.

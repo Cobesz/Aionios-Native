@@ -17,6 +17,10 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <cstdlib>
+#include <fstream>
+#include <unistd.h>
 #endif
 
 namespace nxrt::services::tz {
@@ -435,6 +439,97 @@ bool build_host_rule(RuleImage& img, std::string& name) {
     img.defaulttype = 0;
     return valid_rule(img);
 }
+#else
+// Linux: read the host's TZif file (TZ or /etc/localtime) directly into the rule table (the tzcode layout the guest uses
+// is TZif's own binary form: transitions, types and abbreviations).
+uint32_t be32(const uint8_t* p) {
+    return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | uint32_t(p[3]);
+}
+int64_t be64s(const uint8_t* p) {
+    uint64_t v = 0;
+    for (int i = 0; i < 8; ++i) v = (v << 8) | p[i];
+    return static_cast<int64_t>(v);
+}
+bool build_host_rule(RuleImage& img, std::string& name) {
+    std::string zone;
+    const char* tz = std::getenv("TZ");
+    std::string path;
+    if (tz && *tz) {
+        zone = tz;
+        if (zone[0] == ':') zone.erase(0, 1);
+        if (!zone.empty() && zone[0] == '/') path = zone;
+        else path = "/usr/share/zoneinfo/" + zone;
+    } else {
+        path = "/etc/localtime";
+        char link[512];
+        const ssize_t n = ::readlink("/etc/localtime", link, sizeof link - 1);
+        if (n > 0) {
+            link[n] = 0;
+            const std::string target = link;
+            const size_t z = target.find("/zoneinfo/");
+            if (z != std::string::npos) zone = target.substr(z + 10);
+        }
+    }
+    if (zone.empty()) zone = "Local";
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return false;
+    std::vector<uint8_t> data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    if (data.size() < 44 || std::memcmp(data.data(), "TZif", 4) != 0) return false;
+    uint32_t isutcnt = be32(&data[20]), isstdcnt = be32(&data[24]), leapcnt = be32(&data[28]);
+    uint32_t timecnt = be32(&data[32]), typecnt = be32(&data[36]), charcnt = be32(&data[40]);
+    size_t pos = 44;
+    const bool v2 = data[4] >= '2';
+    if (v2) {
+        const uint64_t skip = uint64_t(timecnt) * 4 + timecnt + uint64_t(typecnt) * 6 + charcnt + uint64_t(leapcnt) * 8 + isstdcnt + isutcnt;
+        if (skip > data.size() - pos) return false;
+        pos += static_cast<size_t>(skip);
+        if (data.size() - pos < 44 || std::memcmp(data.data() + pos, "TZif", 4) != 0) return false;
+        isutcnt = be32(&data[pos + 20]); isstdcnt = be32(&data[pos + 24]); leapcnt = be32(&data[pos + 28]);
+        timecnt = be32(&data[pos + 32]); typecnt = be32(&data[pos + 36]); charcnt = be32(&data[pos + 40]);
+        pos += 44;
+    }
+    if (timecnt > static_cast<uint32_t>(kMaxTimes) || typecnt < 1 || typecnt > static_cast<uint32_t>(kMaxTypes) ||
+        charcnt > static_cast<uint32_t>(kMaxChars))
+        return false;
+    const size_t tsize = v2 ? 8 : 4;
+    const uint64_t body = uint64_t(timecnt) * (tsize + 1) + uint64_t(typecnt) * 6 + charcnt +
+                          uint64_t(leapcnt) * (tsize + 4) + isstdcnt + isutcnt;
+    if (body > data.size() - pos) return false;
+    img.timecnt = static_cast<int32_t>(timecnt);
+    img.typecnt = static_cast<int32_t>(typecnt);
+    img.charcnt = static_cast<int32_t>(charcnt);
+    for (uint32_t i = 0; i < timecnt; ++i) {
+        img.ats[i] = v2 ? be64s(&data[pos]) : static_cast<int64_t>(be32(&data[pos]));
+        pos += tsize;
+        if (i > 0 && img.ats[i] <= img.ats[i - 1]) return false;
+    }
+    for (uint32_t i = 0; i < timecnt; ++i) {
+        const uint8_t t = data[pos++];
+        if (t >= typecnt) return false;
+        img.types[i] = t;
+    }
+    int default_ty = 0;
+    bool have_default = false;
+    for (uint32_t j = 0; j < typecnt; ++j) {
+        const int32_t utoff = static_cast<int32_t>(be32(&data[pos]));
+        pos += 4;
+        const uint8_t isdst = data[pos++];
+        const uint8_t desig = data[pos++];
+        if (desig >= charcnt) return false;
+        img.ttis[j].utoff = utoff;
+        img.ttis[j].isdst = isdst;
+        img.ttis[j].desigidx = desig;
+        img.ttis[j].ttisstd = 0;
+        img.ttis[j].ttisut = 0;
+        if (!have_default && !isdst) { default_ty = static_cast<int>(j); have_default = true; }
+    }
+    std::memcpy(img.chars, data.data() + pos, charcnt);
+    img.defaulttype = default_ty;
+    img.goback = 0;
+    img.goahead = 0;
+    name = zone;
+    return valid_rule(img);
+}
 #endif
 
 }  // namespace
@@ -453,7 +548,6 @@ void make_utc_rule(uint8_t* out) {
 }
 
 bool make_host_rule(uint8_t* out, std::string* name_out) {
-#ifdef _WIN32
     auto img = std::make_unique<RuleImage>();
     std::string name;
     if (build_host_rule(*img, name)) {
@@ -461,7 +555,6 @@ bool make_host_rule(uint8_t* out, std::string* name_out) {
         if (name_out) *name_out = name;
         return true;
     }
-#endif
     make_utc_rule(out);
     if (name_out) *name_out = "UTC";
     return false;

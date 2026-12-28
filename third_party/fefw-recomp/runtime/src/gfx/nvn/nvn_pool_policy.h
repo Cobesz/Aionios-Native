@@ -58,4 +58,15 @@ inline bool pool_destroy_should_spread(bool shutting_down, bool backend_active, 
     return !shutting_down && backend_active && (chunk_count + span_count > 1);
 }
 
+struct DmabufExportSupport {
+    bool supported = false;
+    bool dedicated_only = false;
+};
+
+// Exact Vulkan external-buffer query result for the pool buffer usage/handle type: export requires both the
+// EXPORTABLE feature and a compatible dma-buf handle; dedicated-only allocations must chain VkMemoryDedicatedAllocateInfo.
+inline DmabufExportSupport dmabuf_export_support(bool exportable, bool dedicated_only, bool compatible_handle) {
+    return {exportable && compatible_handle, dedicated_only};
+}
+
 }  // namespace nxrt::nvn::be::gpu

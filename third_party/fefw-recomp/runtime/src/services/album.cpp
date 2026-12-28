@@ -27,11 +27,16 @@
 #include "nxrt/log.h"
 #include "services_internal.h"
 
+#ifdef _WIN32
 #include <windows.h>
 #include <wincodec.h>
 
 #pragma comment(lib, "windowscodecs")
 #pragma comment(lib, "ole32")
+#else
+#include <windows.h>
+#include <zlib.h>
+#endif
 
 namespace nxrt::services {
 
@@ -48,10 +53,17 @@ constexpr uint8_t kStorageSd = 1;       // CapsAlbumStorage_Sd
 constexpr uint8_t kContentScreenshot = 0;
 
 std::filesystem::path exe_dir() {
+#ifdef _WIN32
     wchar_t buf[MAX_PATH];
     const DWORD n = GetModuleFileNameW(nullptr, buf, MAX_PATH);
     if (n == 0 || n >= MAX_PATH) return std::filesystem::current_path();
     return std::filesystem::path(buf).parent_path();
+#else
+    char buf[4096];
+    const unsigned int n = GetModuleFileNameA(nullptr, buf, sizeof buf);
+    if (n == 0 || n >= sizeof buf) return std::filesystem::current_path();
+    return std::filesystem::path(buf).parent_path();
+#endif
 }
 
 template <typename T>
@@ -68,6 +80,7 @@ std::filesystem::path album_dir() {
     return d.is_absolute() ? d : exe_dir() / d;
 }
 
+#ifdef _WIN32
 bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uint32_t width, uint32_t height, std::string* err) {
     // 24-bit BGR rows (the album keeps no alpha; the game's alpha channel is whatever its render target held).
     const size_t stride = static_cast<size_t>(width) * 3;
@@ -119,6 +132,68 @@ bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uin
     }
     return true;
 }
+#else  // Linux: a plain 8-bit RGBA PNG written with zlib (no WIC on Linux).
+namespace {
+void png_u32_be(std::vector<uint8_t>& o, uint32_t v) {
+    o.push_back(static_cast<uint8_t>(v >> 24));
+    o.push_back(static_cast<uint8_t>(v >> 16));
+    o.push_back(static_cast<uint8_t>(v >> 8));
+    o.push_back(static_cast<uint8_t>(v));
+}
+void png_chunk(std::vector<uint8_t>& o, const char type[4], const uint8_t* data, size_t n) {
+    std::vector<uint8_t> body;
+    body.reserve(n + 4);
+    body.insert(body.end(), type, type + 4);
+    if (n) body.insert(body.end(), data, data + n);
+    png_u32_be(o, static_cast<uint32_t>(n));
+    o.insert(o.end(), body.begin(), body.end());
+    const uLong crc = ::crc32(0, body.data(), static_cast<uInt>(body.size()));
+    png_u32_be(o, static_cast<uint32_t>(crc));
+}
+}  // namespace
+
+bool album_write_png(const std::filesystem::path& file, const uint8_t* rgba, uint32_t width, uint32_t height, std::string* err) {
+    // Scanlines: filter byte 0 then RGBA rows.
+    std::vector<uint8_t> raw;
+    raw.reserve((static_cast<size_t>(width) * 4 + 1) * height);
+    for (uint32_t y = 0; y < height; ++y) {
+        raw.push_back(0);
+        raw.insert(raw.end(), rgba + static_cast<size_t>(y) * width * 4, rgba + static_cast<size_t>(y + 1) * width * 4);
+    }
+    uLongf zlen = ::compressBound(static_cast<uLong>(raw.size()));
+    std::vector<uint8_t> z(zlen);
+    if (::compress2(z.data(), &zlen, raw.data(), static_cast<uLong>(raw.size()), 6) != Z_OK) {
+        if (err) *err = "zlib compress2 failed";
+        return false;
+    }
+    std::vector<uint8_t> png = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
+    std::vector<uint8_t> ihdr;
+    png_u32_be(ihdr, width);
+    png_u32_be(ihdr, height);
+    ihdr.push_back(8);   // bit depth
+    ihdr.push_back(6);   // colour type RGBA
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    ihdr.push_back(0);
+    png_chunk(png, "IHDR", ihdr.data(), ihdr.size());
+    png_chunk(png, "IDAT", z.data(), zlen);
+    png_chunk(png, "IEND", nullptr, 0);
+    FILE* f = std::fopen(file.string().c_str(), "wb");
+    if (!f) {
+        if (err) *err = "cannot open the album file for writing";
+        return false;
+    }
+    const bool ok = std::fwrite(png.data(), 1, png.size(), f) == png.size();
+    std::fclose(f);
+    if (!ok) {
+        if (err) *err = "cannot write the album file";
+        std::error_code ec;
+        std::filesystem::remove(file, ec);
+        return false;
+    }
+    return true;
+}
+#endif
 
 namespace {
 
@@ -154,7 +229,11 @@ uint32_t save_screenshot(Request& req, Response& rsp) {
     const std::time_t t = std::chrono::system_clock::to_time_t(now);
     const int ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch()).count() % 1000);
     std::tm lt{};
+#ifdef _WIN32
     localtime_s(&lt, &t);
+#else
+    localtime_r(&t, &lt);
+#endif
 
     std::lock_guard<std::mutex> lk(save_mu);
     const std::filesystem::path dir = album_dir();

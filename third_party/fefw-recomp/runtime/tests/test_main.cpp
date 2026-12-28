@@ -2,11 +2,17 @@
 #include "test_framework.h"
 #include "project_root.h"
 
-#include <windows.h>
-
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <set>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
 
 #ifdef NXRT_TEST_GAME_REGISTER
 void NXRT_TEST_GAME_REGISTER();     // the test game (CMakeLists.txt NXRT_TEST_GAME): the tests run with its tables registered (docs/GAME_BOUNDARY.md)
@@ -36,12 +42,23 @@ void skip(const char* why) {
 }
 void run_alone(const char* group, const char* name, void (*fn)()) {
     if (std::getenv(kAlone)) { fn(); return; }
+    const std::string full = std::string(group) + "." + name;
+#ifdef _WIN32
     char exe[MAX_PATH] = {};
     GetModuleFileNameA(nullptr, exe, MAX_PATH);
-    const std::string full = std::string(group) + "." + name;
     _putenv_s(kAlone, "1");
     const int rc = std::system((std::string("\"\"") + exe + "\" " + full + "\"").c_str());   // cmd /c strips the outer pair of quotes
     _putenv_s(kAlone, "");
+#else
+    char exe[4096] = {};
+    const ssize_t n = ::readlink("/proc/self/exe", exe, sizeof(exe) - 1);
+    if (n <= 0) { fail(__FILE__, __LINE__, full.c_str(), "could not find the test executable"); return; }
+    exe[n] = '\0';
+    setenv(kAlone, "1", 1);
+    const int raw = std::system((std::string("\"") + exe + "\" \"" + full + "\"").c_str());
+    unsetenv(kAlone);
+    const int rc = WIFEXITED(raw) ? WEXITSTATUS(raw) : raw;
+#endif
     if (rc == kSkippedAlone) t_skipped = true;
     else if (rc != 0) fail(__FILE__, __LINE__, full.c_str(), "in a process of its own returned " + std::to_string(rc));
 }
@@ -55,7 +72,11 @@ int main(int argc, char** argv) {
 #endif
     // The runtime opens its shader cache only from [nvn] shader_cache / NXRT_NVN_SHADER_CACHE (no work-folder fallback),
     // so the test process points it at the game's cache unless the environment already sets it.
+#ifdef _WIN32
     if (!std::getenv("NXRT_NVN_SHADER_CACHE") && !project_root().empty()) _putenv_s("NXRT_NVN_SHADER_CACHE", project_path("work/shader_cache/spirv").c_str());
+#else
+    if (!std::getenv("NXRT_NVN_SHADER_CACHE") && !project_root().empty()) setenv("NXRT_NVN_SHADER_CACHE", project_path("work/shader_cache/spirv").c_str(), 1);
+#endif
     if (argc >= 2 && !std::strcmp(argv[1], "--list")) {
         std::set<std::string> groups;
         for (auto& c : cases()) groups.insert(c.group);
@@ -97,5 +118,13 @@ int main(int argc, char** argv) {
         return 2;
     }
     std::printf("SUMMARY %s: %d passed, %d failed, %d skipped (of %d)\n", want, passed, failed, skipped, ran);
+#ifndef _WIN32
+    // Detached runtime threads (gauge monitor, audio/disk releasers) wait on static condition variables; glibc's
+    // pthread_cond_destroy blocks on a static destructor at exit. Leave through _Exit with the report already flushed.
+    std::fflush(stdout);
+    std::fflush(stderr);
+    std::_Exit(failed ? 1 : 0);
+#else
     return failed ? 1 : 0;
+#endif
 }

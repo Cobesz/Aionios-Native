@@ -53,3 +53,7 @@ __pycache__/
 CLAUDE.md
 CLAUDE.local.md
 .claude/
+.idea/
+# local OpenCode agent configuration (kept untracked, not part of the PR)
+.opencode/
+opencode.json

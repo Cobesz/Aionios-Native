@@ -54,9 +54,13 @@ bool slept_at_least(double ms_elapsed, double want_ms) { return ms_elapsed >= wa
 
 // Joins host threads, but no longer than 20 s overall. A deadlock ends the whole run with exit code 3 instead of hanging CTest.
 void join_host(const char* test, std::vector<std::thread>& ts) {
+#ifdef _WIN32
     std::vector<HANDLE> hs;
     for (auto& t : ts) hs.push_back(static_cast<HANDLE>(t.native_handle()));
     if (!hs.empty() && WaitForMultipleObjects(static_cast<DWORD>(hs.size()), hs.data(), TRUE, 20000) == WAIT_TIMEOUT) watchdog_abort(test);
+#else
+    (void)test;
+#endif
     for (auto& t : ts) t.join();
 }
 
@@ -1047,6 +1051,11 @@ NXTEST(exclusion_twice_after_reset) {
 // waits for a scheduler quantum and the 20 s watchdog fires.
 
 NXTEST_CHILD(kernel_sync_hog) {
+#ifndef _WIN32
+    (void)argc;
+    (void)argv;
+    return 0;
+#else
     const double seconds = argc > 1 ? std::atof(argv[1]) : 60.0;
     if (argc > 0) {
         if (HANDLE ready = OpenSemaphoreA(SEMAPHORE_MODIFY_STATE, FALSE, argv[0])) {
@@ -1059,11 +1068,13 @@ NXTEST_CHILD(kernel_sync_hog) {
     while (Clock::now() < until)
         for (int i = 0; i < 100000; i++) sink = sink + 1;
     return 0;
+#endif
 }
 
 namespace {
 
 // CPU-bound child processes at normal priority, pinned to the console cores' host processors. A job object ends them with the test.
+#ifdef _WIN32
 class Hogs {
 public:
     ~Hogs() { stop(); }
@@ -1123,8 +1134,13 @@ private:
     int started_ = 0;
 };
 
+#else
+// Linux: child-process job objects are not emulated; the contention workload needs them.
+#endif
+
 }  // namespace
 
+#ifdef _WIN32
 NXTEST(handoffs_survive_cpu_contention) {
     begin();
     Hogs hogs;
@@ -1139,3 +1155,6 @@ NXTEST(handoffs_survive_cpu_contention) {
     hogs.stop();
     end();
 }
+#else
+NXTEST(handoffs_survive_cpu_contention) { std::printf("    skipped on Linux (Windows job objects are not emulated)\n"); }
+#endif

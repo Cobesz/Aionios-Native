@@ -468,7 +468,17 @@ uint64_t core_watch_mask(uint32_t host_tid, uint64_t own, uint64_t pool, const s
     }
     uint64_t others = 0;                       // the watch itself stays off the cores it watches
     for (const Watched& o : w.list) others |= o.own;
+#ifdef _WIN32
     if (pool & ~others) SetThreadAffinityMask(w.th.native_handle(), static_cast<DWORD_PTR>(pool & ~others));
+#else
+    if (pool & ~others) {
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        for (int c = 0; c < 64 && c < CPU_SETSIZE; ++c)
+            if ((pool & ~others) & (1ull << c)) CPU_SET(c, &set);
+        pthread_setaffinity_np(w.th.native_handle(), sizeof set, &set);
+    }
+#endif
     return own;
 }
 

@@ -55,6 +55,7 @@ void begin() {
 }  // namespace
 
 NXTEST(boosts_a_lowest_band_thread_that_other_programs_starve) {
+#ifdef _WIN32
     begin();
     nxrt::config_set("sched", "affinity", "strict");   // the pinned placement of [sched] affinity = strict
     k::sched_reset_for_tests();
@@ -103,11 +104,15 @@ NXTEST(boosts_a_lowest_band_thread_that_other_programs_starve) {
     CHECK_MSG(without < 500, "the hogs did not starve the thread: the test setup does not show the problem");
     CHECK_MSG(boosts > 0, "the guard never boosted the starved thread");
     CHECK_MSG(with >= 800, "the starved thread got under 800 ms of CPU in 4 s with the guard: it does not keep the thread moving");
+#else
+    nxtest::skip("the Windows scheduler guard reads NtQuerySystemInformation; Linux uses the CFS scheduler");
+#endif
 }
 
 // The core watch: a thread whose only affinity is a physical core of its own goes on running while something else holds that core, and
 // is back on it afterwards.
 NXTEST(core_watch_moves_a_thread_off_a_core_that_is_taken) {
+#ifdef _WIN32
     begin();
     DWORD_PTR pool = 0, sys = 0;
     REQUIRE(GetProcessAffinityMask(GetCurrentProcess(), &pool, &sys));
@@ -133,7 +138,7 @@ NXTEST(core_watch_moves_a_thread_off_a_core_that_is_taken) {
         }
     });
     while (!tid.load()) Sleep(1);
-    HANDLE h = static_cast<HANDLE>(worker.native_handle());
+    const HANDLE h = OpenThread(THREAD_SET_INFORMATION | THREAD_QUERY_INFORMATION, FALSE, tid.load());
     const uint64_t before = k::core_escapes();
     SetThreadAffinityMask(h, static_cast<DWORD_PTR>(k::core_watch_mask(tid, own, pool, "worker")));
     Sleep(200);
@@ -157,10 +162,14 @@ NXTEST(core_watch_moves_a_thread_off_a_core_that_is_taken) {
     GetThreadGroupAffinity(h, &ga);
     stop = true;
     worker.join();
+    if (h) CloseHandle(h);
     k::core_watch_drop(tid);
     k::starvation_guard_stop();
     std::printf("    longest stop %.1f ms while the core was held for 400 ms (%llu escapes)\n", worst_ms, static_cast<unsigned long long>(escapes));
     CHECK_MSG(escapes > 0, "the thread never left its core");
     CHECK_MSG(worst_ms < 200.0, "the thread stood still while its core was held");
     CHECK_MSG(ga.Mask == own, "the thread is not back on its own core");
+#else
+    nxtest::skip("the Windows core watch reads NtQueryInformationThread; not part of the Linux port");
+#endif
 }

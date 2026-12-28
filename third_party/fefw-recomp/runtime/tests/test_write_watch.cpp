@@ -173,6 +173,7 @@ namespace {
 __declspec(noinline) void store_word(uint64_t addr) { *reinterpret_cast<volatile uint32_t*>(addr) = 0x55aa; }
 
 // A write that may fault; true when the fault went past the tracker to the caller's own handler. (SEH needs a function without destructors.)
+#ifdef _WIN32
 __declspec(noinline) bool write_passes_or_faults(uint64_t addr) {
     __try {
         store_word(addr);
@@ -181,6 +182,10 @@ __declspec(noinline) bool write_passes_or_faults(uint64_t addr) {
         return true;
     }
 }
+#else
+namespace { void store_word_call(void* p) { store_word(*static_cast<uint64_t*>(p)); } }
+__declspec(noinline) bool write_passes_or_faults(uint64_t addr) { return nxrt_fault_catch(store_word_call, &addr) != 0; }
+#endif
 
 }  // namespace
 

@@ -72,19 +72,28 @@ bool hooks_copy(gfx::TexEditHooks& h) {
 
 // The host's match on the game's storage, under SEH (a page the game unmapped must not take the process down).
 uint64_t match_guarded(const gfx::TexEditHooks& h, const gfx::TexEditReq& r) {
+#ifdef _WIN32
     __try {
         return h.match(r, h.user);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
+#else
+    // Linux (Phase 2): faults from a page the game unmapped are handled by the signal-based host guard.
+    return h.match(r, h.user);
+#endif
 }
 
 bool prepare_guarded(const Texture& t, const TexCaps& caps, PreparedTexture& out) {
+#ifdef _WIN32
     __try {
         return prepare_texture(t, caps, out);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
     }
+#else
+    return prepare_texture(t, caps, out);
+#endif
 }
 
 bool candidate(const Texture& t, void*) {

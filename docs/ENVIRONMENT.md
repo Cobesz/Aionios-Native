@@ -1,8 +1,9 @@
 # Environment and toolchain
 
-Everything needed to lift, compile and run the game on Windows from a checkout. Run
+Everything needed to lift, compile and run the game on Windows or Linux from a checkout. On Windows run
 `pwsh -NoProfile -File tools\setup\check-env.ps1` first: it reports what is missing and can fill in the Python
-packages the lifter needs. A player running a release needs none of this.
+packages the lifter needs. A player running a release needs none of this. The Linux target, its host packages and
+portable AppImage are described in [LINUX.md](LINUX.md).
 
 ## 1. Host toolchain
 
@@ -50,6 +51,28 @@ nxrecomp inside; `build.ps1` prefers it when it exists.
 | package | `tools\build\make-package.ps1` |
 
 A checkout and a release run the same split; [BUILD.md](BUILD.md) has the details.
+
+### Linux host
+
+| what | command / packages |
+|---|---|
+| packages (Ubuntu 22.04 baseline, glibc 2.35) | clang-18 + lld-18, CMake 3.25+, Ninja, pkg-config, `libvorbis-dev libogg-dev libvpx-dev zlib1g-dev`, `libasound2-dev libpulse-dev libpipewire-0.3-dev` (SDL3 audio drivers; without the dev headers SDL3 builds no audio backend and the game falls back to the silent null sink), `libudev-dev libusb-1.0-0-dev` (SDL3 HIDAPI gamepad enumeration; without them controllers such as the Steam Controller are not seen at all), SDL3's X11/Wayland headers (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev`) |
+| launcher | Node.js 22+, Rust stable, `libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev libxdo-dev` |
+| runtime | `cmake -S xc3/release -B xc3/build/linux-u22-release -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 -DNXRT_DEPS_DIR=$PWD/work/deps -DNXRT_ASTC2BC7=OFF -DXC3_LTO=OFF -DXC3_PGO=off && cmake --build xc3/build/linux-u22-release --target xc3_rt` |
+| harness | `python3 tools/build/build-harness.py --out work/harness --rid linux-x64` (needs .NET SDK 10) |
+| launcher build | `bash tools/build/build-launcher-linux.sh` |
+| AppImage | `python3 tools/build/build-linux.py --runtime xc3/build/linux-u22-release --harness work/harness --launcher launcher/src-tauri/target/release/Aionios --cache work/linux-cache --out xc3/build/package` |
+| engine | `python3 tools/setup/xc3_setup.py prepare --game <file.nup> --data <dir> --fetch-zig` then `... play --data <dir>` |
+| tests | `xc3/build/linux-tests/nxrt_tests --all` (configure the runtime with `-DNXRT_BUILD_TESTS=ON -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_GAMES=ON`) |
+
+The Linux runtime is built against glibc 2.35 (Ubuntu 22.04) and links libvpx/libvorbis/ogg/SDL3/dav1d/libstdc++
+statically; it needs only libc, libm and libz from the host, and SDL3 opens the host's `libudev.so.1` (and
+`libusb-1.0.so.0` when a controller needs libusb) at run time for HIDAPI gamepads. The Tauri launcher uses the
+host's WebKitGTK 4.1/GTK 3 libraries. CI builds and packages the same way in `.github/workflows/release.yml`
+(Python/CI checks and `nxrt_tests` run before packaging, then the unpacked AppImage and its RecompLauncher
+manifest/CLI entry points are smoke-tested; the workflow uploads workflow artifacts only and leaves release
+publication to the maintainers); `.github/workflows/cpp-build.yml` also compiles the Linux runtime and
+runs `nxrt_tests` on pushes and pull requests.
 
 ## 4. Data layout (read-only, never committed)
 

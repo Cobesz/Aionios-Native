@@ -142,6 +142,7 @@ void auto_round_trips(const char* name, int waiters, int rounds) {
     }
     stop = true;
     for (int i = 0; i < waiters; i++) signal_auto(e);                    // release every waiter for the exit check
+#ifdef _WIN32
     std::vector<HANDLE> hs;
     for (auto& t : ts) hs.push_back(static_cast<HANDLE>(t.native_handle()));
     bool joined = true;
@@ -151,6 +152,9 @@ void auto_round_trips(const char* name, int waiters, int rounds) {
         if (tries == 1999) joined = false;
     }
     if (!joined) give_up(name);
+#else
+    (void)give_up;
+#endif
     for (auto& t : ts) t.join();
     CHECK_EQ(consumed.load(), rounds);
     CHECK_EQ(g_protocol_errors.load(), 0);

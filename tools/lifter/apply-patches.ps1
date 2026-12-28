@@ -14,28 +14,12 @@ param(
     [switch]$Check
 )
 $ErrorActionPreference = "Stop"
-$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
-if (-not $Nx) { $Nx = Join-Path $repo "third_party/nxrecomp" }
-if (-not (Test-Path -LiteralPath (Join-Path $Nx "recomp"))) {
-    throw "no recompiler checkout at $Nx (see docs/BUILD.md section 2)"
-}
-$dir = Join-Path $PSScriptRoot "patches"
-$missing = 0
-foreach ($p in Get-ChildItem -LiteralPath $dir -Filter "*.patch" | Sort-Object Name) {
-    # A patch that can be reversed is already in the tree.
-    & git -C $Nx apply --reverse --check --whitespace=nowarn $p.FullName 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        Write-Host ("  ok       " + $p.Name)
-        continue
-    }
-    if ($Check) {
-        Write-Host ("  MISSING  " + $p.Name) -ForegroundColor Yellow
-        $missing++
-        continue
-    }
-    & git -C $Nx apply --whitespace=nowarn $p.FullName
-    if ($LASTEXITCODE -ne 0) { throw ("git apply failed for " + $p.Name) }
-    Write-Host ("  applied  " + $p.Name)
-}
-if ($missing) { Write-Host ("$missing patch(es) missing"); exit 1 }
-Write-Host "the recompiler tree matches this project's patch set"
+# The patch application lives in apply_patches.py so Windows, Linux and the release build use the same code and a
+# checkout without .git applies the diffs too (git apply in a subdirectory skipped paths that were git-ignored).
+$py = if ($env:XC2_PYTHON) { $env:XC2_PYTHON } else { "python" }
+$argList = @((Join-Path $PSScriptRoot "apply_patches.py"))
+if ($Nx) { $argList += @("--nx", $Nx) }
+if ($Check) { $argList += "--check" }
+& $py @argList
+$rc = $LASTEXITCODE
+if ($rc -ne 0) { exit $rc }

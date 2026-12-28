@@ -38,7 +38,9 @@
   ],
   "prepare": {
     "program": [
-      "Aionios.exe"
+      "Aionios.exe",
+      "Aionios-Native-Linux-x86_64.AppImage",
+      "Aionios"
     ],
     "args": [
       "--prepare",
@@ -51,9 +53,10 @@
       {
         "id": "zig",
         "label": "Zig compiler",
-        "note": "Needed to build the game on your PC: downloaded once from ziglang.org (about 100 MB) if this PC doesn't have it yet.",
+        "note": "Needed to build the game on your PC: downloaded once from ziglang.org (about 100 MB on Windows, 57 MB on Linux) if this PC doesn't have it yet.",
         "os": [
-          "windows"
+          "windows",
+          "linux"
         ],
         "required": true,
         "args": [
@@ -63,14 +66,15 @@
     ],
     "label": "Building the game from your copy (about 45 GB, the first time takes a while)",
     "done": [
-      "{data}/bin/xc3_boot.exe",
-      "{data}/nxrt.ini"
+      "{data}/prepare.done"
     ],
     "keeps_copy": true
   },
   "start": {
     "program": [
-      "Aionios.exe"
+      "Aionios.exe",
+      "Aionios-Native-Linux-x86_64.AppImage",
+      "Aionios"
     ],
     "args": [
       "--play",
@@ -3830,6 +3834,12 @@
   "system": {
     "windows": {
       "version": "10",
+      "graphics": {
+        "vulkan": "1.3"
+      }
+    },
+    "linux": {
+      "glibc": "2.35",
       "graphics": {
         "vulkan": "1.3"
       }

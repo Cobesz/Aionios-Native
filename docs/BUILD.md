@@ -35,16 +35,20 @@ $env:XC2_PYTHON = 'C:\path\to\python.exe'
 
 | what | how |
 |---|---|
-| `third_party/nxrecomp` (the recompiler) | from the repository root, unpack [nxrecomp-e7a5a54-xc2.tar.gz](https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz) so that `third_party/nxrecomp/` appears (sha256 `6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419`, pinned in `tools/setup/deps.lock.json`) |
+| `third_party/nxrecomp` (the recompiler) | from the repository root, unpack [nxrecomp-e7a5a54-xc2.tar.gz](https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz) so that `third_party/nxrecomp/` appears (sha256 `6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419`, pinned in `tools/setup/deps.lock.json`), then apply this repository's patches: `python tools/lifter/apply_patches.py` (the Linux build script does this itself) |
 | the runtime's libraries (SDL3, Vulkan-Headers, volk, VMA, ImGui, zstd, dav1d) | fetched by CMake's `FetchContent` on the first configure |
 | the ASTC transcoder sources | `pwsh -File third_party\fefw-recomp\tools\textures\scripts\fetch_third_party.ps1` (once) |
 | Ryujinx's shader translator | `pwsh -File third_party\fefw-recomp\tools\shaders\scripts\setup_ryujinx.ps1` (once); `build-release.ps1` then publishes the harness |
 
 **Do not `git clone` the recompiler.** The upstream repository rewrote its history on 2026-11-16: the commit this
 build needs (`e7a5a54`) is no longer fetchable and the current default branch has a different layout. The release
-asset above, published by the XC2 project this one is forked from, is that exact commit plus the recompiler patches
-(see [tools/lifter/README.md](../tools/lifter/README.md)). It carries no XC3 profile: `build.ps1` copies
-`xc3/recomp/xc3ns2/config.py` into it before every lift, so `--game xc3ns2` finds it.
+asset above, published by the XC2 project this one is forked from, carries that exact commit plus the first
+recompiler patch (see [tools/lifter/README.md](../tools/lifter/README.md)); `python tools/lifter/apply_patches.py`
+(or `pwsh -File tools/lifter/apply-patches.ps1`, which calls it) applies the rest idempotently without needing a
+git repository around the checkout. The patches matter for more than compile success: without 0002 the sdk's
+`setjmp` traps when it is reached, and without 0003 functions reached only through pointers are missing from the
+lift. The checkout carries no XC3 profile: `build.ps1` copies `xc3/recomp/xc3ns2/config.py` into it before every
+lift, so `--game xc3ns2` finds it.
 
 ## 3. Your game files
 
@@ -188,6 +192,41 @@ The cache is append-only: `build_cache.py` translates only what is missing.
 retail build needs comes from `xc3_setup.py emit-env`, so a developer run and a player's run cannot drift apart. Logs
 go to `work\logs-xc3\play-<time>.log`.
 
+## Linux build and AppImage
+
+The Linux target (ADR 0002) is built from the same sources; see [LINUX.md](LINUX.md) and
+[ENVIRONMENT.md](ENVIRONMENT.md#linux-host) for the host packages. The release path is:
+
+```bash
+# runtime (Ubuntu 22.04 / glibc 2.35, clang-18; static libvpx/libvorbis/SDL3/dav1d/libstdc++)
+cmake -S xc3/release -B xc3/build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DNXRT_DEPS_DIR="$PWD/work/deps" -DNXRT_ASTC2BC7=OFF -DXC3_LTO=OFF -DXC3_PGO=off
+cmake --build xc3/build/linux-release --target xc3_rt
+python3 tools/build/build-harness.py --out work/harness --rid linux-x64     # .NET 10 SDK
+bash tools/build/build-launcher-linux.sh                                    # Node 22 + Rust + WebKitGTK 4.1 dev
+python3 tools/build/build-linux.py --runtime xc3/build/linux-release --harness work/harness \
+  --launcher launcher/src-tauri/target/release/Aionios --cache work/linux-cache --out xc3/build/package
+```
+
+`build-linux.py` fetches the pinned Python 3.12, `spirv-val` and `appimagetool` with SHA-256 checks
+(`tools/setup/deps.lock.json`), applies the nxrecomp patch set from `tools/lifter/patches`, copies
+`libxc3_rt.so`, the launcher, the root `Aionios` CLI wrapper and `recomplauncher.json` into the AppDir, strips
+builder paths, runs `check_package_private.py`, and writes `Aionios-Native-v<ver>-Linux-x86_64.AppImage` (about
+79 MB; the AppImage does not include game data or the Zig compiler, which the engine downloads on `--fetch-zig`).
+The Tauri launcher remains dependent on the host's `webkit2gtk-4.1`/GTK 3 runtime libraries; without a launcher in
+the image, `AppRun` runs the engine CLI. RecompLauncher reads the embedded manifest, unpacks the AppImage to a
+folder and starts `AppRun`/`Aionios` with `--prepare` and `--play`; the engine writes `{data}/prepare.done` only
+after a successful build so a failed update is not mistaken for ready.
+
+The GitHub Actions workflow `.github/workflows/release.yml` builds the Linux AppImage and the Windows ZIP on a
+version tag (or manual dispatch) and uploads them as downloadable workflow artifacts only, without creating or
+changing a GitHub release (release publication stays with the maintainer's existing tested/scanned process). The Linux job installs clang-18 on
+`ubuntu-22.04` so the glibc baseline stays at 2.35, runs the Python/CI checks and `nxrt_tests --all` before
+packaging, and then unpacks the finished AppImage and smoke-tests its manifest, `AppRun`, root `Aionios` and engine
+CLI/status entry points (no game data). `.github/workflows/cpp-build.yml` runs the matching Linux C++/CMake build
+and `nxrt_tests` on pushes and pull requests.
+
 ## 6. Releases
 
 ```powershell
@@ -198,8 +237,12 @@ pwsh -File tools\build\build-launcher.ps1      # launcher\src-tauri\target\relea
 
 The package holds the launcher (`Aionios.exe`, `recomplauncher.json`), the engine (`engine\xc3_setup.py` and the
 shader tools), the runtime (`runtime\xc3_rt.dll/.lib/.map`) and the bundled tools (Python, the shader harness,
-`spirv-val`). Zig is not in it: the engine downloads the official archive once, with a pinned SHA-256
-(`ZIG_VERSION`, `ZIG_SHA256` in `tools/setup/xc3_setup.py`), when `--prepare` is given `--fetch-zig`. No code, picture, sound or text of the game is in it (`engine\pipelines.seed` holds hashes and drawing state only, `docs/INVARIANTS.md` section 3): on the player's PC, `Aionios.exe --prepare` unpacks the `.nup`, lifts,
+`spirv-val`). The Linux equivalent is the AppImage described above, built by
+`tools/build/build-linux.py` and the `release.yml` workflow. Zig is not in either package: the engine downloads
+the official archive once, with a pinned SHA-256 (`ZIG_VERSION`, `ZIG_SHA256` in `tools/setup/xc3_setup.py`), when
+`--prepare` is given `--fetch-zig`. No code, picture, sound or text of the game is in it (`engine\pipelines.seed`
+holds hashes and drawing state only, `docs/INVARIANTS.md` section 3): on the player's PC, `Aionios.exe --prepare`
+unpacks the `.nup`, lifts,
 compiles with Zig, links against `xc3_rt.lib`, translates the shaders and writes `nxrt.ini`. The player's
 side is described in `tools/build/PACKAGE-README.txt`, the engine in [tools/setup/README.md](../tools/setup/README.md).
 

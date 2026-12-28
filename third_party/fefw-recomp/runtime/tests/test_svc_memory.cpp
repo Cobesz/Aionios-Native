@@ -3,6 +3,7 @@
 #include "test_framework.h"
 
 #include "nxrt/abi.h"
+#include "nxrt/config.h"
 #include "nxrt/kernel.h"
 #include "nxrt/memory.h"
 #include "nxrt/svc.h"
@@ -10,10 +11,17 @@
 
 #include <windows.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <cstdio>
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
 
 NXTEST_GROUP(svc_memory)
 
@@ -82,6 +90,7 @@ __declspec(noinline) void access_byte(uint64_t addr, bool write) {
 }
 
 // 1 when one byte at addr can be read (write = false) or written (write = true), 0 when it raises an access violation.
+#ifdef _WIN32
 __declspec(noinline) int touch(uint64_t addr, bool write) {
     int ok = 1;
     __try {
@@ -91,11 +100,23 @@ __declspec(noinline) int touch(uint64_t addr, bool write) {
     }
     return ok;
 }
+#else
+namespace { struct TouchCtx { uint64_t addr; bool write; }; void touch_call(void* p) { auto* c = static_cast<TouchCtx*>(p); access_byte(c->addr, c->write); } }
+__declspec(noinline) int touch(uint64_t addr, bool write) {
+    TouchCtx c{addr, write};
+    return nxrt_fault_catch(touch_call, &c) ? 0 : 1;
+}
+#endif
 
 uint32_t* word_at(uint64_t addr) { return reinterpret_cast<uint32_t*>(addr); }
 
 // Each case starts from a fresh memory module, a fresh handle table and fresh SVC state.
 void setup() {
+#ifdef _WIN32
+    nxrt::config_clear();
+#else
+    nxrt::config_set("memory", "vamm_write_watch", "1");   // Linux default is off; these cases exercise the write-watch path
+#endif
     nxrt::svc_memory_reset_for_tests();
     mem::shutdown();
     CHECK(mem::init());
@@ -547,7 +568,13 @@ NXTEST(map_physical_memory_runs) {
     std::vector<uint64_t> out;
     ww::capture_poll(r, out);
     CHECK(out.empty());
+#ifdef _WIN32
     for (uint64_t i = 0; i < npages; i += 2) *word_at(addr + i * kPg) = i + 1;   // more than one batch of results
+#else
+    // Linux write watching compares the page's bytes with the snapshot armed by ResetWriteWatch (value changes);
+    // write distinct values here so every even page differs from the snapshot (the Windows build tracks the event).
+    for (uint64_t i = 0; i < npages; i += 2) *word_at(addr + i * kPg) = i + 2;
+#endif
     ww::capture_poll(r, out);
     CHECK_EQ(out.size(), npages / 2);
     for (uint64_t i = 0; i < out.size(); ++i) CHECK_EQ(out[i], 2 * i);
@@ -557,7 +584,11 @@ NXTEST(map_physical_memory_runs) {
     CHECK(!mem::is_mapped(hole, kPg));
     CHECK(!ww::arm(r, 99, 2));                                                   // a page of the hole cannot be tracked
     CHECK_EQ(*word_at(hole - kPg), 100ull);
+#ifdef _WIN32
     CHECK_EQ(*word_at(hole + hole_size), 801ull);
+#else
+    CHECK_EQ(*word_at(hole + hole_size), 802ull);
+#endif
     CHECK_EQ(svc(0x2C, addr, size).rc, 0u);                                      // fills the hole only
     CHECK_EQ(*word_at(hole), 0ull);
     CHECK_EQ(*word_at(hole + hole_size - kPg), 0ull);
@@ -646,6 +677,213 @@ NXTEST(map_physical_memory_errors) {
     CHECK_EQ(svc(0x2D, addr, kPg).rc, 0u);                 // never mapped: unmap releases only mapped pages, here none
     teardown();
 }
+
+#ifndef _WIN32
+// A GPU pool chunk backed by a dma-buf has its guest pages remapped onto that fd (nvn_gpu_pool.cpp). Committing,
+// decommitting and mapping again must keep the same file pages; VirtualFree(MEM_DECOMMIT) zeroes file-mapped
+// pages explicitly (MADV_DONTNEED does not work there); the run is retained while the dma-buf is active and
+// released once it is unbound.
+NXTEST(map_physical_memory_dmabuf_backed) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x60000;
+    const uint64_t size = 2 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    *word_at(addr) = 0x1111u;
+    *word_at(addr + kPg) = 0x2222u;
+    FILE* tf = std::tmpfile();
+    CHECK(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK(fd >= 0);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    void* m = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    CHECK(m != MAP_FAILED);
+    CHECK_EQ(*reinterpret_cast<uint32_t*>(m), 0x1111u);
+    CHECK_EQ(*reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(m) + kPg), 0x2222u);
+    *word_at(addr) = 0x3333u;
+    CHECK_EQ(*reinterpret_cast<uint32_t*>(m), 0x3333u);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    CHECK_EQ(touch(addr, false), 0);                              // logically unmapped
+    CHECK_EQ(*reinterpret_cast<volatile uint32_t*>(m), 0u);       // decommit zeroed the backing pages
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);                       // remapped onto the same pages
+    CHECK_EQ(*word_at(addr), 0u);
+    *word_at(addr) = 0x4444u;
+    *word_at(addr + kPg) = 0x6666u;
+    CHECK_EQ(*reinterpret_cast<uint32_t*>(m), 0x4444u);
+    CHECK(mem::host_dmabuf_unbind(addr, size));                   // back to anonymous private pages
+    CHECK_EQ(*word_at(addr), 0x4444u);
+    CHECK_EQ(*word_at(addr + kPg), 0x6666u);
+    *word_at(addr) = 0x5555u;
+    CHECK_EQ(*reinterpret_cast<uint32_t*>(m), 0x4444u);           // no longer shared with the file
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);                       // no dma-buf now: the run is released
+    CHECK_EQ(touch(addr, false), 0);
+    munmap(m, size);
+    std::fclose(tf);
+    teardown();
+}
+// VAMM pages backed by a dma-buf (AMD/RADV GPU pools) use page protection for write tracking: a write to the same
+// value still faults, capture_poll re-arms the page and reports it, and the page stays valid afterwards.
+NXTEST(vamm_dmabuf_write_protection_tracks_writes) {
+    namespace ww = nxrt::mem::ww;
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x80000;
+    const uint64_t size = 2 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    CHECK(mem::host_dmabuf_covers(addr, size));
+
+    ww::set_capture_owns_vamm(true);
+    ww::Region* r = ww::region_create(addr, size);
+    REQUIRE(r != nullptr);
+    CHECK(ww::region_is_vamm(r));
+    CHECK(ww::arm(r, 0, 2));
+    CHECK(ww::all_valid(r, 0, 2));
+
+    *word_at(addr) = 0x1234u;   // first write faults and releases the page
+    std::vector<uint64_t> out;
+    ww::capture_poll(r, out);
+    CHECK_EQ(out.size(), 1u);
+    if (!out.empty()) CHECK_EQ(out[0], 0u);
+    CHECK(ww::page_valid(r, 0));
+    CHECK(ww::page_valid(r, 1));
+
+    const uint64_t faults = ww::faults();
+    *word_at(addr) = 0x1234u;   // same value again: protection tracking still sees it
+    CHECK_EQ(ww::faults(), faults + 1);
+    out.clear();
+    ww::capture_poll(r, out);
+    CHECK_EQ(out.size(), 1u);
+    if (!out.empty()) CHECK_EQ(out[0], 0u);
+
+    ww::region_destroy(r);
+    ww::set_capture_owns_vamm(false);
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+// Binding/unbinding replaces the guest mapping while other guest threads may write to the pool. Every store must
+// survive the transition (the transition guard parks write faults until the new mapping is fully in place).
+NXTEST(dmabuf_bind_unbind_does_not_lose_concurrent_writes) {
+    setup();
+    const uint64_t size = 2 * kMiB;
+    const uint64_t addr = mem::kAliasBase + 0x200000;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK(fd >= 0);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    const size_t npages = static_cast<size_t>(size / kPg);
+    std::vector<uint32_t> expected(npages, 0);
+    std::atomic<bool> stop{false};
+    std::thread writer([&] {
+        while (!stop.load(std::memory_order_relaxed)) {
+            for (size_t p = 0; p < npages; ++p) {
+                const uint32_t v = expected[p] + 1;
+                *reinterpret_cast<volatile uint32_t*>(addr + p * kPg) = v;
+                expected[p] = v;
+            }
+        }
+    });
+    bool transition_failed = false;
+    for (int i = 0; i < 40; ++i) {
+        if (!mem::host_dmabuf_bind(addr, size, fd) || !mem::host_dmabuf_unbind(addr, size)) {
+            transition_failed = true;
+            break;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    writer.join();
+    CHECK(!transition_failed);
+    // The loop uses an even number of successful transitions, so the range is anonymous again here.
+    CHECK(!mem::host_dmabuf_covers(addr, size));
+    size_t lost = 0;
+    for (size_t p = 0; p < npages; ++p)
+        if (*reinterpret_cast<volatile uint32_t*>(addr + p * kPg) != expected[p]) ++lost;
+    CHECK_EQ(lost, 0u);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+NXTEST(dmabuf_bind_and_unbind_preserve_page_protections) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x340000;
+    const uint64_t size = 4 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    const uint32_t values[4] = {0x1357u, 0x2468u, 0x369Cu, 0x48AEu};
+    for (int i = 0; i < 4; ++i) *word_at(addr + static_cast<uint64_t>(i) * kPg) = values[i];
+    DWORD old = 0;
+    // Alternating RW/RO/RW/RO pages split the mapping into four VMAs, exercising the per-VMA move path on
+    // kernels before Linux 6.17 (which cannot mremap multiple VMAs in one call).
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 1 * kPg), kPg, PAGE_READONLY, &old));
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 3 * kPg), kPg, PAGE_READONLY, &old));
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK_EQ(mem::host_dmabuf_bind(addr, size, fd), nxrt::mem::kDmabufBindOk);
+    MEMORY_BASIC_INFORMATION mbi{};
+    for (int i = 0; i < 4; ++i) {
+        const DWORD want = (i & 1) ? PAGE_READONLY : PAGE_READWRITE;
+        CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + static_cast<uint64_t>(i) * kPg), &mbi, sizeof mbi), sizeof mbi);
+        CHECK_EQ(mbi.Protect, want);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), values[i]);
+    }
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    for (int i = 0; i < 4; ++i) {
+        const DWORD want = (i & 1) ? PAGE_READONLY : PAGE_READWRITE;
+        CHECK_EQ(VirtualQuery(reinterpret_cast<void*>(addr + static_cast<uint64_t>(i) * kPg), &mbi, sizeof mbi), sizeof mbi);
+        CHECK_EQ(mbi.Protect, want);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), values[i]);
+    }
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 1 * kPg), kPg, PAGE_READWRITE, &old));
+    CHECK(VirtualProtect(reinterpret_cast<void*>(addr + 3 * kPg), kPg, PAGE_READWRITE, &old));
+    for (int i = 0; i < 4; ++i) {
+        *word_at(addr + static_cast<uint64_t>(i) * kPg) = 0x9A00u + static_cast<uint32_t>(i);
+        CHECK_EQ(*word_at(addr + static_cast<uint64_t>(i) * kPg), 0x9A00u + static_cast<uint32_t>(i));
+    }
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+NXTEST(dmabuf_bind_rejects_invalid_inputs_and_keeps_old_mapping) {
+    setup();
+    const uint64_t addr = mem::kAliasBase + 0x300000;
+    const uint64_t size = 2 * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    *word_at(addr) = 0xAA55u;
+    *word_at(addr + kPg) = 0x55AAu;
+    CHECK_EQ(mem::host_dmabuf_bind(addr, size, -1), nxrt::mem::kDmabufBindFailed);
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    CHECK(!mem::host_dmabuf_bind(addr, size, fd));            // overlapping bind refused, existing mapping kept
+    CHECK(!mem::host_dmabuf_unbind(addr, size * 2));          // wrong size refused
+    CHECK(mem::host_dmabuf_covers(addr, size));
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK(!mem::host_dmabuf_covers(addr, size));
+    CHECK_EQ(*word_at(addr), 0xAA55u);
+    CHECK_EQ(*word_at(addr + kPg), 0x55AAu);
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
+#endif
 
 NXTEST(flush_calls_return_zero) {
     setup();

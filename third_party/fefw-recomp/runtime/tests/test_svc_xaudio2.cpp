@@ -35,7 +35,11 @@ void fill_sine(std::vector<int16_t>& out, uint32_t frames, uint32_t channels, do
 NXTEST(xaudio2_factory_returns_sink) {
     std::shared_ptr<audio::AudioSink> s = audio::make_xaudio2_sink();
     CHECK(s != nullptr);
+#ifdef _WIN32
     if (s) CHECK_EQ(std::string(s->name()), std::string("xaudio2"));
+#else
+    if (s) CHECK_EQ(std::string(s->name()), std::string("sdl"));   // Linux backend: SDL3 audio output
+#endif
 }
 
 NXTEST(xaudio2_stereo_100ms_queues_and_accepts_all) {

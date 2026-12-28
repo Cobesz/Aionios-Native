@@ -1,0 +1,25 @@
+/* Linker version script for libxc3_rt.so (Linux): the ELF counterpart of xc3_rt.def. Only the entry points the
+   lifted executable imports stay global; every other runtime symbol is local to the library. */
+{
+  global:
+    xc3_rt_main;
+    xc3_rt_build_stamp;
+    xc3_rt_set_modules;
+    call_indirect;
+    host_import;
+    guest_trap;
+    guest_unimpl;
+    guest_svc;
+    guest_mrs;
+    guest_msr;
+    nx_site_inline;
+    nx_site_midhook;
+    nx_hook_entry;
+    stx_diag;
+    nx_catch_call;
+    nx_fn_flat;
+    nx_fn_flat_n;
+    nx_fn_flat_host;
+  local:
+    *;
+};

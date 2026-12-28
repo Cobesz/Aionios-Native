@@ -13,6 +13,8 @@ Everything here works on the player's own files and writes nothing derived from 
 | `build-launcher.ps1` | builds `Aionios.exe` for a release (page embedded, builder folders stripped) |
 | `gen_launcher_manifest.py` | writes the `config`, `groups` and `settings` blocks of `recomplauncher.json` from `launcher/settings.json` (`--check` fails when the manifest is stale; `make-package.ps1` runs it) |
 | `check_package_private.py` | refuses a package that carries the builder's user name, profile folder, checkout path or e-mail |
+| `build-linux.py` | Linux release (ADR 0002): assembles the AppDir and portable `.AppImage` with `libxc3_rt.so`, the engine, the bundled Python + nxrecomp, the self-contained shader harness and `spirv-val`; fetches the pinned Linux dependencies (`tools/setup/deps.lock.json`) into a cache and runs `check_package_private.py` before packing |
+| `linux/` | AppImage glue: `AppRun` (library paths, data folder, engine CLI or launcher), `aionios.desktop`, icon and the Linux package README |
 
 ## run/
 

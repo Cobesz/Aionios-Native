@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Lists the active render endpoints (IMMDeviceEnumerator) for [audio] device and for the start-up log of the XAudio2 sink.
+#ifdef _WIN32
 #include <windows.h>
 #include <objbase.h>
 #include <mmdeviceapi.h>
@@ -87,3 +88,16 @@ std::vector<OutputDevice> list_output_devices() {
 }
 
 }  // namespace nxrt::audio
+
+#else  // Linux: one default output device (PipeWire/PulseAudio through SDL3); per-device enum is added with the audio backend.
+#include "nxrt/audio_sink.h"
+namespace nxrt::audio {
+std::vector<OutputDevice> list_output_devices() {
+    OutputDevice d;
+    d.id = L"default";
+    d.name = "default";
+    d.is_default = true;
+    return {d};
+}
+}  // namespace nxrt::audio
+#endif

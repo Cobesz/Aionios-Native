@@ -53,9 +53,18 @@ list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_gpu_stub[.]cpp$")   # unit-test 
 list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_a2b_off[.]cpp$")    # the transcoder's stand-in (NXRT_ASTC2BC7=OFF above)
 # HD Rumble: RenHDrum's recomp bridge (third_party/renhdrum, MIT OR Apache-2.0), compiled in; it loads renhdrum.dll from next to the
 # executable at run time and does nothing without it. RH_HOST_SDL_SYMBOLS: SDL is static here, src/gfx/hd_rumble.cpp names its functions.
-list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c")
-set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c" PROPERTIES
-    COMPILE_DEFINITIONS "RH_HOST_SDL_SYMBOLS=1" COMPILE_OPTIONS "-w")
+if(WIN32)
+    list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c")
+    set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c" PROPERTIES
+        COMPILE_DEFINITIONS "RH_HOST_SDL_SYMBOLS=1" COMPILE_OPTIONS "-w")
+else()
+    # Linux: the Windows-only vendors (RenHDrum, Streamline/DLSS, Media Foundation display queries) are replaced by the
+    # stubs in platform/linux/gfx_stubs_linux.cpp; the FSR/TAAU/NIS upscalers and the Vulkan replay layer are portable.
+    list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/(win_display|temporal_dlss|framegen)[.]cpp$")
+    list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/hd_rumble[.]cpp$")
+    list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/gfx_stubs_linux.cpp"
+         "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/audio_sink_linux.cpp")
+endif()
 add_library(nxrt_gfx STATIC ${NXRT_GFX_SOURCES})
 target_include_directories(nxrt_gfx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum")
 # The About page of the F1 menu shows the commit this build was made from (read when CMake configures; absent without git).
@@ -76,7 +85,9 @@ target_compile_definitions(nxrt_gfx PUBLIC VMA_STATIC_VULKAN_FUNCTIONS=0 VMA_DYN
 
 add_executable(nxrt_gfx_demo apps/gfx_demo.cpp)
 target_link_libraries(nxrt_gfx_demo PRIVATE nxrt_gfx)
-target_link_options(nxrt_gfx_demo PRIVATE /MAP /DEBUG /STACK:8388608)
+if(WIN32)
+    target_link_options(nxrt_gfx_demo PRIVATE /MAP /DEBUG /STACK:8388608)
+endif()
 foreach(dll ${NXRT_A2B_DLLS})
     add_custom_command(TARGET nxrt_gfx_demo POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:nxrt_gfx_demo>")
 endforeach()
@@ -103,7 +114,9 @@ if(NXRT_BUILD_TESTS)
         target_include_directories(nxrt_gfx_tests PRIVATE "${NXRT_BC7_REF_DIR}")
         target_compile_definitions(nxrt_gfx_tests PRIVATE NXRT_HAVE_BC7_REF=1)
     endif()
-    target_link_options(nxrt_gfx_tests PRIVATE /MAP /STACK:8388608 /DEBUG)
+    if(WIN32)
+        target_link_options(nxrt_gfx_tests PRIVATE /MAP /STACK:8388608 /DEBUG)
+    endif()
     foreach(dll ${NXRT_A2B_DLLS})
         add_custom_command(TARGET nxrt_gfx_tests POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_if_different "${dll}" "$<TARGET_FILE_DIR:nxrt_gfx_tests>")
     endforeach()
@@ -133,5 +146,7 @@ if(NXRT_BUILD_TESTS)
     message(STATUS "nxrt gfx test groups: ${NXRT_GFX_GROUPS}")
 endif()
 
-# The launcher (apps/launcher).
-include(${CMAKE_CURRENT_LIST_DIR}/launcher.cmake)
+# The launcher (apps/launcher): a Win32 executable; the Linux release ships the Tauri launcher at the repository root.
+if(WIN32)
+    include(${CMAKE_CURRENT_LIST_DIR}/launcher.cmake)
+endif()

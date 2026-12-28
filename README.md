@@ -4,8 +4,9 @@
 
 # Aionios Native
 
-A native Windows port of *Xenoblade Chronicles 3 – Nintendo Switch 2 Edition*. Your PC translates the game's
-ARM64 code to C++ ahead of time, compiles it for x86-64 and renders the game's graphics through Vulkan.
+A native Windows and Linux x86-64 port of *Xenoblade Chronicles 3 – Nintendo Switch 2 Edition*. Your PC translates
+the game's ARM64 code to C++ ahead of time, compiles it for x86-64 and renders the game's graphics through Vulkan.
+Windows ships as a portable ZIP; Linux ships as a portable AppImage (see [docs/LINUX.md](docs/LINUX.md)).
 
 **[Download the latest Windows release](https://github.com/Puddz/Aionios-Native/releases/latest)** ·
 [Quickstart](docs/QUICKSTART.md) · [Settings](docs/SETTINGS.md) ·
@@ -51,12 +52,14 @@ especially your saves and screenshots.
 | What you need | Details |
 |---|---|
 | Game | Version **3.0.0** of the Nintendo Switch 2 Edition as one `.nup` file, including the add-on content that holds most of the game data |
-| System | Windows 10 or 11 (64-bit), a Vulkan 1.3 graphics card and current drivers |
+| System | Windows 10 or 11 (64-bit), or Linux x86-64 (Bazzite/SteamOS; glibc 2.35+); a Vulkan 1.3 graphics card and current drivers |
 | Memory and storage | 16 GB of RAM (24 GB or more recommended) and about 45 GB of free disk space |
 | First build | Internet access to download the Zig compiler from ziglang.org (about 100 MB) |
 
 1. Download `Aionios-Native-v<version>-Windows-x64.zip` from the [releases page](https://github.com/Puddz/Aionios-Native/releases/latest)
-   and extract it to a folder with enough free space.
+   and extract it to a folder with enough free space. On Linux download `Aionios-Native-v<version>-Linux-x86_64.AppImage`
+   (or build it with `python3 tools/build/build-linux.py`); first run
+   `./Aionios-Native-...AppImage prepare --game /path/to/game.nup --fetch-zig`, then launch the AppImage.
 2. Run `Aionios.exe`, choose your `.nup` and press **Build**. The first build unpacks about 32 GB, compiles the game
    and translates roughly 29,000 shaders. If you close the launcher, **Build** resumes where it stopped.
 3. Press **Play**. Press **F1** in game to adjust the display, graphics and controls. **Restart** at the top of that menu applies
@@ -64,10 +67,32 @@ especially your saves and screenshots.
 4. **Create desktop shortcut** in the launcher makes a shortcut that starts the game directly. Hold **Shift** while you open it to get the
    launcher instead.
 
-Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
-and press **Play**. It runs the same setup.
+**On Linux:** download `Aionios-Native-v<version>-Linux-x86_64.AppImage`, make it executable and prepare it once
+from your own `.nup` (the AppImage bundles the engine, runtime, Python tools, shader harness and `spirv-val`; Zig is
+fetched on request):
 
-Your saves live in `recompdata\save` and logs in `recompdata\logs`.
+```bash
+chmod +x Aionios-Native-v<version>-Linux-x86_64.AppImage
+./Aionios-Native-v<version>-Linux-x86_64.AppImage prepare --game /path/to/game.nup --fetch-zig
+./Aionios-Native-v<version>-Linux-x86_64.AppImage
+```
+
+The same CLI also accepts `play`, `status`, `shaders`, `emit-env` and the other engine commands (`--help` lists
+them). When run directly the writable data folder defaults to `~/.local/share/aionios`; RecompLauncher passes
+`--data <folder>` and uses `<folder>/recompdata` (saves in `save`, logs in `logs`, game cache in `cache/game`).
+Linux needs a Vulkan 1.3 GPU/driver (AMD/RADV, Intel and NVIDIA), glibc 2.35+ (Bazzite, SteamOS, Ubuntu 22.04+)
+and, for the graphical launcher only, `webkit2gtk-4.1`/GTK 3; FUSE 2/3 for AppImage execution (or extract it with
+`--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input,
+the F1 overlay and the setup engine; NVIDIA DLSS/Streamline, frame generation, HD Rumble and Media Foundation are
+Windows-only. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
+
+Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
+and press **Play**. It runs the same setup. On Linux the release ships the AppImage with an embedded
+`recomplauncher.json` manifest (prepare/start, saves and config paths) so RecompLauncher can unpack and drive it;
+a local unpacked folder is also accepted.
+
+Your saves live in `recompdata\save` and logs in `recompdata\logs` on Windows (`save`/`logs` under the Linux data
+folder above).
 
 **Updating:** the launcher looks for a newer release when it opens and shows **Update now**: it downloads the release from this page's
 GitHub releases, checks it, restarts and builds what changed. You can also extract a new release over the existing install by hand; the next
@@ -150,8 +175,27 @@ pwsh -File third_party\fefw-recomp\tools\textures\scripts\fetch_third_party.ps1 
 .\tools\run\play.ps1 -Profile xc3dev
 ```
 
+**Linux build from source** (Ubuntu 22.04/glibc 2.35 build container or a current distro with clang-18+, CMake 3.25+,
+Ninja, pkg-config, Node 22 + Rust + WebKitGTK 4.1 dev packages; see [docs/BUILD.md](docs/BUILD.md#linux-build-and-appimage)):
+
+```bash
+cmake -S xc3/release -B xc3/build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+  -DNXRT_DEPS_DIR="$PWD/work/deps" -DNXRT_ASTC2BC7=OFF -DXC3_LTO=OFF -DXC3_PGO=off
+cmake --build xc3/build/linux-release --target xc3_rt
+python3 tools/build/build-harness.py --out work/harness --rid linux-x64
+bash tools/build/build-launcher-linux.sh
+python3 tools/build/build-linux.py --runtime xc3/build/linux-release --harness work/harness \
+  --launcher launcher/src-tauri/target/release/Aionios --cache work/linux-cache --out xc3/build/package
+```
+
+That produces `Aionios-Native-v<version>-Linux-x86_64.AppImage` (and the `.AppDir`) without any game data. The Linux
+release, host package list, tests and feature matrix are described in [docs/BUILD.md](docs/BUILD.md#linux-build-and-appimage)
+and [docs/LINUX.md](docs/LINUX.md).
+
 The shader cache comes from the game's own archives: see [tools/shader/cache/README.md](tools/shader/cache/README.md).
-The full build and the release package: [docs/BUILD.md](docs/BUILD.md).
+The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linux build, AppImage and feature matrix:
+[docs/LINUX.md](docs/LINUX.md).
 
 ## Repository layout
 
