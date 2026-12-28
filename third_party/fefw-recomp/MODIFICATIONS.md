@@ -999,5 +999,9 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-27: Publish the Vulkan command ring in batches, draining at the same synchronization points (vk_cmd_thread.cpp).
   For primitive counters, remember the last stream start and counter boundaries in the list and check for a draw under
   transform feedback there before scanning the whole window (nvn_cmd.h, api_cmdbuf.cpp, nvn_counter_scan.h, nvn_replay.cpp).
+- 2026-12-28: Filter unsupported AMD memory types for FSR upscaling and reject incomplete contexts before dispatch
+  (ffx_memory.h, temporal_ffx.cpp, test_ffx_memory.cpp). Based on the failure reports and approach in
+  [Savage Wind](https://github.com/Revivedx/SavageWindRecomp/blob/b92ec42e128806cbddae84459f1bd4f99ddbd2df/runtime/nvn/vulkan/fsr_api.cpp)
+  and [TotK Recomp](https://github.com/valentderah/totk-pc-recomp/commit/06f29fe7f541821c29063063aa0ed93f92ebade5).
 - 2026-12-28: Load locally prepared hero field motions below user mods and report which ones the archive actually
   uses (fs_romfs.cpp, hero_motion.h). Explain when these actions load in the F1 help and CONFIG.md (play_ui.cpp).
