@@ -371,6 +371,8 @@ public:
         uint32_t w = 0, h = 0;
         rend->capture_next_frame(px, &w, &h);
         api.nvnQueuePresentTexture(queue.get(), window.get(), idx);
+        // Presentation can be queued. Keep the capture destinations alive until the render thread has written them.
+        finish();
         return w == width && h == height && !px->empty();
     }
 

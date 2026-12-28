@@ -22,6 +22,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 | `runtime/docs/CONFIG.md` | 2026-12-26 | Document that `[xc3] chain_attack_speed` covers the finisher of an Ouroboros Order. |
 | `file` | date | change |
 |---|---|---|
+| `runtime/tests/gfx/nvn_app.h` | 2026-12-28 | Wait for queued presentation before checking captured pixels and releasing test output pointers. |
 | `runtime/src/gfx/nvn/nvn_gpu.cpp`, `runtime/src/gfx/nvn/nvn_gpu_internal.h`, `runtime/src/gfx/nvn/nvn_present.cpp`, `runtime/src/gfx/vk_renderer.cpp`, `runtime/tests/gfx/test_nvn_pool_import.cpp` | 2026-12-27 | Retain resources through separate presentations and active recordings during import retry. Publish present waits only for accepted submissions and serialize queue presentation with uploads. Report last observed completions and add regression tests. |
 | `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_gpu_internal.h`, `runtime/tests/gfx/test_nvn_texgpu.cpp` | 2026-12-27 | Use the existing output copy for the handheld spatial upscale when both images already match the requested size and format. Avoid forcing a 4K storage image and compiling an unnecessary pipeline. |
 | `runtime/include/nxrt/memory.h`, `runtime/src/kernel/svc_memory.cpp`, `runtime/src/gfx/nvn/nvn_gpu_pool.cpp`, `runtime/tests/test_svc_memory.cpp`, `runtime/tests/gfx/test_nvn_pool_import.cpp` | 2026-12-27 | Keep physical pages accessible until Vulkan releases direct host imports. Drain overlapping pool and chunk retirements before unmapping the backing store. |
