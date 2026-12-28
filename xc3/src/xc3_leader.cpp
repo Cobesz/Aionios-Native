@@ -31,6 +31,7 @@
 #include <cstring>
 
 #include "nxrt/abi.h"
+#include "xc3_tactics.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hero_motion.h"
@@ -66,10 +67,10 @@ std::atomic<uint64_t> g_hero{0};
 
 uint64_t at(uint64_t guest) { return g_base + (guest - 0x7100000000ull); }
 
-uint64_t gcall(Ctx* c, uint64_t fn, uint64_t a0, uint64_t a1 = 0, uint64_t a2 = 0) {
+uint64_t gcall(Ctx* c, uint64_t fn, uint64_t a0, uint64_t a1 = 0, uint64_t a2 = 0, uint64_t a3 = 0) {
     Ctx saved;
     std::memcpy(&saved, c, sizeof saved);
-    c->x[0] = a0; c->x[1] = a1; c->x[2] = a2;
+    c->x[0] = a0; c->x[1] = a1; c->x[2] = a2; c->x[3] = a3;
     nxrt::dispatch_call(c, fn);
     const uint64_t r = c->x[0];
     std::memcpy(c, &saved, sizeof saved);
@@ -195,8 +196,35 @@ void wrap(uint64_t guest, nxrt::GuestFn& orig, nxrt::GuestFn with) {
 }
 }  // namespace
 
+bool xc3_hero_fighter(Ctx* c, uint64_t fighter) {
+    if (!fighter || !switched_on() || (rd<uint8_t>(fighter + 0x189) & 0x20)) return false;
+    const auto n = rd<uint16_t>(fighter + 0xd8);
+    return !kGame.main(n) && !kExpansion.main(n) && (gcall(c, at(kIsHero), n) & 1);
+}
+
+// Use the same candidate tests as the game's battle leader list (0x71001b8460).
+bool xc3_change_leader(Ctx* c, uint64_t battle, uint64_t from, uint32_t target, bool form) {
+    if (!target || !from || !switched_on() || rd<uint8_t>(battle + 0x558) || rd<uint8_t>(battle + 0x556)) return false;
+    // Test whether the current leader can switch, as in 0x7100264320. The HUD's +0x45a
+    // only records whether the ZL name strip is already on screen.
+    if (!(gcall(c, at(0x71001e0d70ull), from) & 1)) return false;
+    const auto all = rd<uint64_t>(rd<uint64_t>(at(kFighters)));
+    const auto to = all ? gcall(c, at(kFighter), all, target) : 0;
+    if (!to || to == from || ((rd<uint8_t>(to + 0x185) ^ rd<uint8_t>(from + 0x185)) & 1)) return false;
+    const auto count = rd<uint64_t>(battle + 0x3f8);
+    const auto* slots = reinterpret_cast<const uint8_t*>(battle + 0x3e8);
+    if (count > 16 || std::find(slots, slots + count, rd<uint8_t>(to + 0x164)) == slots + count) return false;
+    if (form ? !(rd<uint8_t>(to + 0x189) & 0x20) : !xc3_hero_fighter(c, to)) return false;
+    if (!(gcall(c, at(0x71001e0e80ull), to) & 1)) return false;
+    const auto actor = rd<uint64_t>(to + 0x38);
+    if (!actor || (gcall(c, rd<uint64_t>(rd<uint64_t>(actor) + 0x208), actor, 0x25) & 1)) return false;
+    gcall(c, at(0x71001b8320ull), battle, target);
+    return true;
+}
+
 void xc3_leader_install(uint64_t main_base) {
     g_base = main_base;
+    xc3_tactics_install(main_base);
     wrap(kUpdate, g_update, update);
     wrap(kButton, g_button, button);
     wrap(0x7100c85b60ull, g_trace, trace);

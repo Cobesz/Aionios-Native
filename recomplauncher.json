@@ -2134,9 +2134,39 @@
       "group": "Game"
     },
     {
+      "id": "remember_tactics",
+      "label": "Remember battle tactics",
+      "help": "Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "xc3/remember_tactics": "off"
+          }
+        },
+        {
+          "label": "This session",
+          "set": {
+            "xc3/remember_tactics": "session"
+          }
+        },
+        {
+          "label": "Across sessions",
+          "set": {
+            "xc3/remember_tactics": "always"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/remember_tactics": "off"
+      },
+      "group": "Game"
+    },
+    {
       "id": "hero_leader",
       "label": "Play as heroes",
-      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations.",
+      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",
       "in": "main",
       "choices": [
         {
@@ -2154,6 +2184,30 @@
       ],
       "defaults": {
         "xc3/hero_leader": "false"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "hero_palette",
+      "label": "Hero battle panel",
+      "help": "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to control the top, middle or bottom pair while linked. Control returns to the hero when the link ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Tactics",
+          "set": {
+            "xc3/hero_palette": "tactics"
+          }
+        },
+        {
+          "label": "Interlink pairs",
+          "set": {
+            "xc3/hero_palette": "interlink"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/hero_palette": "tactics"
       },
       "group": "Game"
     },

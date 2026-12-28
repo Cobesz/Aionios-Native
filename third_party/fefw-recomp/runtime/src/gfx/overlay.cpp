@@ -1828,7 +1828,8 @@ void Overlay::draw(const FrameInfo& f) {
     const bool note_on = s.note_visible(now_s) && (s.counter_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
     const bool ptr_on = s.ptr_show.load(std::memory_order_relaxed) && (s.ptr_in_shots.load(std::memory_order_relaxed) || !s.ctx.renderer->capture_pending());
     const bool kb_on = s.kb_poll();
-    const bool hud_on = s.has_hud_cb.load(std::memory_order_relaxed);
+    const auto game_draw = game_hud.load(std::memory_order_acquire);
+    const bool hud_on = game_draw || s.has_hud_cb.load(std::memory_order_relaxed);
     if (!s.visible && !p_open && !counter_on && !note_on && !ptr_on && !kb_on && !hud_on) {
         s.last_frame = now;
         s.counter_was_on = false;
@@ -2011,14 +2012,15 @@ void Overlay::draw(const FrameInfo& f) {
     if (hud_on && !kb_on) {
         std::function<void(const HudCanvas&)> cb;
         { std::lock_guard<std::mutex> hlk(s.hud_mu); cb = s.hud_cb; }
-        if (cb) {
+        if (cb || game_draw) {
             HudCanvas canvas;
             canvas.width = f.extent.width;
             canvas.height = f.extent.height;
             canvas.draw_list = ImGui::GetForegroundDrawList();
             canvas.font = ImGui::GetFont();
             canvas.ribbon_sink = &s.ribbon_sink;
-            cb(canvas);
+            if (game_draw && !s.visible && !p_open) game_draw(canvas, s.counter_lang_zh.load(std::memory_order_relaxed));
+            if (cb) cb(canvas);
         }
     }
     if (show_counter) s.draw_counter(f, now_s);

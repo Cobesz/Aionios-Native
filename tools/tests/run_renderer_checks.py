@@ -42,6 +42,7 @@ def main() -> None:
         run(build("test_viewport_fit"))
         run(build("test_touch"))
         run(build("test_combat_buttons"))
+        run(build("test_tactics"))
         run(build("test_quit_menu"))
         run(build("test_cheat_overlap"))
         run(build("test_nav_line"))

@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "nxrt/abi.h"
+#include "xc3_tactics.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/gfx_tuning.h"
@@ -37,6 +38,7 @@
 #include "nxrt/hud_parts.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
+#include "nxrt/overlay.h"
 #include "xc3_ui_nodes.h"
 
 namespace {
@@ -91,7 +93,7 @@ constexpr hud::Part kParts[kPartCount] = {
 // with an arrow).
 struct Pinned { int part; float x, y, side = 0.0f, above = 0.0f, below = 0.0f; };
 constexpr Pinned kPinned[] = {{kQuestMarker, 132.0f, 78.0f, 78.0f, 42.0f, 68.0f}, {kPeople, 140.0f, 180.0f}, {kSpeech, 466.0f, 557.0f}};
-constexpr int kArtsScreen = kPartCount;               // the layout of the Arts and Tactics: only looked at, for hud::set_battle
+constexpr int kArtsScreen = kPartCount;               // Arts and Tactics in both stories
 // The menu of shortcuts that shows on the field while ZL is held. Its layout also holds the page where they are chosen, and the line of button
 // hints under it is one layout for this and for every menu page (a panel there, xc3_hud_menus.cpp): sort_shortcuts tells which it is.
 constexpr const char* kShortcutsScreen = "mnu501_cont01";
@@ -126,7 +128,7 @@ constexpr Screen kScreens[] = {
     {"mnu402_cont01", kParty},   {"mnu401_cont01", kEnemy}, {"mnu426_cont01", kCounter}, {"mnu302_cont01", kMap}, {"mnu609_cont02", kGauge},
     {"mnu420_cont01", kSheathe}, {"mnu303_cont01", kGoal},  {"mnu329_cont01", kGoal},   {"mnu330_cont01", kGoal},
     {"mnu316_cont01", kItems},   {"mnu318_cont01", kSold},   {"mnu702_cont01", kSubtitles},
-    {"mnu417_cont01", kArtsScreen},
+    {"mnu417_cont01", kArtsScreen}, {"mnu403_cont01", kArtsScreen},
     {"mnu304_cont01", kQuestMarker}, {"mnu308_cont01", kPeople}, {"mnu307_cont01", kSpeech},
     {"mnu414_cont06", kChainArts}, {"mnu414_cont07", kNotice},
 };
@@ -174,6 +176,63 @@ float empty_side() {   // beside a centred HUD, in HUD widths; 0 when the HUD fi
 float empty_top() {    // over and under one on a tall display, in HUD heights
     const float k = nxrt::gfx::tuning().ui_squeeze.load(std::memory_order_relaxed);
     return k > 0.0f && k < 1.0f ? 0.5f * (1.0f / k - 1.0f) : 0.0f;
+}
+
+// Draw from a snapshot. The presenting thread never follows a guest pointer.
+void draw_pairs(const nxrt::gfx::HudCanvas& canvas, bool zh) {
+    const uint32_t pairs = xc3_hero_pairs();
+    const auto root = hud::root(kTactics);
+    if (!pairs || root.hidden || hud::chain() || !hud::battle()) return;
+    const auto pic = hud::picture(), view = hud::view();
+    if (view.w <= 0 || view.h <= 0) return;
+    const float sx = pic.w * canvas.width / view.w, sy = pic.h * canvas.height / view.h;
+    const float x = pic.x * canvas.width + (root.x + root.scale * 194 - view.x) * sx;
+    const float y = pic.y * canvas.height + (root.y + root.scale * 793 - view.y) * sy;
+    const float s = sy * root.scale;
+    const auto color = [&](uint32_t rgba) { return (rgba & ~255u) | uint32_t((rgba & 255) * root.opacity); };
+    constexpr const char* names[] = {"Noah & Mio", "Eunie & Taion", "Lanz & Sena"};
+    constexpr const char* names_zh[] = {"诺亚 & 弥央", "优妮 & 泰恩", "兰兹 & 圣奈"};
+    for (int i = 0; i < 3; ++i) {
+        const unsigned status = (pairs >> (8 * i)) & 15;
+        const bool active = status & 8;
+        const float cy = y + (i + 0.5f) * 70 * s;
+        const auto ink = color(active ? 0xffe6aaff : 0xf6e8d8ff);
+        const auto accent = color(active ? 0xffb741ff : 0xb87c60ff);
+        canvas.rect_filled_hgrad(x, cy - 31*s, x + 510*s, cy + 31*s, color(0x160f17e8), color(active ? 0xb3410df0 : 0x401c19c4));
+        canvas.line(x, cy + 31*s, x + 510*s, cy + 31*s, accent, 2*s);
+        const float cx = x + 34*s;
+        canvas.circle_filled(cx, cy, 24*s, color(active ? 0xc8440aff : 0x432018ff));
+        canvas.circle(cx, cy, 24*s, accent, 2*s, 24);
+        const float dx = i == 2 ? -1.f : 0.f, dy = i == 0 ? -1.f : i == 1 ? 1.f : 0.f;
+        canvas.triangle_filled(cx + 13*s*dx, cy + 13*s*dy, cx - 8*s*dx + 12*s*dy, cy - 8*s*dy - 12*s*dx,
+                               cx - 8*s*dx - 12*s*dy, cy - 8*s*dy + 12*s*dx, ink);
+        canvas.text_outlined(x + 76*s, cy - 15*s, 30*s, ink, color(0x170e0ddd), !status ? "--" : zh ? names_zh[i] : names[i]);
+        const char* levels[] = {"Lv 0", "Lv 1", "Lv 2", "Lv 3"};
+        canvas.text(x + 307*s, cy - 14*s, 28*s, ink, !status ? "--" : levels[status & 3]);
+        const char* state = active ? (zh ? "连结中" : "Linked") : (zh ? "未连结" : "Inactive");
+        canvas.text(x + 386*s, cy - 13*s, 26*s, active ? ink : color(0xe4c6b6ff), status ? state : "--");
+    }
+}
+
+void hero_tab(Ctx* c, Live& v) {
+    const bool hide = xc3_hero_tactics();
+    if (!hide && !v.changed) return;
+    const uint64_t root = at<uint64_t>(v.layout + kRootAt);
+    if (!root || !nxrt::mem::is_mapped(root, kFlagsAt + 4) || (!hide && v.changed != root)) {
+        v.changed = 0;
+        return;
+    }
+    hud::Root r;
+    r.hidden = hide;
+    xc3_hud_each_group(root, [&](uint64_t group, std::string_view name) {
+        if (name != "mc_GroupTab") return;
+        xc3_hud_each_group(group, [&](uint64_t anim, std::string_view label) {
+            if (label != "mc_TabAnim") return;
+            xc3_hud_each_group(anim, [&](uint64_t tab, std::string_view side) {
+                if (side == "mc_TabL" && place_node(c, tab, r)) v.changed = hide ? root : 0;
+            });
+        });
+    });
 }
 
 bool on_screen(const Live& v) {
@@ -445,7 +504,7 @@ void xc3_hud_tick(Ctx* c, bool quarter) {
         const hud::Place p = hud::enabled() ? hud::place(i ? kArts : kTactics) : hud::Place{};
         t.ui_side_scale[i].store(p.scale, rlx);
         t.ui_side_x[i].store(p.x / hud::kWidth, rlx);
-        t.ui_side_y[i].store(p.hidden ? 2.0f : p.y / hud::kHeight, rlx);
+        t.ui_side_y[i].store(p.hidden || (!i && xc3_hero_pairs()) ? 2.0f : p.y / hud::kHeight, rlx);
         t.ui_side_opacity[i].store(p.opacity, rlx);
     }
     hud::Root roots[kPartCount];
@@ -471,7 +530,7 @@ void xc3_hud_tick(Ctx* c, bool quarter) {
     bool battle = false;
     for (Live& v : g_live) {
         const auto pin = std::find_if(std::begin(kPinned), std::end(kPinned), [&](const Pinned& p) { return p.part == v.part; });
-        if (v.part == kArtsScreen) battle |= on_screen(v);
+        if (v.part == kArtsScreen) { battle |= on_screen(v); hero_tab(c, v); }
         else if (pin != std::end(kPinned)) place_pinned(c, v, *pin, roots[v.part]);
         else if (v.part >= 0) place(c, v, roots[v.part]);
         else if (v.name == kGaugeScreen || v.name == kChainScreen) place_chain(c, v, roots, chain);
@@ -480,6 +539,7 @@ void xc3_hud_tick(Ctx* c, bool quarter) {
         else if (v.changed) place(c, v, hud::Root{});   // was a part a moment ago (sort_shortcuts)
     }
     hud::set_battle(battle);
+    nxrt::gfx::game_hud.store(battle && !chain && xc3_hero_pairs() ? draw_pairs : nullptr, std::memory_order_release);
     t.ui_tilted_shown.store(battle, rlx);   // the Characters page has panels turned like the palette
     xc3_hud_menus_tick(c, quarter, g_live);
 }

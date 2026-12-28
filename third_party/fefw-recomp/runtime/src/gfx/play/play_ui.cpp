@@ -1996,10 +1996,24 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
         static constexpr const char* kHero[] = {"false", "true"};
         static constexpr const char* kHeroZh[] = {"关", "开"};
         static constexpr const char* kHeroEn[] = {"Off", "On"};
+        static constexpr const char* kTactics[] = {"off", "session", "always"};
+        static constexpr const char* kTacticsZh[] = {"关", "本次游戏", "跨游戏会话"};
+        static constexpr const char* kTacticsEn[] = {"Off", "This session", "Across sessions"};
+        card_ini_choice(p, "remember_tactics", "记住战斗战术", "Remember battle tactics",
+                        "在下一场战斗中沿用所选的战术。选择“本次游戏”会在退出游戏时清除记忆。“跨游戏会话”会将战术写入 nxrt.ini，所有存档共用，本篇和追加剧情分别记录。关闭时按游戏原有规则重置。",
+                        "Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place.",
+                        "xc3", "remember_tactics", "off", kTactics, kTacticsZh, kTacticsEn, 3, false);
         card_ini_choice(p, "hero_leader", "操控英雄", "Play as heroes",
-                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯和开启空投补给的动作。",
-                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations.",
+                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯和开启空投补给的动作。可在“英雄战斗面板”中选择战斗时左侧显示的内容。",
+                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",
                         "xc3", "hero_leader", "false", kHero, kHeroZh, kHeroEn, 2, false);
+        static constexpr const char* kPanel[] = {"tactics", "interlink"};
+        static constexpr const char* kPanelZh[] = {"战术", "灵衔连结组合"};
+        static constexpr const char* kPanelEn[] = {"Tactics", "Interlink pairs"};
+        card_ini_choice(p, "hero_palette", "英雄战斗面板", "Hero battle panel",
+                        "操控英雄时选择左侧面板。战术模式无需按住 ZL。灵衔连结模式显示三组等级，按上、下、左分别操控已连结的上、中、下组。连结结束后自动切回英雄，手动切换则取消返回。按住 ZL 可使用战术。追加剧情中只显示战术。",
+                        "With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to control the top, middle or bottom pair while linked. Control returns to the hero when the link ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics.",
+                        "xc3", "hero_palette", "tactics", kPanel, kPanelZh, kPanelEn, 2, false);
         card_ini_choice(p, "vault_steady_walk", "英雄宝库中保持移动速度", "Steady walking in Heroes' Vault",
                         "在英雄宝库中，按住方向移动时发动自动攻击，角色会短暂停下再重新加速，游戏本身就是如此。开启后保持速度。实时生效。",
                         "In Heroes' Vault your character stops for a moment and builds up speed again whenever an auto-attack starts while you move: that is how the game is made. On keeps the speed. Applies live.",

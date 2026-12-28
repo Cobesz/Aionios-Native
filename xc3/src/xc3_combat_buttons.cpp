@@ -19,6 +19,7 @@
 // The keys of a keyboard are bound to Switch buttons one by one, so nothing is traded while the face buttons are pressed there.
 // Nothing here needs a lifter site: every function is called through a table and is wrapped in it.
 #include "xc3_combat_buttons.h"
+#include "xc3_tactics.h"
 
 #include <array>
 #include <atomic>
@@ -116,6 +117,7 @@ void reader(Ctx* c) {
     enter();
     g_reader[I](c);
     leave();
+    if constexpr (I == 0) xc3_tactics_end_tick(weapon_out());
 }
 
 // ---- a Chain Attack ---------------------------------------------------------------------------------------------------------------

@@ -130,3 +130,11 @@ entryhook 7101155cc0   # one shape of the UI is worked out (x0 = its group, x1 +
 entryhook 710072c240   # may this hero not be picked (x0 = world, w1 = character)
 entryhook 7100370c70   # does the story hold the hero's place (x0 = world)
 entryhook 710072bfe0   # the list of the Heroes page (x0 = &world, w3 = with those not met)
+
+# Tactics (xc3_tactics.cpp). The battle update runs on the main thread.
+midhook 71001b61b8     # route a hero's d-pad through the Tactics reader, after the shoulder commands are built
+midhook 71001b744c     # palette chosen (w8), battle x19, leader's fighter x21
+midhook 71001b75f8     # Tactics available, before the game consumes orders
+midhook 71001b77bc     # resulting toggles in w22, before the game clears input
+entryhook 71001b9640   # a battle begins
+entryhook 710073d920   # UI sound, identified by the caller in the Tactics palette
