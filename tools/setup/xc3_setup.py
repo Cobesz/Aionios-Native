@@ -685,8 +685,23 @@ def zig_sig(L):
 
 
 def compile_key(L, cpu):
-    return {"cpu": cpu, "zig": zig_sig(L), "flags": hashlib.sha1(" ".join(ZIG_FLAGS).encode()).hexdigest()[:16],
+    # Proton runs Windows Python. Native Linux can use the same data folder, Zig version and source hashes.
+    return {"platform": sys.platform, "cpu": cpu, "zig": zig_sig(L),
+            "flags": hashlib.sha1(" ".join(ZIG_FLAGS).encode()).hexdigest()[:16],
             "include": content_hash(L.include.rglob("*.h"), L.include)}
+
+
+def legacy_object_matches(path):
+    """Only for caches without a platform stamp. Both compilers name their objects .o."""
+    try:
+        with path.open("rb") as f:
+            header = f.read(20)
+    except OSError:
+        return False
+    if sys.platform == "win32":
+        return len(header) == 20 and header[:2] == b"\x64\x86"  # AMD64 COFF
+    return (sys.platform == "linux" and header[:6] == b"\x7fELF\x02\x01"
+            and header[16:20] == b"\x01\x00\x3e\x00")  # little-endian ELF64, relocatable, x86-64
 
 
 def seed_obj_manifest(L, r, state):
@@ -700,7 +715,7 @@ def seed_obj_manifest(L, r, state):
         return
     for s in L.lift.glob("*/*.cpp"):
         o = L.obj / s.parent.name / (s.stem + ".o")
-        if not (o.is_file() and o.stat().st_mtime >= s.stat().st_mtime):
+        if not (o.is_file() and o.stat().st_mtime >= s.stat().st_mtime and legacy_object_matches(o)):
             return
     files = source_hashes(L)
     for unit in UNIT_FLAGS:  # legacy objects predate these headers
@@ -828,13 +843,15 @@ def stage_compile(L, r, state, jobs):
         man = json.loads(man_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         man = {}
-    made = dict(man.get("files") or {}) if man.get("key") == key else {}
+    legacy = man.get("key") == {k: v for k, v in key.items() if k != "platform"}
+    made = dict(man.get("files") or {}) if legacy or man.get("key") == key else {}
     cur = source_hashes(L)
     todo = []
     for s in srcs:
         rel = "%s/%s" % (s.parent.name, s.stem)
         o = L.obj / s.parent.name / (s.stem + ".o")
-        if not (o.is_file() and o.stat().st_size > 0 and made.get(rel) == cur[rel]):
+        if not (made.get(rel) == cur[rel] and o.is_file() and o.stat().st_size > 0
+                and (not legacy or legacy_object_matches(o))):
             made.pop(rel, None)
             todo.append((s, o))
     for o in L.obj.rglob("*.o"):                # an object whose source is gone must not be linked
