@@ -66,6 +66,12 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("apt-cache policy clang-18", wf, name)
             self.assertIn("Candidate: [0-9]", wf, name)
 
+    def test_linux_ci_bootstraps_a_new_enough_cmake(self):
+        for name in ("cpp-build.yml", "release.yml"):
+            wf = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+            self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
+            self.assertIn('= "3.22.1"', wf, name)
+
     def test_release_workflow_uploads_artifacts_only(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
         self.assertIn("actions/upload-artifact", wf)

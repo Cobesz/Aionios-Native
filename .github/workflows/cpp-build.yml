@@ -195,6 +195,10 @@ jobs:
             libudev-dev libusb-1.0-0-dev \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev \
             libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev
+          if ! command -v cmake >/dev/null || [ "$(cmake --version | head -1 | awk '{print $3}')" = "3.22.1" ]; then
+            curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
+            sudo tar -C /usr/local --strip-components=1 -xzf /tmp/cmake.tar.gz
+          fi
 
       - name: Cache FetchContent sources
         if: steps.changes.outputs.run == 'true'
