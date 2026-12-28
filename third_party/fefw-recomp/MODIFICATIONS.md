@@ -1008,3 +1008,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-28: Add battle tactics memory and hero panel choices to F1 (play_ui.cpp) and CONFIG.md.
   Draw the game's optional pair panel alongside the existing HUD callback (overlay.h, overlay.cpp).
 - 2026-12-28: Add early level lowering and Heroes' Vault HP and Build Points to F1 (play_ui.cpp) and CONFIG.md.
+- 2026-12-28: Fade out the vertex depth correction between 8192 and 10240 m so very distant surfaces keep the game's
+  depth during camera movement (#61, reported by moondelics). Updated nvn_spirv_exact_depth.h, the preparation
+  key in nvn_gpl.cpp, test_exact_depth.cpp and CONFIG.md.

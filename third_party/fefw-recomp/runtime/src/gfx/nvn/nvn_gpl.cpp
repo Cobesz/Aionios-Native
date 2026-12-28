@@ -1128,6 +1128,7 @@ std::string prepare_options() {
         s += std::string(s.empty() ? "" : " ") + k + "=" + config_get_str("nvn", k, "");
     if (robust_storage()) s += " robust_storage=true";
     if (device().features().robust_device) s += " robust_device=true";
+    if (!config_get_str("nvn", "exact_depth", "").empty()) s += " exact_depth_fade=true";
     if (split_depth_on()) s += " split_depth=true";
     if (quad_slopes_on()) s += " quad_slopes=true";   // named only where it is on: an NVIDIA card need not prepare again for it
     return s;

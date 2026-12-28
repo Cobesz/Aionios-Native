@@ -23,6 +23,12 @@ namespace nxrt::nvn {
 // divides. It holds for every camera, the known ones only lose the shader's own rounding too.
 struct DepthPlanes { float near_plane, far_plane; };
 
+// With a 10 cm near plane, one step in the depth buffer spans 40 m at 8192 m and about 83 m at the tower in #61.
+// Reconstructing z there can change which surface wins a depth tie as the camera moves. Keep the game's own depth
+// in the distance. Fade the correction out over 2 km to avoid an abrupt switch as each corner crosses the boundary.
+inline constexpr float kDepthFadeStart = 8192.0f;
+inline constexpr float kDepthFadeEnd = 10240.0f;
+
 inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes, size_t count, float tolerance, bool split = false) {
     enum : uint32_t {
         OpExtInstImportOp = 11, OpExtInstOp = 12, OpEntryPointOp = 15, OpTypeVoidOp = 19, OpTypeIntOp = 21, OpTypeFloatOp = 22,
@@ -30,7 +36,7 @@ inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes,
         OpDecorateOp = 71, OpMemberDecorateOp = 72, OpTypeStructOp = 30, OpTypePointerOp = 32, OpVariableOp = 59, OpFAddOp = 129, OpFSubOp = 131,
         OpFMulOp = 133, OpReturnOp = 253,
         ModelVertex = 0, StorageOutput = 3, DecorationBuiltIn = 11, DecorationNoContraction = 42, BuiltInPosition = 0,
-        GlslFAbs = 4, GlslStep = 48, GlslFma = 50,
+        GlslFAbs = 4, GlslStep = 48, GlslSmoothStep = 49, GlslFma = 50,
     };
     const std::vector<uint32_t>& in = words;
     if (in.size() < 5 || in[0] != 0x07230203u || !planes || count < 1 || count > 4) return false;
@@ -92,7 +98,8 @@ inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes,
         if (!(n > 0 && f > n)) return false;
         row[k] = {constant(static_cast<float>(2 * n / (f - n))), constant(static_cast<float>(-2 * f * n / (f - n)))};   // z = w + (w * a + b)
     }
-    const uint32_t tol = constant(tolerance), one = split ? constant(1.0f) : 0, half = split ? constant(0.5f) : 0;
+    const uint32_t tol = constant(tolerance), one = constant(1.0f), half = split ? constant(0.5f) : 0;
+    const uint32_t fade_start = constant(kDepthFadeStart), fade_end = constant(kDepthFadeEnd);
 
     std::vector<uint32_t> out;
     out.reserve(in.size() + 64 + returns.size() * 200);
@@ -122,8 +129,9 @@ inline bool exact_depth(std::vector<uint32_t>& words, const DepthPlanes* planes,
             if (split) own = op2(OpFAddOp, op2(OpFMulOp, own, op2(OpFSubOp, one, nearer)), op2(OpFMulOp, less, nearer));
         }
         const uint32_t same = ext(GlslStep, {ext(GlslFAbs, {off}), op2(OpFMulOp, w, tol)});           // 1 if |off| <= w * tolerance
-        const uint32_t result = !split ? op2(OpFAddOp, z, op2(OpFMulOp, off, same))
-            : op2(OpFMulOp, half, op2(OpFSubOp, op2(OpFMulOp, apart, op2(OpFSubOp, one, same)), op2(OpFMulOp, own, same)));
+        const uint32_t weight = op2(OpFMulOp, same, op2(OpFSubOp, one, ext(GlslSmoothStep, {fade_start, fade_end, w})));
+        const uint32_t result = !split ? op2(OpFAddOp, z, op2(OpFMulOp, off, weight))
+            : op2(OpFMulOp, half, op2(OpFSubOp, op2(OpFMulOp, apart, op2(OpFSubOp, one, weight)), op2(OpFMulOp, own, weight)));
         t.insert(t.end(), {(3u << 16) | OpStoreOp, pz, result});
     }
     out.insert(out.end(), in.begin(), in.begin() + 5);

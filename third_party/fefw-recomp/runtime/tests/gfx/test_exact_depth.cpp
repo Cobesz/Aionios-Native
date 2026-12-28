@@ -53,6 +53,12 @@ bool valid(const std::vector<uint32_t>& w) {
 }
 
 // What the added instructions work out, in the same order.
+float weight(float off, float w, float tolerance) {
+    using namespace nxrt::nvn;
+    const float t = std::clamp((w - kDepthFadeStart) / (kDepthFadeEnd - kDepthFadeStart), 0.0f, 1.0f);
+    return std::fabs(off) <= w * tolerance ? 1.0f - t * t * (3.0f - 2.0f * t) : 0.0f;
+}
+
 float exact_z(float z, float w, float tolerance) {
     float off = 0;
     bool first = true;
@@ -62,7 +68,7 @@ float exact_z(float z, float w, float tolerance) {
         if (first || std::fabs(d) <= std::fabs(off)) off = d;
         first = false;
     }
-    return z + off * (std::fabs(off) <= w * tolerance ? 1.0f : 0.0f);
+    return z + off * weight(off, w, tolerance);
 }
 
 // The same with `split`: what is written is half of w - z, worked out without going through z.
@@ -75,10 +81,35 @@ float split_z(float z, float w, float tolerance) {
         if (first || std::fabs(d) <= std::fabs(off)) off = d, own = less;
         first = false;
     }
-    return 0.5f * (std::fabs(off) <= w * tolerance ? -own : w - z);
+    const float a = weight(off, w, tolerance);
+    return 0.5f * ((w - z) * (1.0f - a) - own * a);
 }
 
 }  // namespace
+
+NXTEST(distant_surfaces_keep_the_games_depth) {
+    for (const bool split : {false, true}) {
+        auto words = test_shader();
+        REQUIRE(nxrt::nvn::exact_depth(words, kPlanes, 2, 1e-6f, split));
+        CHECK(valid(words));
+        int fades = 0;
+        for (size_t i = 5; i < words.size() && (words[i] >> 16); i += words[i] >> 16)
+            if (words[i] == ((8u << 16) | 12u) && words[i + 4] == 49) ++fades;  // OpExtInst SmoothStep
+        CHECK_EQ(fades, count(words, 253));  // every return
+    }
+    // At the #32 cliff the full correction still applies. A non-matching projection stays untouched.
+    CHECK_EQ(weight(0.0002f, 1190.0f, 1e-6f), 1.0f);
+    CHECK_EQ(weight(0.001f, 8192.0f, 1e-6f), 1.0f);
+    CHECK_EQ(weight(0.001f, 9216.0f, 1e-6f), 0.5f);
+    CHECK_EQ(weight(0.1f, 9216.0f, 1e-6f), 0.0f);
+    // Within tolerance but two float steps from the reconstructed z at the distance of the tower in #61.
+    for (float w : {10240.0f, 11848.0f, 12018.0f}) {
+        const float ideal = float((double(w) * 40000.1 - 8000.0) / 39999.9);
+        const float z = ideal + 2.0f * (std::nextafter(ideal, w) - ideal);
+        CHECK_EQ(exact_z(z, w, 1e-6f), z);
+        CHECK_EQ(split_z(z, w, 1e-6f), (w - z) * 0.5f);
+    }
+}
 
 NXTEST(split_depth_is_the_same_depth_without_steps) {
     std::vector<uint32_t> w = test_shader();
