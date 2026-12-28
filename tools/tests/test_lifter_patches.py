@@ -45,10 +45,10 @@ class PatchToolTests(unittest.TestCase):
                 lines = []
                 for _, old, new in hunks:
                     lines += [ln for ln in new if ln in ap.added_lines_of_hunk(old, new)]
-                dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                dst.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
             self.assertTrue(ap.patch_applied(nx, files, parsed))
             first = nx / files[0][0]
-            first.write_text("nothing here\n", encoding="utf-8")
+            first.write_text("nothing here\n", encoding="utf-8", newline="\n")
             self.assertFalse(ap.patch_applied(nx, files, parsed))
 
 

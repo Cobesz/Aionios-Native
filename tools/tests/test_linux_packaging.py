@@ -83,6 +83,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertNotIn("contents: write", wf)
 
 
+@unittest.skipUnless(sys.platform == "linux", "AppRun executes Linux shell scripts")
 class AppRunDispatchTests(unittest.TestCase):
     def image(self, tmp, launcher_fails=False):
         root = Path(tmp)
