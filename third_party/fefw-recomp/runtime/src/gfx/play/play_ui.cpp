@@ -2372,6 +2372,22 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
     own_cheat(p, "affinity_points", "好感度倍率", "Affinity Points rate", "从各殖民地获得的好感度点数。立即生效。",
               "Affinity Points you earn with the colonies. Applies at once.",
               "affinity_points", "1", kMore, kMoreNames, kMoreNames, 7);
+    card_group("休息地点", "Rest spots");
+    own_cheat(p, "early_level_down", "提前降低等级", "Lower levels early", "通关前也可在休息地点降低等级。修改后请重新打开升级菜单。确认后的等级和奖励经验值会保存在存档中。",
+              "Lower levels at a rest spot before clearing the story. Reopen the Level Up menu after changing this. Confirmed level and Bonus EXP changes stay in your save.",
+              "early_level_down", "false", kSwitch, kSwitchZh, kSwitchEn, 2);
+    card_group("英雄宝库", "Heroes' Vault");
+    static constexpr const char* kVaultRate[] = {"1", "2", "5", "10"};
+    static constexpr const char* kVaultNames[] = {"1x", "2x", "5x", "10x"};
+    own_cheat(p, "vault_hero_hp", "英雄生命值倍率", "Vault hero HP", "从下一场任务开始，提高英雄的基础生命值。",
+              "Multiplies your heroes' base HP from the start of the next mission.",
+              "vault_hero_hp", "1", kVaultRate, kVaultNames, kVaultNames, 4);
+    own_cheat(p, "vault_target_hp", "保护目标生命值倍率", "Vault protection target HP", "从下一场保护任务开始，提高保护目标的生命值。",
+              "Multiplies the protected target's HP from the start of the next protection mission.",
+              "vault_target_hp", "1", kVaultRate, kVaultNames, kVaultNames, 4);
+    own_cheat(p, "vault_build_points", "构筑点数倍率", "Vault Build Points", "提高任务结算时获得的构筑点数。首次通关奖励和点数上限不变。获得的点数会保存。",
+              "Multiplies Build Points earned at mission results. The first-clear bonus and the points cap stay the same. Earned points stay in your save.",
+              "vault_build_points", "1", kVaultRate, kVaultNames, kVaultNames, 4);
     if (!g_cheats.empty()) {
         ImGui::Dummy(ImVec2(0.0f, px(6.0f)));
         ImGui::PushStyleColor(ImGuiCol_Text, kDimText);

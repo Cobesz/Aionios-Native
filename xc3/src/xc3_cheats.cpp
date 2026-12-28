@@ -61,6 +61,9 @@ std::atomic<float> g_damage{1.0f}, g_reach{1.0f}, g_items{1.0f}, g_affinity{1.0f
 std::atomic<float> g_arts_fill{1.0f}, g_talent_fill{1.0f}, g_chain_fill{1.0f};
 std::atomic<bool> g_arts{false}, g_talent{false}, g_chain{false}, g_no_fall{false};
 std::atomic<int> g_heroes{kOwnRule};
+std::atomic<bool> g_early_level_down{false};
+std::atomic<uint32_t> g_hero_hp{1}, g_target_hp{1}, g_build_points{1};
+uint32_t pending_target_hp = 1; // stage setup and the mission HUD run on the game thread
 
 template <class T> T rd(uint64_t a) {
     T v;
@@ -190,6 +193,10 @@ void xc3_cheats_tick(Ctx* c) {
         g_talent = flag("talent_arts_ready");
         g_chain = flag("chain_gauge_full");
         g_no_fall = flag("no_fall_damage");
+        g_early_level_down = flag("early_level_down");
+        g_hero_hp = static_cast<uint32_t>(rate("vault_hero_hp", 1, 10));
+        g_target_hp = static_cast<uint32_t>(rate("vault_target_hp", 1, 10));
+        g_build_points = static_cast<uint32_t>(rate("vault_build_points", 1, 10));
         any = g_arts || g_talent || g_chain;
         const std::string heroes = on && !nxrt::cheats::taken_by_mod("any_hero") ? nxrt::config_get_str("xc3", "any_hero", "off") : "off";
         const int who = heroes == "all" ? kAllHeroes : heroes == "met" ? kMetHeroes : kOwnRule;
@@ -218,6 +225,60 @@ void xc3_cheats_install(uint64_t main_base) {
                        [key](const std::string& title) { return xc3::cheat_overlap::same_title(key, title); }});
     }
     nxrt::cheats::set_own_cheats(std::move(own));
+    // Override only the Bonus EXP menu's local unlock check. The game still owns the
+    // minimum level, confirmation, EXP transfer and the actual story unlock.
+    nxrt::hook_add_mid(main_base + 0xa196f4, [](Ctx* c, uint64_t, void*) -> int {
+        if (g_early_level_down) c->x[0] = 1;
+        return 0;
+    });
+    // Vault builds a private copy of the two ends of each hero's HP curve.
+    nxrt::hook_add_mid(main_base + 0x2768ac, [](Ctx* c, uint64_t, void*) -> int {
+        const uint32_t rate = g_hero_hp;
+        if (rate > 1) {
+            const uint64_t hp = c->x[25];
+            wr(hp, rd<float>(hp) * rate);
+            wr(hp + 0x20, rd<float>(hp + 0x20) * rate);
+        }
+        return 0;
+    });
+    // The results screen and the award use this same field. Leave ranking and
+    // the separate first-clear bonus alone. w25 holds the game's points cap.
+    nxrt::hook_add_mid(main_base + 0x2a2998, [](Ctx* c, uint64_t, void*) -> int {
+        const uint32_t rate = g_build_points;
+        if (rate > 1) {
+            const uint32_t earned = static_cast<uint32_t>(c->x[8]);
+            c->x[8] = std::min<uint64_t>(uint64_t{earned} * rate, static_cast<uint32_t>(c->x[25]));
+            NXLOG_I(kTag, "Vault Build Points %u -> %u", earned, static_cast<unsigned>(c->x[8]));
+        }
+        return 0;
+    });
+    // Mission type 1 is protection. Wait until the game has resolved the target
+    // and apply the stage's multiplier once, even though the HUD polls every frame.
+    nxrt::hook_add_mid(main_base + 0x2a3af8, [](Ctx* c, uint64_t, void*) -> int {
+        pending_target_hp = static_cast<uint32_t>(c->x[8]) == 1 ? g_target_hp.load() : 1;
+        return 0;
+    });
+    nxrt::hook_add_mid(main_base + 0x2a49fc, [](Ctx* c, uint64_t, void*) -> int {
+        if (pending_target_hp <= 1) return 0;
+        if (g_target_hp <= 1) {
+            pending_target_hp = 1;
+            return 0;
+        }
+        // Same status accessor used by the HP ratio calculation at main+0xc9ec40.
+        const Ctx saved = *c;
+        nxrt::dispatch_call(c, rd<uint64_t>(rd<uint64_t>(c->x[0]) + 0x38));
+        const uint64_t status = c->x[0];
+        *c = saved;
+        const uint32_t hp = rd<uint32_t>(status + 0x14), max = rd<uint32_t>(status + 0x98);
+        if (!max || hp > max) return 0;
+        const uint32_t rate = pending_target_hp;
+        pending_target_hp = 1;
+        if (max > UINT32_MAX / rate) return 0;
+        wr(status + 0x98, max * rate);
+        wr(status + 0x14, hp * rate);
+        NXLOG_I(kTag, "Vault protection target HP %u/%u x%u", hp, max, rate);
+        return 0;
+    });
     // The end of queueing a change of HP: x8 = the entry, +0x20 who does it, +0x24 who gets it, +0x34 the amount, +0x5a flags (bit 0: healing).
     nxrt::hook_add_inline(main_base + 0x233fdc, [](Ctx* c, uint64_t, void*) {
         const uint64_t e = c->x[8];

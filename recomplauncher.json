@@ -2164,6 +2164,138 @@
       "group": "Game"
     },
     {
+      "id": "early_level_down",
+      "label": "Lower levels early",
+      "help": "Requires Cheats enabled in F1. Lower levels at a rest spot before clearing the story. Reopen the Level Up menu after changing this. Confirmed level and Bonus EXP changes stay in your save.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Off",
+          "set": {
+            "xc3/early_level_down": "false"
+          }
+        },
+        {
+          "label": "On",
+          "set": {
+            "xc3/early_level_down": "true"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/early_level_down": "false"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_hero_hp",
+      "label": "Vault hero HP",
+      "help": "Requires Cheats enabled in F1. Multiplies your heroes' base HP from the start of the next mission.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_hero_hp": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_hero_hp": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_hero_hp": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_hero_hp": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_hero_hp": "1"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_target_hp",
+      "label": "Vault protection target HP",
+      "help": "Requires Cheats enabled in F1. Multiplies the protected target's HP from the start of the next protection mission.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_target_hp": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_target_hp": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_target_hp": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_target_hp": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_target_hp": "1"
+      },
+      "group": "Game"
+    },
+    {
+      "id": "vault_build_points",
+      "label": "Vault Build Points",
+      "help": "Requires Cheats enabled in F1. Multiplies Build Points earned at mission results. The first-clear bonus and the points cap stay the same. Earned points stay in your save.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "1x",
+          "set": {
+            "xc3/vault_build_points": "1"
+          }
+        },
+        {
+          "label": "2x",
+          "set": {
+            "xc3/vault_build_points": "2"
+          }
+        },
+        {
+          "label": "5x",
+          "set": {
+            "xc3/vault_build_points": "5"
+          }
+        },
+        {
+          "label": "10x",
+          "set": {
+            "xc3/vault_build_points": "10"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/vault_build_points": "1"
+      },
+      "group": "Game"
+    },
+    {
       "id": "hero_leader",
       "label": "Play as heroes",
       "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",

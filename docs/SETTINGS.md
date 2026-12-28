@@ -310,11 +310,21 @@ only, not in the launcher, so that a player always meets the question in the gam
 | Chain Attack fill rate | `nxrt.ini` | `[xc3] chain_gauge_fill` | `1`; 1x to 10x |
 | Items picked up | `nxrt.ini` | `[xc3] item_amount` | `1`; 1x to 10x |
 | Pick-up range | `nxrt.ini` | `[xc3] pickup_reach` | `1` (1.8 m); 1x to 100x (180 m) |
+| Lower levels early | `nxrt.ini` | `[xc3] early_level_down` | `false` |
+| Vault hero HP | `nxrt.ini` | `[xc3] vault_hero_hp` | `1`; 1x, 2x, 5x or 10x |
+| Vault protection target HP | `nxrt.ini` | `[xc3] vault_target_hp` | `1`; 1x, 2x, 5x or 10x |
+| Vault Build Points | `nxrt.ini` | `[xc3] vault_build_points` | `1`; 1x, 2x, 5x or 10x |
 | Affinity Points rate | `nxrt.ini` | `[xc3] affinity_points` | `1`; 1x to 10x |
 
 The rates apply to enemies defeated in battle, from the next one on, while the game runs. They do nothing while
 `cheats` is off. **Meal duration** is how long the bonus of a meal lasts; it applies from the next meal, and a meal already
 eaten keeps the time it was given, also after the cheats are switched off.
+
+You can also preset **Lower levels early** and the three **Vault** options in the launcher's Game settings.
+They take effect only after you turn on Cheats in F1. Reopen Level Up at a rest spot to lower levels before
+finishing the story. The game handles the exchange for Bonus EXP. Vault hero and protection target HP apply
+from the next mission. Vault Build Points apply at results and leave the first-clear bonus and cap alone.
+Turning cheats off leaves confirmed level changes and earned points in your save.
 
 The battle cheats cover your whole party, heroes and Ouroboros forms included; enemies are not changed. **No fall damage** lets the party land from any height unhurt;
 falling out of the map still puts you back at the last landmark. **Pick any hero** changes who can be chosen on the main menu's Heroes page, in the main game only. *Heroes met*: everyone who has

@@ -1007,3 +1007,4 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   uses (fs_romfs.cpp, hero_motion.h). Explain when these actions load in the F1 help and CONFIG.md (play_ui.cpp).
 - 2026-12-28: Add battle tactics memory and hero panel choices to F1 (play_ui.cpp) and CONFIG.md.
   Draw the game's optional pair panel alongside the existing HUD callback (overlay.h, overlay.cpp).
+- 2026-12-28: Add early level lowering and Heroes' Vault HP and Build Points to F1 (play_ui.cpp) and CONFIG.md.
