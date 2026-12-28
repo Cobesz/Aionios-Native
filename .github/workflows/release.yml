@@ -66,7 +66,7 @@ jobs:
           }
           if (-not ($vk | Where-Object { Test-Path $_ })) { throw 'spirv-val.exe not found after installing the Vulkan SDK' }
 
-      - name: Fetch pinned nxrecomp, Ryubing sources and Zig
+      - name: Fetch pinned nxrecomp, Ryubing, ASTC decoder and Zig
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force third_party\nxrecomp | Out-Null
@@ -79,6 +79,14 @@ jobs:
           python tools\lifter\apply_patches.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python tools/build/build-harness.py --stage-only
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # A clean runner builds the C++ transcoder with the decoder from the lock file.
+          $astc = (Get-Content tools/setup/deps.lock.json -Raw | ConvertFrom-Json).sources | Where-Object name -eq 'astc-encoder'
+          git init -q $astc.checkout
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $astc.checkout fetch --depth=1 --no-tags $astc.url $astc.commit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          git -C $astc.checkout checkout --quiet --detach $astc.commit
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $zdir = 'work\tools\zig-windows'
           New-Item -ItemType Directory -Force $zdir | Out-Null
@@ -242,15 +250,21 @@ jobs:
             --cache work/linux-cache \
             --out xc3/build/package
           cd xc3/build/package
-          sha256sum Aionios-Native-v*-Linux-x86_64.AppImage > Aionios-Native-v*-Linux-x86_64.AppImage.sha256
+          images=(Aionios-Native-v*-Linux-x86_64.AppImage)
+          test "${#images[@]}" -eq 1
+          appimage="${images[0]}"
+          test -f "$appimage"
+          sha256sum "$appimage" > "$appimage.sha256"
 
       - name: Verify the AppImage unpacked (the way RecompLauncher runs it)
         run: |
           set -eux
           pkg="$GITHUB_WORKSPACE/xc3/build/package"
           cd "$pkg"
-          appimage=$(ls Aionios-Native-v*-Linux-x86_64.AppImage | head -1)
-          test -f "$appimage.sha256"
+          images=(Aionios-Native-v*-Linux-x86_64.AppImage)
+          test "${#images[@]}" -eq 1
+          appimage="${images[0]}"
+          sha256sum --check "$appimage.sha256"
           ./"$appimage" --appimage-extract
           root="$pkg/squashfs-root"
           test -x "$root/AppRun"

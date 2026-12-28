@@ -227,6 +227,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [moondelics](https://github.com/Puddz/Aionios-Native/issues/33#issuecomment-8129857547) | Shared cutscene pipeline records for the list the game prepares at startup |
 | KazimeirzOdnowiciel | Particle shader fix shared through [MorpheusCode117/xc3-ns2-recomp](https://github.com/MorpheusCode117/xc3-ns2-recomp) and oakosb's fork |
 | [Ryujinx / Ryubing](https://git.ryujinx.app/projects/Ryubing) (MIT) | Maxwell shader translator used by `spirv_harness` |
+| [Arm astc-encoder](https://github.com/ARM-software/astc-encoder) (Apache-2.0) | ASTC texture decoder used by the Windows texture transcoder |
 | [seedds/nxnative](https://github.com/seedds/nxnative) | Opus audio decoding and the XC3 Switch 2 profile used as a reference |
 | [Three-Dola / RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble support (MIT or Apache-2.0) |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |
