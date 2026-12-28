@@ -22,8 +22,10 @@
 // one hero there is the seventh member of the party.
 //
 // The two functions that use the first list (0x7100e56220 every frame, 0x7100e57cf0 for a button) are called through a
-// table, so they are wrapped and no lifter site is needed. Runs on the game's main thread.
+// table, so they are wrapped and no lifter site is needed. Both run on the game's main thread. A worker checks
+// the ground and walls for each actor. Only the identity of the current hero crosses between those threads.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +33,7 @@
 #include "nxrt/abi.h"
 #include "nxrt/config.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/hero_motion.h"
 #include "nxrt/log.h"
 
 namespace {
@@ -58,7 +61,8 @@ struct List {
 constexpr List kGame = {0x7101b3f160ull, 0x7101b3f170ull, 1}, kExpansion = {0x7101b3f168ull, 0x7101b3f188ull, 0x24};
 
 uint64_t g_base = 0;
-nxrt::GuestFn g_update = nullptr, g_button = nullptr;
+nxrt::GuestFn g_update = nullptr, g_button = nullptr, g_trace = nullptr;
+std::atomic<uint64_t> g_hero{0};
 
 uint64_t at(uint64_t guest) { return g_base + (guest - 0x7100000000ull); }
 
@@ -91,7 +95,23 @@ bool switched_on() {
     return on;
 }
 
-void fill(Ctx* c) {
+// 0x7100ccb840 gives a hero 0x1a3 instead of 0x1f7. Bit 2 tests the ladder in front (0x7100c863a0),
+// bit 4 the edge at the top (0x7100c86840). Only enable these for the led hero's trace. The game's
+// own contact bits (+0x8ce) drive the climb. Keep any unrelated changes made during the call.
+void trace(Ctx* c) {
+    const uint64_t part = c->x[0], hero = g_hero.load(std::memory_order_relaxed);
+    if (!hero || rd<uint64_t>(part + 0x38) != hero || rd<uint64_t>(hero) != at(kMember)) {
+        g_trace(c);
+        return;
+    }
+    auto& mask = *reinterpret_cast<uint16_t*>(static_cast<uintptr_t>(part + 0x8cc));
+    const uint16_t added = 0x14 & ~mask;
+    mask |= added;
+    g_trace(c);
+    mask &= ~added;
+}
+
+void fill(Ctx* c, uint64_t& hero_actor) {
     const bool on = switched_on();
     const uint64_t control = c->x[0];
     const uint64_t world = gcall(c, at(kWorldOf), control);
@@ -110,7 +130,10 @@ void fill(Ctx* c) {
         if (!who || rd<uint64_t>(who) != at(kMember)) return 0;
         const uint32_t n = rd<uint16_t>(who + 0xc4);
         if (own.main(n)) return n;
-        return (on || i == static_cast<uint32_t>(leader)) && (gcall(c, at(kIsHero), n) & 1) ? n : 0;
+        const bool leading = i == static_cast<uint32_t>(leader);
+        if ((!on && !leading) || !(gcall(c, at(kIsHero), n) & 1)) return 0;
+        if (leading && nxrt::hero_motion_bound(n)) hero_actor = who;
+        return n;
     };
 
     const uint64_t battle = rd<uint64_t>(at(kBattle));
@@ -157,8 +180,13 @@ void fill(Ctx* c) {
     std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(at(own.at))), list, sizeof list);
 }
 
-void update(Ctx* c) { fill(c); g_update(c); }
-void button(Ctx* c) { fill(c); g_button(c); }
+void refresh(Ctx* c) {
+    uint64_t hero = 0;
+    fill(c, hero);
+    g_hero.store(hero, std::memory_order_relaxed);
+}
+void update(Ctx* c) { refresh(c); g_update(c); }
+void button(Ctx* c) { refresh(c); g_button(c); }
 
 void wrap(uint64_t guest, nxrt::GuestFn& orig, nxrt::GuestFn with) {
     orig = nxrt::fn_lookup(at(guest));
@@ -171,4 +199,5 @@ void xc3_leader_install(uint64_t main_base) {
     g_base = main_base;
     wrap(kUpdate, g_update, update);
     wrap(kButton, g_button, button);
+    wrap(0x7100c85b60ull, g_trace, trace);
 }

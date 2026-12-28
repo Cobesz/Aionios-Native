@@ -13,6 +13,7 @@
 #include <array>
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -26,9 +27,17 @@
 
 #include "nxrt/config.h"
 #include "nxrt/diag.h"
+#include "nxrt/hero_motion.h"
 #include "nxrt/log.h"
 #include "nxrt/nup.h"
 #include "nxrt/write_watch.h"
+
+namespace nxrt {
+static std::atomic<uint64_t> g_hero_motions{0};
+bool hero_motion_bound(uint32_t number) {
+    return number < 64 && (g_hero_motions.load(std::memory_order_relaxed) & (uint64_t{1} << number));
+}
+}  // namespace nxrt
 
 namespace nxrt::services::fs {
 namespace {
@@ -317,6 +326,7 @@ struct LooseModFile {
     std::wstring path;
     uint64_t size = 0;
     std::string owner;
+    uint32_t hero = 0;
 };
 
 // The archive in a folder of an image: at the top bf2.arh/bf2.ard in Xenoblade 2, bf3.* in Xenoblade 3's main add-on and
@@ -675,6 +685,25 @@ bool compose_arh_layers(const std::wstring& vanilla_arh, uint64_t ard_real_size,
     return true;
 }
 
+// Setup makes NN-ch########_field.mot from the player's own files. Accept only those names, in one
+// directory. Real mods are applied afterwards and win, including explicit archive record overrides.
+void hero_motions(std::map<std::string, LooseModFile>& loose) {
+    const wchar_t* dir = _wgetenv(L"AIONIOS_HERO_MOTIONS");
+    if (!dir || !*dir) return;
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
+        std::string name;
+        if (!to_utf8(it->path().filename().wstring(), name) || name.size() != 23 ||
+            name.compare(2, 3, "-ch") || name.compare(13, 10, "_field.mot") ||
+            name.find_first_not_of("0123456789") != 2 || name.find_first_not_of("0123456789", 5) != 13) continue;
+        const uint32_t id = (name[0] - '0') * 10 + name[1] - '0';
+        if (!id || id >= 64 || !std::filesystem::is_regular_file(it->symlink_status(ec))) continue;
+        const auto size = it->file_size(ec);
+        if (ec || size < 2048 || size > 32 * 1024 * 1024) continue;
+        loose.emplace("chr/ch/" + name.substr(3), LooseModFile{long_path(it->path().wstring()), size, "hero actions", id});
+    }
+}
+
 ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const ArchiveNames& arc) {
     ModsResult out;
     // Every RomFS image is built here, the add-on packs included. A mod lays its files over the *program's* romfs; in a
@@ -687,13 +716,14 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
             std::filesystem::path(config_get_str("fs", "romfs", "game/romfs")), e);
         program = !e && std::filesystem::exists(want, e) && std::filesystem::equivalent(want, host_abs, e) && !e;
     }
+    if (!program && config_get_bool("xc3", "hero_leader", false)) hero_motions(out.loose);
     const std::string dir_s = config_get_str("fs", "mods", "mods");
-    if (dir_s.empty()) return {};
+    if (dir_s.empty()) return out;
     const std::filesystem::path dir(dir_s);
     std::error_code ec;
     if (!std::filesystem::is_directory(dir, ec)) {
         if (program) NXLOG_I("mods", "mods: no folder at %s", dir_s.c_str());
-        return {};
+        return out;
     }
     std::vector<std::string> present;
     for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
@@ -704,7 +734,7 @@ ModsResult apply_mods(Node& root, const std::filesystem::path& host_abs, const A
     }
     if (present.empty()) {
         if (program) NXLOG_I("mods", "mods: %s is empty", dir_s.c_str());
-        return {};
+        return out;
     }
     std::sort(present.begin(), present.end());
     const std::vector<std::string> order = config_name_list("order");
@@ -1113,6 +1143,7 @@ void bind_loose(const std::string& shown_name, uint64_t real_size, const std::ma
             tails.push_back(std::move(sl));
             dirty = true;
             per_mod[lf.owner]++;
+            if (lf.hero) g_hero_motions.fetch_or(uint64_t{1} << lf.hero, std::memory_order_relaxed);
             if (bound++ < 40)
                 NXLOG_I("mods", "mods: %s: loose romfs/%s -> %s (+0x%llx, %llu bytes, %s)", lf.owner.c_str(), kv.first.c_str(),
                         shown_name.c_str(), static_cast<unsigned long long>(new_off), static_cast<unsigned long long>(lf.size),
