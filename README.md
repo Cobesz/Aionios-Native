@@ -82,9 +82,10 @@ them). When run directly the writable data folder defaults to `~/.local/share/ai
 `--data <folder>` and uses `<folder>/recompdata` (saves in `save`, logs in `logs`, game cache in `cache/game`).
 Linux needs a Vulkan 1.3 GPU/driver (AMD/RADV, Intel and NVIDIA), glibc 2.35+ (Bazzite, SteamOS, Ubuntu 22.04+)
 and, for the graphical launcher only, `webkit2gtk-4.1`/GTK 3; FUSE 2/3 for AppImage execution (or extract it with
-`--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input,
-the F1 overlay and the setup engine; NVIDIA DLSS/Streamline, frame generation, HD Rumble and Media Foundation are
-Windows-only. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
+`--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, FSR 3.1/FSR 4 temporal upscaling (FSR 3.1 built in;
+FSR 4 built on first use from AMD's SDK DLL), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1 overlay and the
+setup engine; NVIDIA DLSS/Streamline, frame generation, HD Rumble and Media Foundation are Windows-only. See
+[docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
 
 Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
 and press **Play**. It runs the same setup. On Linux the release ships the AppImage with an embedded

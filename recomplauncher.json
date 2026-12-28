@@ -1400,7 +1400,7 @@
     {
       "id": "upscaler",
       "label": "Upscaler",
-      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an RTX card. AMD FSR 3.1 works on every card. AMD FSR 4 needs a Radeon RX 6000, 7000 or 9000 card, or one of the newest Ryzen chips with built-in graphics; every other card gets FSR 3.1. NVIDIA's or AMD's files are downloaded the first time one of theirs is chosen.",
+      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an RTX card. AMD FSR 3.1 works on every card. AMD FSR 4 needs a Radeon RX 6000, 7000 or 9000 card, or one of the newest Ryzen chips with built-in graphics; every other card gets FSR 3.1. NVIDIA's or AMD's files are downloaded and prepared the first time one of theirs is chosen.",
       "in": "main",
       "choices": [
         {

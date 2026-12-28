@@ -22,7 +22,12 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 class FsrDownloadTests(unittest.TestCase):
+    """The Windows download path: fetched once, checked, and never left half there."""
+
     def setUp(self):
+        win = mock.patch.object(setup, "IS_WIN", True)
+        win.start()
+        self.addCleanup(win.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.site, self.lines = Path(tmp.name) / "site", []
@@ -80,6 +85,94 @@ class FsrDownloadTests(unittest.TestCase):
         for word, want in (("fsr3", True), ("FSR4", True), ("dlss", False), ("taau", False), ("", False)):
             self.L.ini.write_text("[dlss]\nupscaler = %s\n" % word, encoding="utf-8")
             self.assertEqual(setup.wants_fsr(self.L), want, word)
+
+
+class FsrLinuxTests(unittest.TestCase):
+    """Linux: FSR 3.1 is linked into the runtime; FSR 4 is built on demand from AMD's DLL with fsr4up-vk."""
+
+    def setUp(self):
+        win = mock.patch.object(setup, "IS_WIN", False)
+        win.start()
+        self.addCleanup(win.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.site = root / "site"
+        self.files = {
+            "amd_fidelityfx_upscaler_vk.dll": ("signedbin/amd_fidelityfx_upscaler_vk.dll", b"dll" * 900),
+            "amd_fidelityfx.license.md": ("docs/license.md", b"MIT license text"),
+        }
+        for path, data in self.files.values():
+            (self.site / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.site / path).write_bytes(data)
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=self.site))
+        self.server.asked = []
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.lines = []
+        self.r = types.SimpleNamespace(log=self.lines.append, raw_progress=lambda *a: None)
+        self.L = types.SimpleNamespace(bin=root / "bin", ini=root / "nxrt.ini", data=root / "data", zig=root / "zig")
+        self.L.data.mkdir()
+        self.L.zig.write_bytes(b"zig")
+        table = {n: (p, len(d), hashlib.sha256(d).hexdigest()) for n, (p, d) in self.files.items()}
+        for name, value in (("FSR_FILES", table), ("FSR_URL", "http://127.0.0.1:%d/" % self.server.server_port)):
+            patch = mock.patch.object(setup, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def source(self):
+        src = Path(tempfile.mkdtemp(dir=str(self.L.data)))
+        (src / "src").mkdir()
+        (src / "src" / "fsr4up.cpp").write_text("int main() { return 0; }\n", encoding="utf-8")
+        (src / "src" / "assets.S").write_text(".section .rodata\n", encoding="utf-8")
+        (src / "tools").mkdir()
+        (src / "tools" / "setup.py").write_text("", encoding="utf-8")
+        return src
+
+    def test_fsr3_is_built_in_and_downloads_nothing(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr3\n", encoding="utf-8")
+        self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(self.server.asked, [])
+        self.assertFalse(setup.fsr_ready(self.L))
+        self.assertIn("built into the Linux runtime", self.lines[-1])
+
+    def test_fsr4_downloads_amd_files_and_builds_the_linux_library(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\n", encoding="utf-8")
+        src = self.source()
+        cmds = []
+
+        def fake_run(cmd, r, what, timeout=1800):
+            cmds.append([str(c) for c in cmd])
+            if "-shared" in cmds[-1]:
+                out = Path(cmds[-1][cmds[-1].index("-o") + 1])
+                out.write_bytes(b"\x7fELF" + b"\0" * 12)
+            return True
+
+        with mock.patch.object(setup, "_fsr4up_source", return_value=src), \
+             mock.patch.object(setup, "_run_fsr4", side_effect=fake_run):
+            self.assertFalse(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+            self.assertTrue(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(sorted(self.server.asked),
+                         ["/docs/license.md", "/signedbin/amd_fidelityfx_upscaler_vk.dll"])
+        self.assertEqual(len(cmds), 4)
+        self.assertIn("--dll", cmds[0])
+        self.assertIn("--out", cmds[0])
+        self.assertIn("-shared", cmds[-1])
+        self.assertIn("x86_64-linux-gnu.2.28", cmds[-1])
+        lib = setup.fsr_dir(self.L) / setup.FSR_LINUX_SO
+        self.assertTrue(lib.is_file())
+        self.assertEqual((lib.with_name(lib.name + ".stamp")).read_text(encoding="utf-8"), setup._fsr4up_stamp())
+
+    def test_fsr4_bad_dll_is_refused_and_not_marked_ready(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\n", encoding="utf-8")
+        (self.site / "signedbin/amd_fidelityfx_upscaler_vk.dll").write_bytes(b"wrong")
+        with mock.patch.object(setup, "_fsr4up_source", return_value=self.source()):
+            self.assertFalse(setup.ensure_fsr(self.L, self.r))
+        self.assertFalse(setup.fsr_ready(self.L))
+        self.assertIn("does not match its checksum", self.lines[-1])
 
 
 if __name__ == "__main__":

@@ -281,6 +281,8 @@ def main(argv=None):
     for p in sorted((REPO / "xc3" / "sites").glob("sites-*.txt")):
         shutil.copy2(p, eng / "sites" / p.name)
     copy_tree(include, eng / "include", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    copy_tree(REPO / "third_party" / "fsr4up-vk", eng / "fsr4up-vk",
+              ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
     (eng / "xc3ns2").mkdir()
     shutil.copy2(REPO / "xc3" / "recomp" / "xc3ns2" / "config.py", eng / "xc3ns2" / "config.py")
 

@@ -12,6 +12,8 @@ their path; components fetched at build time by CMake (`FetchContent`, see
 | AMD FidelityFX API headers | `third_party/fefw-recomp/runtime/third_party/amd_ffx_api` | MIT (see its `LICENSE.txt`) |
 | AMD FidelityFX API, frame generation | `third_party/fefw-recomp/runtime/third_party/amd_ffx_api_fg` | MIT (see its `LICENSE.txt`) |
 | AMD FidelityFX FSR 1 | `third_party/fefw-recomp/runtime/third_party/ffx_fsr1` | MIT (see its `LICENSE.txt`) |
+| AMD FidelityFX SDK v1.1.4 FSR 3.1 sources (Linux runtime) | `third_party/fefw-recomp/runtime/third_party/amd_ffx_sdk` | MIT (see its `LICENSE.txt` and `README.txt`) |
+| `fsr4up-vk` (Linux FSR 4.1.2 provider sources) | `third_party/fsr4up-vk` | MIT (see its `LICENSE` and `THIRD_PARTY_NOTICES.md`) |
 | NVIDIA Image Scaling | `third_party/fefw-recomp/runtime/third_party/nvidia_nis` | MIT (see its `LICENSE.txt`) |
 | NVIDIA Streamline | `third_party/fefw-recomp/runtime/third_party/nvidia_streamline` | MIT (see its `license.txt`) |
 | dav1d (movie decoding) | `third_party/fefw-recomp/runtime/third_party/dav1d` | BSD-2-Clause (see its `COPYING`) |
@@ -56,7 +58,7 @@ The tools under `third_party/fefw-recomp/tools/` keep their licence copies next 
 | fefw-recomp 0.2.0 reference snapshot | `work/ref/fefw-recomp-ref-0.2.0` (git-ignored; 558 files kept because upstream may be deleted — see `UPSTREAM.md`) | **GPL-3.0** |
 | Ryujinx shader translator (`Spv.Generator`, `Ryujinx.Graphics.Shader`) | staged by `tools/build/build-harness.py`, not checked in | **MIT** |
 | NVIDIA Streamline (`v2.14.16`) & DLSS (`nvngx_dlss.dll`) | Not in repository or release package; downloaded on demand from NVIDIA's GitHub release when the player chooses DLSS (`tools/setup/xc3_setup.py dlss`, checksums pinned) into `recompdata/bin/upscalers/streamline/` | Streamline: MIT; `nvngx_dlss.dll`: NVIDIA RTX SDKs LICENSE (see `runtime/THIRD_PARTY_NOTICES.md`) |
-| AMD FidelityFX FSR 3.1 and FSR 4, prebuilt Vulkan DLLs (`v2.4.0`) | Not in repository or release package; downloaded on demand from AMD's GPUOpen repository on GitHub when the player chooses AMD FSR (`tools/setup/xc3_setup.py fsr`, checksums pinned) into `recompdata/bin/upscalers/fsr3/`, with AMD's licence file beside them | MIT for these two DLLs (listed by name in the SDK's `Kits/FidelityFX/docs/license.md`; see `runtime/THIRD_PARTY_NOTICES.md`) |
+| AMD FidelityFX FSR 3.1 and FSR 4 (`v2.4.0`) | Not in repository or release package. On Windows the two signed Vulkan DLLs are downloaded on demand from AMD's GPUOpen repository when the player chooses AMD FSR (`tools/setup/xc3_setup.py fsr`, checksums pinned) into `recompdata/bin/upscalers/fsr3/`, with AMD's licence file beside them. On Linux the upscaler DLL is downloaded there, read as data by the vendored `fsr4up-vk` (`third_party/fsr4up-vk`, MIT) and built into a local `amd_fidelityfx_upscaler_vk.so` with the player's Zig compiler; FSR 3.1 is built from the MIT SDK sources under `runtime/third_party/amd_ffx_sdk` instead | MIT for these two DLLs (listed by name in the SDK's `Kits/FidelityFX/docs/license.md`; see `runtime/THIRD_PARTY_NOTICES.md` and `third_party/fsr4up-vk/THIRD_PARTY_NOTICES.md`) |
 
 ## Read for reference only, no code copied
 

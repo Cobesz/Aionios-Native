@@ -37,7 +37,7 @@ What is in the image
     Aionios                         root CLI wrapper for RecompLauncher
     recomplauncher.json             Easy Setup manifest (Windows + Linux programs, Linux glibc 2.35 / Vulkan 1.3)
     usr/bin/Aionios                 Tauri launcher
-    usr/share/aionios/engine/       xc3_setup.py, shader tools, mod tools, stub sources, hook site tables, nxrecomp headers
+    usr/share/aionios/engine/       xc3_setup.py, shader tools, mod tools, stub sources, hook site tables, nxrecomp headers, fsr4up-vk sources
     usr/share/aionios/runtime/      libxc3_rt.so + xc3_rt.map
     usr/share/aionios/tools/        bundled Python 3.12 (with nxrecomp), shader harness, spirv-val
     usr/share/aionios/licenses/     project and third-party licences
@@ -45,7 +45,9 @@ What is in the image
 Notes
 -----
 - The lifted game code is built on your PC into <data>/bin/xc3_boot against libxc3_rt.so; no game code is in the image.
-- DLSS/Streamline and NVIDIA frame generation have no native Linux runtime; those settings fall back to the built-in
-  TAAU/FSR paths. HDR, audio (through SDL3/PipeWire), input, mods and the F1 overlay are supported on Linux.
+- DLSS/Streamline, NVIDIA frame generation and FSR frame generation have no native Linux runtime; those settings
+  fall back or report unavailable. FSR 3.1 upscaling is built into the runtime; FSR 4.1.2 is built on this PC from
+  AMD's SHA-256-checked FidelityFX SDK DLL when first chosen (Settings, Upscaler). HDR, audio (through SDL3/PipeWire),
+  input, mods and the F1 overlay are supported on Linux.
 - Logs are in <data>/logs; saves in <data>/save; the shader cache in <data>/cache/shaders/spirv (append-only).
 - The game is single-instance. Wait about 25 seconds after it exits before starting it again.

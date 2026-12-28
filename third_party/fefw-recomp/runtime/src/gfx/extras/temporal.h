@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling / anti-aliasing on the HDR scene before the game's tone map: AMD FSR 3.1 and FSR 4 (FidelityFX API, temporal_ffx.cpp) and NVIDIA DLSS /
-// DLAA (Streamline, temporal_dlss.cpp). Both SDKs are loaded at run time; nothing is linked.
+// DLAA (Streamline, temporal_dlss.cpp). On Windows both SDKs are loaded at run time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources
+// (cmake/ffx_sdk.cmake) and FSR 4 is loaded at run time from a native .so.
 //
 // Inputs (docs/S14.md, "Temporal upscaling"):
 //   colour   the HDR scene the tone-map draw samples (the same interception as the spatial scene upscaler, nvn_replay.cpp)

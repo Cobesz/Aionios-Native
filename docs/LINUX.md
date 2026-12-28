@@ -24,6 +24,17 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - `nxrt_tests` builds and runs on Linux; Linux-specific test hosts (SEH crash tests, Windows job objects, MSVC
   symbol maps, `NtQuery*` scheduler diagnostics) are guarded or skipped with a reason, and the remaining suites
   pass (see "Verification" below).
+- AMD FSR temporal upscaling works natively: FSR 3.1 is built into `libxc3_rt.so` from the MIT FidelityFX SDK
+  v1.1.4 sources (`runtime/third_party/amd_ffx_sdk`, `cmake/ffx_sdk.cmake`, generated with `glslangValidator` at
+  build time), and FSR 4.1.2 is built on the player's PC from AMD's SHA-256-checked FidelityFX SDK v2.4.0
+  `amd_fidelityfx_upscaler_vk.dll` with the pinned MIT `fsr4up-vk` source (`third_party/fsr4up-vk`, using the Zig
+  compiler `prepare` already fetched) into `<data>/bin/upscalers/fsr3/amd_fidelityfx_upscaler_vk.so`. `fsr3` needs
+  no download on Linux; selecting `fsr4` in the launcher or `play` with `[dlss] upscaler = fsr4` prepares it on
+  demand, and the runtime falls back to the linked FSR 3.1 when FSR 4 is missing or the card cannot run it. On the
+  Bazzite RX 9070 XT / RADV machine both paths created contexts and rendered headless with no Vulkan error
+  (`fsr3: context made: FSR 3.1.4` followed by `first frame upscaled by FSR 3.1.4`; `fsr3: context made: FSR 4.1.2
+  (fsr4up-vk)` followed by `first frame upscaled by FSR 4.1.2 (fsr4up-vk)`), and removing the `.so` made an `fsr4`
+  selection fall back to FSR 3.1 as intended.
 - `tools/setup/xc3_setup.py` is platform-aware: Linux binary names (`libxc3_rt.so`, `xc3_boot`, `zig`,
   `bin/python3`), the pinned Zig `x86_64-linux` archive, Linux compile/link flags, bundled harness and
   `spirv-val`, and a writable default data folder for the read-only AppImage.
@@ -148,7 +159,8 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   unit-tested, but were not exercised interactively in the automated runs.
 - DLSS/DLAA, NVIDIA Streamline, frame generation (FSR3/DLSS FG), RenHDrum HD Rumble and Media Foundation movie
   HLE are unavailable on Linux (the controls remain visible and fall back/report unavailable as described in the
-  table below). FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
+  table below). FSR 3.1/FSR 4 temporal upscaling, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain
+  and the Wayland path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
@@ -305,7 +317,8 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 - Scripts: `tools/build/build-linux.py` builds the Linux release from an existing `libxc3_rt.so` build, the
   published Linux harness and (optionally) the Linux Tauri launcher; `tools/setup/xc3_setup.py` is the engine on
   both platforms. The AppImage glue lives in `tools/build/linux/`.
-- Host packages for a local Linux build: clang/LLD, CMake, Ninja, pkg-config, SDL3's X11/Wayland build headers
+- Host packages for a local Linux build: clang/LLD, CMake, Ninja, pkg-config, `glslang-tools` (FSR 3.1 shader
+  permutations in runtime builds), SDL3's X11/Wayland build headers
   (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev
   libxkbcommon-dev`), `libasound2-dev libpulse-dev libpipewire-0.3-dev` (SDL3 audio; without them the game gets
   the silent null sink), `libudev-dev libusb-1.0-0-dev` (SDL3 HIDAPI gamepad enumeration; without them controllers
