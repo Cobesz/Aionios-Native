@@ -15,7 +15,7 @@ int main() {
     put(items, 0x22186c0e);
     put(target, 123);
     put(action + 4, kAction);
-    auto bind = [&] { return bind_zr(items, action, target, 123); };
+    auto bind = [&] { return bind_button(items, action, target, 123); };
     assert(!bind() && target[kZR] == 0);
     items[kZR] = kMark;
     target[kZR] = 9;
@@ -24,9 +24,49 @@ int main() {
     put(action + 4, 321);
     assert(!bind() && target[kZR] == 0);
     put(action + 4, kAction);
-    assert(!bind_zr(items, action, target, 124) && target[kZR] == 0);
+    assert(!bind_button(items, action, target, 124) && target[kZR] == 0);
     assert(bind() && bind() && target[kZR] == kMark);
     for (unsigned i = 4; i < kPadStride; ++i) assert(i == kZR || target[i] == 0);
+
+    target[kZR] = 23;  // Display Class Info
+    target[kR3] = 42;
+    assert(!bind_button(items, action, target, 123, kR3) && target[kR3] == 42);
+    target[kR3] = 0;
+    assert(!bind_button(items, action, target, 123, kPadStride));
+    assert(bind_button(items, action, target, 123, kR3));
+    assert(target[kR3] == kMark && target[kZR] == 23);
+
+    assert(matches_picker(12, 12, 1) && matches_picker(69, 69, 2));
+    assert(!matches_picker(69, 12, 1) && !matches_picker(12, 69, 2));
+    assert(!matches_picker(69, 69, 1) && !matches_picker(12, 12, 2));
+    assert(!matches_picker(0, 0, 1));
+
+    assert(valid_list(16, 48, 16, 2));
+    assert(!valid_list(0, 32, 16, 2) && !valid_list(32, 16, 16, 2));
+    assert(!valid_list(16, 16, 16, 2) && !valid_list(16, 47, 16, 2));
+    assert(!valid_list(16, 64, 16, 2) && !valid_list(16, 48, 0, 2));
+
+    std::array<uint8_t, kGemCount * kGemStride> grid{};
+    std::array<bool, kGemCount + 1> checked{};
+    auto gem = [&](unsigned index, unsigned id, int item) {
+        put(grid.data() + index * kGemStride + 8, item);
+        put(grid.data() + index * kGemStride + 16, id);
+    };
+    gem(0, 11, 100);
+    gem(1, 2, 0);
+    gem(2, 3, -1);
+    gem(3, 4, 101);
+    gem(4, 21, 102);
+    gem(5, 0, 103);
+    gem(6, 11, 100);
+    gem(19, 20, 104);
+    checked[4] = true;
+    auto gems = [&] {
+        return check_gem_rows(grid.data(), [&](unsigned id) { return checked.at(id); },
+            [&](unsigned id) { assert(id == 11 || id == 20); checked.at(id) = true; });
+    };
+    assert(gems() == 2 && gems() == 0);
+    assert(!checked[2] && !checked[3] && checked[4]);
 
     std::array<uint8_t, kTipStride * kTipCount> entries{};
     std::array<unsigned, kTipCount + 1> state{};

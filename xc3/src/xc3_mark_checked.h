@@ -8,7 +8,7 @@ void install(uint64_t main_base);
 
 constexpr uint32_t kAction = 0x28dee37e;
 constexpr uint8_t kMark = 50;
-constexpr unsigned kZR = 19, kPadStride = 43, kTipStride = 0x40, kTipCount = 340;
+constexpr unsigned kR3 = 20, kZR = 19, kPadStride = 43, kTipStride = 0x40, kTipCount = 340;
 
 inline uint32_t word(const uint8_t* p) {
     uint32_t v;
@@ -17,10 +17,38 @@ inline uint32_t word(const uint8_t* p) {
 }
 
 // The Items row is the reference for the button and action. Preserve mod bindings.
-inline bool bind_zr(const uint8_t* items, const uint8_t* action, uint8_t* target, uint32_t key) {
+inline bool bind_button(const uint8_t* items, const uint8_t* action, uint8_t* target, uint32_t key, unsigned button = kZR) {
+    if (button != kZR && button != kR3) return false;
     if (word(items) != 0x22186c0e || items[kZR] != kMark || word(action + 4) != kAction || word(target) != key) return false;
-    if (!target[kZR]) target[kZR] = kMark;
-    return target[kZR] == kMark;
+    if (!target[button]) target[button] = kMark;
+    return target[button] == kMark;
+}
+
+// The shared Class/Hero listener sees both bindings on each press. Let the original
+// listener decline inactive rows so the current page can still handle its own button.
+inline bool matches_picker(unsigned row, unsigned active, unsigned mode) {
+    return row == active && ((row == 12 && mode == 1) || (row == 69 && mode == 2));
+}
+
+inline bool valid_list(uint64_t begin, uint64_t end, unsigned stride, unsigned limit) {
+    return begin && end > begin && stride && (end - begin) % stride == 0 && (end - begin) / stride <= limit;
+}
+
+// The gem grid is grouped by role, so use the family's ID in each row, not its position.
+// Like moving the cursor, require a positive crafted item ID before acknowledging a gem.
+constexpr unsigned kGemCount = 20, kGemStride = 20;
+template<class Read, class Mark>
+unsigned check_gem_rows(const uint8_t* entries, Read read, Mark mark) {
+    unsigned changed = 0;
+    for (unsigned i = 0; i < kGemCount; ++i) {
+        const auto* row = entries + i * kGemStride;
+        uint16_t id;
+        std::memcpy(&id, row + 16, sizeof id);
+        if (int32_t(word(row + 8)) <= 0 || !id || id > kGemCount || read(id)) continue;
+        mark(id);
+        ++changed;
+    }
+    return changed;
 }
 
 // The page builds one array across all tabs, leaving a zero ID for every locked or unavailable tip.
