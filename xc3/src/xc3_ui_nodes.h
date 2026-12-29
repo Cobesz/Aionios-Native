@@ -87,6 +87,8 @@ void xc3_hud_menus_tick(Ctx* c, bool quarter, std::vector<xc3ui::Live>& live);
 void xc3_hud_title_logo(const nxrt::hud::Root& r);
 // Is the title screen's layout there (drawn or not)?
 bool xc3_hud_title_up();
+// Not in a battle, Chain Attack or the ZL shortcuts overlay: menus, dialogs, the title screen and the field. Refreshed by xc3_hud_tick.
+bool xc3_hud_confirm_a_context();
 // Is the group of that name drawn now, in the top of the layout?
 bool xc3_hud_group_drawn(const xc3ui::Live& v, const char* name);
 // Calls fn for each group right under a layout's root node, drawn or not.

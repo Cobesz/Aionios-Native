@@ -1190,6 +1190,14 @@
       ]
     },
     {
+      "id": "confirm_a", "label": "Confirm button (non-Nintendo pads)", "group": "Controller", "in": "controls", "key": "pad/confirm_a", "default": "0",
+      "help": "For non-Nintendo controllers: with Bottom A / Cross, the bottom face button (Xbox A / PlayStation Cross) confirms and the right one (Xbox B / Circle) cancels in menus, dialogs and the field, so talking, interacting and picking up use A. Combat, Chain Attacks and the ZL shortcuts keep positional buttons. A Switch controller keeps its own A/B, and keyboard and mouse input is unchanged. The Xbox/PlayStation button icons follow. Xbox layout (by label) already confirms with A. Can be changed in F1, Controls (Apply & Save).",
+      "choices": [
+        { "value": "0", "label": "Game default (right B / Circle)" },
+        { "value": "1", "label": "Bottom A / Cross" }
+      ]
+    },
+    {
       "id": "minimize_on_play", "label": "When the game starts", "group": "Launcher", "in": "launcher", "key": "launcher/minimize_on_play", "default": "1",
       "choices": [
         { "value": "1", "label": "Minimise the launcher" },

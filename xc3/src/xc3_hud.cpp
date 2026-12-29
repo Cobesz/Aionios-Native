@@ -39,6 +39,7 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/overlay.h"
+#include "nxrt/play.h"
 #include "xc3_ui_nodes.h"
 
 namespace {
@@ -135,6 +136,8 @@ constexpr Screen kScreens[] = {
 
 std::mutex g_mu;            // layouts are made on the game's loading threads too
 std::vector<Live> g_live;
+std::atomic<bool> g_confirm_a_context{true};   // see xc3_hud_confirm_a_context(): not battle, Chain Attack or the shortcuts overlay
+std::atomic<bool> g_shortcuts_overlay{false};  // the ZL shortcuts are showing on the field (not their edit page)
 nxrt::GuestFn g_made = nullptr, g_gone = nullptr, g_window_bounds = nullptr, g_draw_list = nullptr;
 std::atomic<bool> g_moved{false};   // some part stands elsewhere than the game puts it
 std::atomic<uint64_t> g_caution[std::size(kCautionGroups)]{};   // those groups, while their screen lives and a glow is not the game's own
@@ -440,13 +443,15 @@ void sort_shortcuts() {
     using Clock = std::chrono::steady_clock;
     static Clock::time_point seen{};
     const Clock::time_point now = Clock::now();
+    bool overlay = false;
     for (Live& v : g_live) {
         if (v.name != kShortcutsScreen) continue;
         const bool showing = on_screen(v), page = showing && xc3_hud_group_drawn(v, kShortcutsPage);
         v.part = page ? -1 : kShortcuts;
         if (page) seen = {};
-        else if (showing) seen = now;
+        else if (showing) { seen = now; overlay = true; }
     }
+    g_shortcuts_overlay.store(overlay, std::memory_order_relaxed);
     const bool hints = seen != Clock::time_point{} && now - seen < std::chrono::milliseconds(300);
     for (Live& v : g_live)
         if (v.name == kHintsScreen) v.part = hints ? kHints : -1;
@@ -491,6 +496,8 @@ bool xc3_hud_title_up() {
     std::lock_guard<std::mutex> lk(g_mu);
     return std::any_of(g_live.begin(), g_live.end(), [](const Live& v) { return v.name.starts_with("mnu001_cont01"); });
 }
+
+bool xc3_hud_confirm_a_context() { return g_confirm_a_context.load(std::memory_order_relaxed); }
 
 // Each presented frame, on the game's main thread. `quarter`: a quarter of a second has passed, time to read the settings again.
 void xc3_hud_tick(Ctx* c, bool quarter) {
@@ -542,4 +549,8 @@ void xc3_hud_tick(Ctx* c, bool quarter) {
     nxrt::gfx::game_hud.store(battle && !chain && xc3_hero_pairs() ? draw_pairs : nullptr, std::memory_order_release);
     t.ui_tilted_shown.store(battle, rlx);   // the Characters page has panels turned like the palette
     xc3_hud_menus_tick(c, quarter, g_live);
+    // [pad] confirm_a applies everywhere except combat, Chain Attacks and the ZL shortcuts overlay.
+    const bool active = !battle && !chain && !g_shortcuts_overlay.load(std::memory_order_relaxed);
+    if (g_confirm_a_context.exchange(active, std::memory_order_relaxed) != active && nxrt::play::live_pad_config().confirm_a)
+        NXLOG_I("xc3", "confirm A: %s", active ? "A confirms (menus and field)" : "positional (combat/shortcuts)");
 }

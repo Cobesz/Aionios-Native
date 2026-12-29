@@ -1789,6 +1789,16 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             pad.combat_by_position = fi == 1;
             mark(p);
         }
+        static constexpr const char* kConfirmZh[] = {"游戏默认 (右侧 B / ○)", "底部 A / ×"};
+        static constexpr const char* kConfirmEn[] = {"Game default (right B / Circle)", "Bottom A / Cross"};
+        int mi = pad.confirm_a ? 1 : 0;
+        if (card_choice("confirm_a", "确认键 (非任天堂手柄)", "Confirm button (non-Nintendo pads)",
+                        "仅对非任天堂手柄生效：开启后，手柄底部的 A / × 确认，右侧的 B / ○ 取消，适用于菜单、对话框和场景（与人交谈、互动、拾取等都用 A）；战斗、连锁攻击和按住 ZL 的快捷菜单仍按位置。Switch 手柄保持原来的 A/B，键盘鼠标不受影响。Xbox/PlayStation 按键图标也会跟着变化。使用“Xbox (按字母)”布局时本来就以 A 确认。点「应用并保存」后生效。",
+                        "For non-Nintendo controllers: with this on, the bottom button (Xbox A / PlayStation Cross) confirms and the right one (Xbox B / Circle) cancels in menus, dialogs and the field (talking, interacting and picking up use A); combat, Chain Attacks and the ZL shortcuts stay by position. A Switch controller keeps its own A/B, and keyboard/mouse input is unchanged. The Xbox/PlayStation button icons follow. Xbox layout (by label) already confirms with A. Applies when applied and saved.",
+                        &mi, kConfirmZh, kConfirmEn, 2, false, false)) {
+            pad.confirm_a = mi == 1;
+            mark(p);
+        }
     }
     if (card_slider_f("ls_dz", "左摇杆死区", "Left stick dead zone",
                       "过滤左摇杆（移动）中心轻微漂移，数值越大需要推得越远才开始响应。",

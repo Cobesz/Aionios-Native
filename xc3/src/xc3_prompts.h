@@ -36,6 +36,7 @@
 #include <nxrt/tex_patch.h>
 
 #include "xc3_combat_buttons.h"
+#include "xc3_confirm_a.h"
 #include "xc3_prompt_art.h"
 
 namespace xc3::prompts {
@@ -104,16 +105,20 @@ constexpr Picture kPictures[] = {
 constexpr size_t kPrefix = 4096;
 
 // What is printed on the button of that controller that presses each Switch button. The input poll maps by position unless label_abxy is
-// set (xc3_boot.cpp): the icon follows it and never changes it. For the Switch only the letters count: the rest is never drawn.
-inline std::array<art::Label, kButtons> labels(Style style, bool label_abxy) {
+// set (xc3_boot.cpp), and with [pad] confirm_a it swaps A/B in menus and the field only (the bottom button confirms), while X/Y
+// stay by position and combat/shortcuts stay positional. The icon follows that and never changes the input. For the Switch only
+// the letters count: the rest is never drawn.
+inline std::array<art::Label, kButtons> labels(Style style, bool label_abxy, bool confirm_ab = false) {
     using L = art::Label;
-    if (style == kStyleSwitch) return {L::View, L::Menu, L::X, L::Y, L::A, L::B, L::LB, L::RB, L::LT, L::RT};
-    if (style == kStyleXbox) {
-        if (label_abxy) return {L::View, L::Menu, L::X, L::Y, L::A, L::B, L::LB, L::RB, L::LT, L::RT};
-        return {L::View, L::Menu, L::Y, L::X, L::B, L::A, L::LB, L::RB, L::LT, L::RT};
-    }
-    if (label_abxy) return {L::Create, L::Options, L::Square, L::Triangle, L::Cross, L::Circle, L::L1, L::R1, L::L2, L::R2};
-    return {L::Create, L::Options, L::Triangle, L::Square, L::Circle, L::Cross, L::L1, L::R1, L::L2, L::R2};
+    std::array<L, kButtons> l;
+    if (style == kStyleSwitch) l = {L::View, L::Menu, L::X, L::Y, L::A, L::B, L::LB, L::RB, L::LT, L::RT};
+    else if (style == kStyleXbox) {
+        if (label_abxy) l = {L::View, L::Menu, L::X, L::Y, L::A, L::B, L::LB, L::RB, L::LT, L::RT};
+        else l = {L::View, L::Menu, L::Y, L::X, L::B, L::A, L::LB, L::RB, L::LT, L::RT};
+    } else if (label_abxy) l = {L::Create, L::Options, L::Square, L::Triangle, L::Cross, L::Circle, L::L1, L::R1, L::L2, L::R2};
+    else l = {L::Create, L::Options, L::Triangle, L::Square, L::Circle, L::Cross, L::L1, L::R1, L::L2, L::R2};
+    if (confirm_ab) std::swap(l[kA], l[kB]);
+    return l;
 }
 
 inline std::atomic<int> active_kind{-1};
@@ -217,18 +222,22 @@ inline void encode_bc7_mode6_block(const uint8_t *rgba, uint32_t stride_px, uint
 }
 
 // One choice of icons. The Switch's own are the same by position and by label. `traded`: A stands for B and X for Y, as in a fight by
-// position while the rest is by label. The game's own pictures are Choice{}.
+// position while the rest is by label. `confirm_ab`: A and B stand for each other in menus and the field ([pad] confirm_a); X and Y
+// stay by position. The game's own pictures are Choice{}.
 struct Choice {
     Style style = kStyleSwitch;
     bool label_abxy = false;
     bool traded = false;
+    bool confirm_ab = false;
     bool operator==(const Choice &) const = default;
 };
-inline Choice choice(Style style, bool label_abxy, bool traded = false) { return {style, style != kStyleSwitch && label_abxy, traded}; }
+inline Choice choice(Style style, bool label_abxy, bool traded = false, bool confirm_ab = false) {
+    return {style, style != kStyleSwitch && label_abxy, traded, confirm_ab};
+}
 
 // The first block of a changed picture: a transparent block whose second colour, which no texel uses, says what the picture is.
 inline void sign(const Picture &pic, const Choice &c, uint8_t out[16]) {
-    const uint64_t mark = (pic.prefix_hash ^ (uint64_t{1} << (2 * c.style + c.label_abxy + 6 * c.traded))) * 0x9e3779b97f4a7c15ull >> 43;     // 21 bits
+    const uint64_t mark = (pic.prefix_hash ^ (uint64_t{1} << (2 * c.style + c.label_abxy + 6 * c.traded + 12 * c.confirm_ab))) * 0x9e3779b97f4a7c15ull >> 43;     // 21 bits
     std::fill(out, out + 16, uint8_t{0});
     auto put = [&](unsigned at, unsigned n, uint64_t v) {
         for (unsigned b = 0; b < n; ++b)
@@ -248,7 +257,7 @@ inline void sign(const Picture &pic, const Choice &c, uint8_t out[16]) {
 inline Levels compose(const Picture &pic, const Levels &game, const Choice &choice) {
     Levels out(game.size());
     if (choice == Choice{}) return game;
-    std::array<art::Label, kButtons> want = labels(choice.style, choice.label_abxy);
+    std::array<art::Label, kButtons> want = labels(choice.style, choice.label_abxy, choice.confirm_ab);
     if (choice.traded) std::swap(want[kA], want[kB]), std::swap(want[kX], want[kY]);
     const bool sheet = pic.only < 0;
     for (uint32_t l = 0; l < game.size(); ++l) {
@@ -397,7 +406,8 @@ private:
         t.applied = want;
         if (want == last_) return true;
         last_ = want;
-        NXLOG_I(kTag, "%s: %s icons%s", pic_.name, style_name(want.style), want.traded ? " (a fight's, by position)" : want.label_abxy ? " (by label)" : "");
+        NXLOG_I(kTag, "%s: %s icons%s", pic_.name, style_name(want.style),
+                want.traded ? " (a fight's, by position)" : want.confirm_ab ? " (menu/field: bottom confirms)" : want.label_abxy ? " (by label)" : "");
         return true;
     }
 
@@ -420,7 +430,10 @@ inline void tick() {
     next_poll = now + std::chrono::milliseconds(100);
     const auto pad = nxrt::play::live_pad_config();
     const auto style = detail::resolve_style(pad);
-    const auto want = detail::choice(style, pad.label_abxy), in_fight = detail::choice(style, pad.label_abxy, xc3::combat_buttons::in_force());
+    const bool confirm_ab = style != detail::kStyleSwitch &&
+                           xc3::confirm_a::prompt_swap(pad.label_abxy, pad.confirm_a, xc3::confirm_a::active_context());
+    const auto want = detail::choice(style, pad.label_abxy, false, confirm_ab);
+    const auto in_fight = detail::choice(style, pad.label_abxy, xc3::combat_buttons::in_force(), false);
     static std::vector<detail::Watcher> pictures(std::begin(detail::kPictures), std::end(detail::kPictures));
     if (now >= next_look) {
         next_look = now + std::chrono::seconds(1);
