@@ -7,11 +7,13 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <random>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 #ifndef _WIN32
@@ -685,6 +687,43 @@ NXTEST(virtual_query_tracks_registered_mappings_without_map_reload) {
     ::munmap(raw, kGr);
     mem::shutdown();
     nxrt::config_set("memory", "hold_window", "auto");
+}
+
+// Linux: _aligned_malloc/_aligned_free map and unmap directly and bump the maps generation. A background
+// VirtualQuery can snapshot /proc/self/maps while another thread allocates; the snapshot must not be stamped with the
+// generation observed after parsing, or a freshly mapped IPC staging buffer disappears from the cache until the
+// 500 ms refresh and guest_readable() rejects it (the intermittent audout service test failure on CI).
+NXTEST(aligned_allocation_stays_visible_while_maps_cache_reloads) {
+    mem::shutdown();
+    nxrt::config_set("memory", "hold_window", "false");
+    CHECK(mem::init());
+    void* probe = ::mmap(nullptr, kPg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(probe != MAP_FAILED);
+    std::atomic<bool> stop{false};
+    std::thread reader([&] {
+        MEMORY_BASIC_INFORMATION mbi{};
+        while (!stop.load(std::memory_order_relaxed)) VirtualQuery(probe, &mbi, sizeof mbi);
+    });
+    int missed = 0;
+    for (int i = 0; i < 1000; ++i) {
+        void* p = _aligned_malloc(256, 16);
+        if (!p) {
+            missed = -1;
+            break;
+        }
+        const bool ok = host_mapped(reinterpret_cast<uint64_t>(p), 256);
+        _aligned_free(p);
+        if (!ok) {
+            ++missed;
+            break;
+        }
+    }
+    stop.store(true, std::memory_order_relaxed);
+    reader.join();
+    ::munmap(probe, kPg);
+    mem::shutdown();
+    nxrt::config_set("memory", "hold_window", "auto");
+    CHECK_EQ(missed, 0);
 }
 #endif
 
