@@ -339,6 +339,8 @@ public:
     size_t missing() const;  // hashes asked for that have no usable .spv (or do not reflect)
     bool is_open() const;
     const std::string& dir() const;
+    // Nonzero only after the entire compressed pack has been read and published.
+    uint64_t resident_pack_bytes() const { return pack_ready_.load(std::memory_order_acquire) ? pack_data_end_ : 0; }
 
 private:
     // No lock held while it runs: takes the preloaded words (waiting for a worker that is reading this very file) or reads the .spv
@@ -378,6 +380,8 @@ private:
     void pack_build(std::vector<std::string> rest, size_t missing);    // own thread; rest: the cache's shaders the order file does not have
     void* pack_file_ = nullptr;                                        // HANDLE of preload.pack; set in open(), then read-only
     uint64_t pack_data_end_ = 0;
+    std::unique_ptr<char[]> pack_bytes_;                              // immutable after pack_ready_, lives until cache shutdown
+    std::atomic<bool> pack_ready_{false};
     uint64_t pack_absent_ = 0;                                         // rows of results.tsv the pack's writer found no usable .spv for
     std::unordered_map<std::string, PackEntry> pack_;                  // the usable entries; set in open(), then read-only
     std::atomic<bool> pack_stop_{false};

@@ -26,6 +26,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <new>
 #include <sstream>
 #include <unordered_set>
 
@@ -1160,7 +1161,8 @@ void ShaderCache::pack_open() {
     LARGE_INTEGER size = {};
     const bool head_ok = GetFileSizeEx(f, &size) && read_at(f, 0, &h, sizeof h) && !std::memcmp(h.magic, kPackMagic, sizeof h.magic) &&
                          h.version == kPackVersion && h.count <= 1000000 && h.index_offset >= sizeof h &&
-                         h.index_offset + uint64_t{h.count} * sizeof(PackDiskEntry) == static_cast<uint64_t>(size.QuadPart);
+                         h.index_offset <= static_cast<uint64_t>(size.QuadPart) &&
+                         uint64_t{h.count} * sizeof(PackDiskEntry) == static_cast<uint64_t>(size.QuadPart) - h.index_offset;
     std::vector<PackDiskEntry> idx(head_ok ? h.count : 0);
     if (!head_ok || (h.count && !read_at(f, h.index_offset, idx.data(), static_cast<uint32_t>(idx.size() * sizeof(PackDiskEntry))))) {
         NXLOG_W("nvn", "shader pack: preload.pack is not a pack this runtime reads: the .spv files are read (and a new pack written)");
@@ -1173,7 +1175,8 @@ void ShaderCache::pack_open() {
         std::string hash(e.hash, sizeof e.hash);
         auto ln = lines_.find(hash);
         if (ln == lines_.end() || fnv1a64(std::string_view(results_.data() + ln->second.first, ln->second.second)) != e.line_hash ||
-            e.offset < sizeof h || e.csize == 0 || e.offset + e.csize > h.index_offset || e.usize == 0 || e.usize % 4 || e.usize > (64u << 20)) {
+            e.offset < sizeof h || e.offset >= h.index_offset || e.csize == 0 || e.csize > h.index_offset - e.offset ||
+            e.usize == 0 || e.usize % 4 || e.usize > (64u << 20)) {
             stale++;
             continue;
         }
@@ -1193,11 +1196,17 @@ bool ShaderCache::pack_read(const std::string& hash, std::string& out) {
     auto it = pack_.find(hash);
     if (it == pack_.end()) return false;
     const PackEntry& e = it->second;
-    thread_local std::string comp;
-    comp.resize(e.csize);
-    if (!read_at(pack_file_, e.offset, comp.data(), e.csize)) return false;
+    const char* compressed;
+    if (resident_pack_bytes()) {
+        compressed = pack_bytes_.get() + e.offset;
+    } else {
+        thread_local std::string comp;
+        comp.resize(e.csize);
+        if (!read_at(pack_file_, e.offset, comp.data(), e.csize)) return false;
+        compressed = comp.data();
+    }
     out.resize(e.usize);
-    const size_t n = ZSTD_decompress(out.data(), out.size(), comp.data(), comp.size());
+    const size_t n = ZSTD_decompress(out.data(), out.size(), compressed, e.csize);
     if (ZSTD_isError(n) || n != e.usize) {
         out.clear();
         return false;
@@ -1214,11 +1223,28 @@ bool ShaderCache::read_spv(const std::string& hash, std::string& out) {
     return read_file(dir_ + "/" + hash + ".spv", out);
 }
 
-// Reads the frames front to back on its own handle, ahead of the workers: one sequential read of the card, whose data the workers' reads
-// then find in the operating system's cache.
+// The game and pipeline workers otherwise issue thousands of small synchronous reads on one handle.
+// Use the very file whose index we checked, even if another instance replaces it during startup.
 void ShaderCache::pack_prefetch() {
     log_set_thread_name("nvn-pack-read");
     const uint64_t t0 = now_ms();
+    if (pack_bytes_) {
+        for (uint64_t off = 0; off < pack_data_end_;) {
+            if (pack_stop_.load(std::memory_order_relaxed)) return;
+            const auto n = static_cast<uint32_t>(std::min<uint64_t>(1u << 20, pack_data_end_ - off));
+            if (!read_at(pack_file_, off, pack_bytes_.get() + off, n)) {
+                pack_bytes_.reset();
+                NXLOG_W("nvn", "shader pack: incomplete prefetch, continuing with individual reads");
+                return;
+            }
+            off += n;
+        }
+        pack_ready_.store(true, std::memory_order_release);
+        NXLOG_I("nvn", "shader pack: %llu MiB resident after %llu ms", static_cast<unsigned long long>(pack_data_end_ >> 20),
+                static_cast<unsigned long long>(now_ms() - t0));
+        return;
+    }
+    // Limited memory or oversized pack: keep the original sequential OS cache hint.
     HANDLE f = CreateFileW(widen(pack_path(dir_, "")).c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                            FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
     if (f == INVALID_HANDLE_VALUE) return;
@@ -1439,10 +1465,21 @@ void ShaderCache::start_preload() {
             pack_build_thread_ = std::thread([this, missing, rest = std::move(rest)]() mutable { pack_build(std::move(rest), missing); });
         }
     }
+    // Even a first run with no order file can read the compressed pack ahead of the first scene.
+    // Share the existing preload budget with decoded shaders and leave room for the rest of the game.
+    if (threads && pack_file_ && !pack_.empty()) {
+        MEMORYSTATUSEX ms{};
+        ms.dwLength = sizeof(ms);
+        if (pack_data_end_ <= std::min<size_t>(256u << 20, pre_budget_ / 4) && GlobalMemoryStatusEx(&ms) &&
+            pack_data_end_ <= ms.ullAvailPhys / 20 && pack_data_end_ <= ms.ullAvailPageFile / 20) {
+            pack_bytes_.reset(new (std::nothrow) char[pack_data_end_]);
+            if (pack_bytes_) pre_budget_ -= pack_data_end_;
+        }
+        if (pack_bytes_ || preload) pack_prefetch_thread_ = std::thread([this] { pack_prefetch(); });
+    }
     if (!preload) return;
     NXLOG_I("nvn", "shader preload: %zu shaders from %s on %lld threads", pre_list_.size(), order_path_.c_str(),
             static_cast<long long>(threads));
-    if (pack_file_ && !pack_.empty()) pack_prefetch_thread_ = std::thread([this] { pack_prefetch(); });
     for (int64_t i = 0; i < threads; ++i) pre_threads_.emplace_back([this] { preload_worker(); });
 }
 

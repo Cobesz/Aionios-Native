@@ -289,6 +289,58 @@ NXTEST(corpus_all_blocks_through_shader_cache) {
     CHECK_EQ(mismatches, size_t(0));
 }
 
+// First run: no order file or game data. Use the real writer with a minimal SPIR-V entry point for reflection.
+NXTEST_ALONE(pack_without_shader_history) {
+    const auto root = fs::temp_directory_path() / ("nxrt_pack_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    const auto dir = root / "spirv";
+    fs::create_directories(dir);
+    nxrt::config_set("nvn", "shader_order", (root / "unused.txt").generic_string().c_str());
+    const std::vector<uint32_t> words{0x07230203, 0x10000, 0, 2, 0, (5u << 16) | 15, 0, 1, 0x6e69616d, 0};
+    std::string rows = "hash\tresources\n";
+    for (int i = 0; i < 32; ++i) {
+        const auto hash = std::to_string(1000000000000000LL + i);
+        rows += hash + "\t\n";
+        std::ofstream(dir / (hash + ".spv"), std::ios::binary).write(reinterpret_cast<const char*>(words.data()), words.size() * 4);
+    }
+    std::ofstream(dir / "results.tsv", std::ios::binary) << rows;
+    const auto fresh = root / "spirv.preload.pack.new";
+    {
+        ShaderCache c;
+        CHECK(c.open(dir.generic_string()));
+        for (int i = 0; i < 500 && !fs::exists(fresh); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(fs::exists(fresh));
+    }
+    const std::string hash = "1000000000000000";
+    fs::remove(dir / (hash + ".spv"));
+    {
+        ShaderCache c;
+        CHECK(c.open(dir.generic_string()));
+        for (int i = 0; i < 500 && !c.resident_pack_bytes(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        CHECK(c.resident_pack_bytes() > 0);
+        const auto* s = c.load_stub(hash);
+        CHECK(s && s->spirv == words);
+    }
+    nxrt::config_set("nvn", "shader_preload_threads", "0");
+    {
+        ShaderCache c;
+        CHECK(c.open(dir.generic_string()));
+        CHECK_EQ(c.resident_pack_bytes(), uint64_t(0));
+        const auto* s = c.load_stub(hash);
+        CHECK(s && s->spirv == words);
+    }
+    // A changed row must never read old packed bytes, even though the other frames are still valid.
+    rows.insert(rows.find('\n', rows.find(hash)), " ");
+    std::ofstream(dir / "results.tsv", std::ios::binary) << rows;
+    nxrt::config_set("nvn", "shader_preload_threads", "2");
+    {
+        ShaderCache c;
+        CHECK(c.open(dir.generic_string()));
+        CHECK(c.load_stub(hash) == nullptr);
+    }
+    std::error_code ec;
+    fs::remove_all(root, ec);
+}
+
 // The preload pack (nvn_shaders.cpp "the preload pack") round trip: a cache whose order file lists 40 real shaders writes
 // <dir>.preload.pack.new after its boot preload; the next cache renames it to preload.pack and serves those shaders from it with the
 // .spv files gone. Real .spv files because load_stub reflects them; skipped without a shader cache.
