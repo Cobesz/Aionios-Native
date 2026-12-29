@@ -22,6 +22,7 @@
 #include "extras/hdr_capture.h"
 #include "extras/hdr_math.h"
 #include "extras/win_display.h"
+#include "fifo_throttle.h"
 #include "vk_gauges.h"
 
 namespace nxrt::gfx {
@@ -155,6 +156,13 @@ struct Renderer::Impl {
     bool headless = false;
 
     PresentMode requested = PresentMode::Fifo, active = PresentMode::Fifo;
+    // A Linux FIFO swapchain throttled by the compositor switches to mailbox (or immediate) for this session;
+    // requested stays what the settings say, so the next start tries it again.
+    bool present_fallback = false;
+    PresentMode fallback_mode = PresentMode::Fifo;
+    FifoThrottleDetector fifo_throttle;
+    double last_acquire_ms = 0.0;
+    uint64_t last_present_end_ns = 0;
     std::vector<VkPresentModeKHR> supported_modes;
     bool capture_supported = true;
 
@@ -447,7 +455,9 @@ struct Renderer::Impl {
         vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, nullptr);
         supported_modes.assign(n, VK_PRESENT_MODE_FIFO_KHR);
         vkGetPhysicalDeviceSurfacePresentModesKHR(pd, surf, &n, supported_modes.data());
-        active = resolve(requested);
+        active = resolve(present_fallback ? fallback_mode : requested);
+        fifo_throttle.reset();
+        last_present_end_ns = 0;
 
         vkGetPhysicalDeviceSurfaceFormatsKHR(pd, surf, &n, nullptr);
         std::vector<VkSurfaceFormatKHR> fmts(n);
@@ -572,8 +582,9 @@ struct Renderer::Impl {
         }
         dirty = false;
         st.swapchain_creates++;
+        const char* note = active != requested ? (present_fallback ? " (FIFO throttled: automatic fallback)" : " (requested mode not available)") : "";
         NXLOG_I(kTag, "swapchain %ux%u, %u images, format %d, color space %d (%s), present mode %s%s", ext.width, ext.height, count, static_cast<int>(format),
-                static_cast<int>(color_space), extras::output_kind_name(kind), present_mode_name(active), active != requested ? " (requested mode not available)" : "");
+                static_cast<int>(color_space), extras::output_kind_name(kind), present_mode_name(active), note);
         return true;
     }
 
@@ -750,6 +761,7 @@ bool Renderer::begin_frame(FrameInfo* out) {
             ++timeouts;
         }
         const double acq_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        s.last_acquire_ms = acq_ms;
         if (timeouts > 0 || acq_ms >= 100.0) {
             static auto last_warn = std::chrono::steady_clock::time_point{};
             const auto now = std::chrono::steady_clock::now();
@@ -971,6 +983,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 pid.pPresentIds = &present_id;
                 pi.pNext = &pid;
             }
+            const auto present_t0 = std::chrono::steady_clock::now();
             VkResult pr;
             if (extras::framegen_swapchain_owned()) {
                 // The FidelityFX replacement swapchain submits through the queue lock itself and may wait for its presenter
@@ -982,6 +995,9 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 std::lock_guard<std::mutex> lk(s.dev->queue_mutex());
                 pr = s.dev->device_lost() ? VK_ERROR_DEVICE_LOST : vkQueuePresentKHR(s.dev->queue(), &pi);
             }
+            const auto present_t1 = std::chrono::steady_clock::now();
+            const double present_ms = std::chrono::duration<double, std::milli>(present_t1 - present_t0).count();
+            const uint64_t present_end_ns = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(present_t1.time_since_epoch()).count());
             s.st.presents++;
             if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_SUBOPTIMAL_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {
                 s.dirty = true;
@@ -990,6 +1006,28 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 s.dev->note_device_lost(pr, "Renderer::end_frame(vkQueuePresentKHR)");
                 NXLOG_E(kTag, "vkQueuePresentKHR failed (%d)", static_cast<int>(pr));
             }
+#ifndef _WIN32
+            else if (s.active == PresentMode::Fifo && !s.present_fallback && s.last_present_end_ns != 0) {
+                // A Wayland FIFO swapchain can be paced at ~20 fps by the compositor's FIFO path (KDE/KWin):
+                // almost the whole frame is spent blocked in acquire/present. Move this session to mailbox/immediate.
+                const double interval_ms = static_cast<double>(present_end_ns - s.last_present_end_ns) * 1e-6;
+                const double wait_ms = s.last_acquire_ms + present_ms;
+                if (s.fifo_throttle.sample(interval_ms, wait_ms)) {
+                    auto has = [&](PresentMode m) { return std::find(s.supported_modes.begin(), s.supported_modes.end(), to_vk(m)) != s.supported_modes.end(); };
+                    PresentMode fb = has(PresentMode::Mailbox) ? PresentMode::Mailbox : has(PresentMode::Immediate) ? PresentMode::Immediate : PresentMode::Fifo;
+                    if (fb != PresentMode::Fifo) {
+                        NXLOG_W(kTag, "FIFO presents are throttled (%.1f ms frames, %.1f ms waiting on the swapchain, %.1f fps): "
+                                      "falling back to %s for this session; [gfx] present_mode stays %s",
+                                s.fifo_throttle.mean_interval_ms(), s.fifo_throttle.mean_wait_ms(), 1000.0 / s.fifo_throttle.mean_interval_ms(),
+                                present_mode_name(fb), present_mode_name(s.requested));
+                        s.present_fallback = true;
+                        s.fallback_mode = fb;
+                        s.dirty = true;
+                    }
+                }
+            }
+#endif
+            s.last_present_end_ns = present_end_ns;
         }
     }
     if (!s.headless && s.latency) s.latency->present_end();
@@ -1083,7 +1121,11 @@ void Renderer::set_scene_depth(VkImageView view, VkImageLayout layout, bool flip
 
 bool Renderer::set_present_mode(PresentMode m) {
     Impl& s = *impl_;
-    s.requested = m;
+    if (m != s.requested) {
+        s.requested = m;
+        s.present_fallback = false;
+        s.fallback_mode = PresentMode::Fifo;
+    }
     int pw = static_cast<int>(s.headless_w), ph = static_cast<int>(s.headless_h);
     if (!s.headless) platform::pixel_size(&pw, &ph);
     if (!s.headless && (pw == 0 || ph == 0)) {   // minimised: applied when the window is back

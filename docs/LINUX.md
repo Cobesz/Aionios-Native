@@ -125,6 +125,15 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   player-side test.
 - `nxrt_tests` on Linux covers the new tracker: `svc_memory.vamm_dmabuf_write_protection_tracks_writes` checks
   dma-buf detection, write faults (including a same-value write), `capture_poll` re-arm/report and validity.
+- Wayland FIFO throttling (`runtime/src/gfx/vk_renderer.cpp`, `fifo_throttle.h`,
+  `runtime/src/gfx/extras/framegen_ffx.cpp`): on the Bazzite KDE desktop a Wayland FIFO swapchain could be paced at
+  ~20 fps (observed with `vkcube`, the game's plain FIFO window, and FSR frame generation, whose replacement
+  swapchain forced FIFO over the renderer's immediate/mailbox choice). The renderer now watches FIFO acquire/present
+  waits on Linux and, when a FIFO swapchain spends most of a ≥1 s window blocked at ≥40 ms per frame (≥30 ms and
+  ≥65 % in acquire/present), rebuilds it with mailbox (or immediate) for that session, logging the fallback and
+  leaving `[gfx] present_mode` unchanged. The FidelityFX replacement swapchain no longer forces FIFO on Linux, so
+  `frame_gen` keeps the renderer's immediate/mailbox mode; `fifo_throttle` unit tests cover the detector's trigger
+  and its healthy/slow-but-not-blocked cases. Under gamescope FIFO still works as before.
 - Linux `VirtualQuery`/`/proc/self/maps` cache fix (2026-12-28): `MapPhysicalMemory` validates each 64 KiB granule
   through `VirtualQuery`, and every `VirtualProtect` write-tracking change, `VirtualAlloc` reservation and `VirtualFree`
   release bumped the maps generation, forcing every following `VirtualQuery` to re-read and parse `/proc/self/maps`
