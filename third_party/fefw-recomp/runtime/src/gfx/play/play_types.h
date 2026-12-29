@@ -446,5 +446,9 @@ bool parse_settings(const std::string& text, Settings* out, std::string* err, st
 std::string format_settings(const Settings& s);        // canonical text, parse_settings(format_settings(s)) reproduces s
 bool load_settings(const std::string& path, Settings* out, std::string* err);   // false + defaults in *out when the file is missing (err empty) or invalid (err set)
 bool save_settings(const std::string& path, const Settings& s, std::string* err);   // writes atomically (temp file + rename)
+// Applies one controls.ini key/value to an in-memory Settings (the graphics preset table uses this to materialize its controls.ini values).
+bool apply_settings_value(Settings* s, const char* section, const char* key, const std::string& value, std::string* err);
+
+Game3dSettings hydrate_game3d_from_config();   // [am], [upscale], [dlss], [nvn] -> Game3dSettings
 
 }  // namespace nxrt::play

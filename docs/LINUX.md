@@ -84,6 +84,11 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   keyboard/mouse; launching the shortcut through Steam with `SDL_VIDEODRIVER=x11` (the local desktop shortcut
   wrapper does this) lets Steam focus the game window and load its gamepad template. Game Mode / Gamescope uses
   Steam's normal focus handling. Steam Deck and Steam Machine interactive validation is still pending.
+- Graphics presets: a fresh install on a detected Steam Deck (SMBIOS `Jupiter`/`Galileo` or `SteamDeck=1`) or
+  Steam Machine (SMBIOS product containing `Fremont`) is seeded with that device's preset (Deck: 1280x720, 16:10,
+  handheld mode, 30 fps; Steam Machine: no `[am] resolution` change, 67% render quality). The runtime reads
+  `/sys/class/dmi/id` directly on native Linux; the launcher and RecompLauncher expose the same presets. Values are
+  starting points until the Deck and Steam Machine hardware validation below is done.
 - AMD/RADV pool imports on Linux use **native dma-buf BOs** instead of `VK_EXT_external_memory_host` userptr BOs
   (`nvn_gpu_pool.cpp`, `platform/linux/win32_compat*.cpp`, `nxrt/memory.h`). amdgpu's submission path re-pins
   every page of every userptr BO in the command buffer's BO list on every submit; the game's multi-GiB pools cost
@@ -155,6 +160,7 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 
 - Steam Machine and Steam Deck (Gamescope/HDR, Deck controls, suspend/resume) have not been run yet; the AppImage
   is built against the pinned old-glibc toolchain so those hosts can run it, but they still need validation.
+  The graphics preset values (and the fresh-install device detection) are likewise untested on those machines.
 - AMD FSR 3 and FSR 4 frame generation ([dlss] frame_gen = fsr3 / fsr4) were verified on the Bazzite desktop
   (RADV, Radeon RX 9070 XT) under `gamescope --backend headless` at 1280x720/144 Hz with the scripted route: FSR 3
   reports 60.0 game fps and 120.0 shown fps (120 of 120 frames generated), FSR 4 builds its native provider on first

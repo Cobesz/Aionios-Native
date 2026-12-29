@@ -3,7 +3,7 @@
 //! choices or slider range and its default. The page builds its panel from the same file, and
 //! tools/build/gen_launcher_manifest.py turns it into recomplauncher.json, so the three never disagree.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -11,6 +11,10 @@ use serde::Deserialize;
 use crate::ini::Ini;
 
 pub const TABLE_JSON: &str = include_str!("../../settings.json");
+
+fn custom_word() -> String {
+    "custom".into()
+}
 
 #[derive(Deserialize, Clone)]
 pub struct Config {
@@ -43,10 +47,41 @@ pub struct Setting {
     pub dynamic: Option<String>,
 }
 
+#[derive(Deserialize, Clone)]
+pub struct PresetChoice {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub values: BTreeMap<String, BTreeMap<String, String>>,
+}
+
+#[derive(Deserialize, Clone)]
+pub struct Presets {
+    pub setting: String,
+    #[serde(default = "custom_word")]
+    pub custom: String,
+    pub choices: Vec<PresetChoice>,
+}
+
 #[derive(Deserialize)]
 pub struct Table {
     pub configs: Vec<Config>,
     pub settings: Vec<Setting>,
+    #[serde(default)]
+    pub presets: Option<Presets>,
+}
+
+fn split_key(key: &str) -> (&str, &str) {
+    key.split_once('/').unwrap_or(("", key))
+}
+
+fn norm(v: &str) -> String {
+    v.trim().to_ascii_lowercase()
+}
+
+fn low_word(v: &str) -> String {
+    norm(v).trim_matches('\u{feff}').to_string()
 }
 
 pub fn table() -> Table {
@@ -58,27 +93,188 @@ impl Table {
         self.configs.iter().find(|c| c.id == config).map(|c| data.join(&c.file))
     }
 
-    /// Every setting's value: what its file says, else its default.
+    fn setting(&self, id: &str) -> Option<&Setting> {
+        self.settings.iter().find(|s| s.id == id)
+    }
+
+    fn marker_setting(&self) -> Option<&Setting> {
+        self.presets.as_ref().and_then(|p| self.setting(&p.setting))
+    }
+
+    fn is_marker(&self, id: &str) -> bool {
+        self.presets.as_ref().map_or(false, |p| p.setting == id)
+    }
+
+    fn preset(&self, id: &str) -> Option<&PresetChoice> {
+        let p = self.presets.as_ref()?;
+        if norm(id) == norm(&p.custom) {
+            return None;
+        }
+        p.choices.iter().find(|c| norm(&c.id) == norm(id))
+    }
+
+    fn preset_value<'a>(&self, preset: &'a PresetChoice, config: &str, key: &str) -> Option<&'a str> {
+        preset.values.get(config).and_then(|m| m.get(key)).map(String::as_str)
+    }
+
+    fn read_ini(&self, data: &Path, config: &str) -> (Ini, Option<PathBuf>, bool, Option<String>) {
+        let Some(path) = self.file_of(data, config) else {
+            return (Ini::parse(""), None, false, None);
+        };
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) || bytes.contains(&0) {
+                    return (Ini::parse(""), Some(path.clone()), true,
+                            Some(format!("{} is not UTF-8 text (UTF-16 or binary encoding); left unchanged", path.display())));
+                }
+                match String::from_utf8(bytes) {
+                    Ok(text) => (Ini::parse(&text), Some(path), true, None),
+                    Err(_) => (Ini::parse(""), Some(path.clone()), true,
+                               Some(format!("{} is not valid UTF-8; left unchanged", path.display()))),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Ini::parse(""), Some(path), false, None),
+            Err(e) => (Ini::parse(""), Some(path.clone()), true,
+                       Some(format!("cannot read {}: {}; left unchanged", path.display(), e))),
+        }
+    }
+
+    fn load_inis(&self, data: &Path) -> (BTreeMap<String, Ini>, BTreeMap<String, bool>, Option<String>) {
+        let mut inis = BTreeMap::new();
+        let mut existed = BTreeMap::new();
+        let mut error: Option<String> = None;
+        for c in &self.configs {
+            let (ini, _path, ex, err) = self.read_ini(data, &c.id);
+            inis.insert(c.id.clone(), ini);
+            existed.insert(c.id.clone(), ex);
+            if error.is_none() {
+                error = err;
+            }
+        }
+        (inis, existed, error)
+    }
+
+    fn config_value(&self, inis: &BTreeMap<String, Ini>, config: &str, key: &str, default: &str) -> String {
+        let (sec, name) = split_key(key);
+        inis.get(config)
+            .and_then(|ini| ini.get(sec, name))
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| default.to_string())
+    }
+
+    fn marker_words(&self, inis: &BTreeMap<String, Ini>) -> (String, String) {
+        let (raw, applied) = if let Some(m) = self.marker_setting() {
+            let raw = low_word(&self.config_value(inis, &m.config, &m.key, "custom"));
+            let (sec, _) = split_key(&m.key);
+            let applied_key = format!("{sec}/graphics_preset_applied");
+            let applied = low_word(&self.config_value(inis, &m.config, &applied_key, "custom"));
+            (raw, applied)
+        } else {
+            ("custom".into(), "custom".into())
+        };
+        (raw, applied)
+    }
+
+    /// Whether the raw active preset agrees with every concrete value in the files. `applied != marker` means the
+    /// preset was only selected (RecompLauncher writes just the marker) and still has to be materialized.
+    fn preset_diverged(&self, preset: &PresetChoice, inis: &BTreeMap<String, Ini>, applied: &str) -> bool {
+        if applied != norm(&preset.id) {
+            return false;
+        }
+        for (cfg, keys) in &preset.values {
+            let ini = inis.get(cfg);
+            for (key, want) in keys {
+                let got = ini
+                    .and_then(|i| {
+                        let (sec, name) = split_key(key);
+                        i.get(sec, name)
+                    })
+                    .unwrap_or_default();
+                if low_word(&got) != low_word(want) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    fn apply_preset_values(&self, preset: &PresetChoice, inis: &mut BTreeMap<String, Ini>) -> Result<(), String> {
+        for (cfg, keys) in &preset.values {
+            let ini = inis
+                .get_mut(cfg)
+                .ok_or_else(|| format!("preset {} names unknown config {cfg}", preset.id))?;
+            for (key, val) in keys {
+                let (sec, name) = split_key(key);
+                ini.set(sec, name, val);
+            }
+        }
+        Ok(())
+    }
+
+    fn set_markers(&self, inis: &mut BTreeMap<String, Ini>, marker: &str, applied: &str) -> Result<(), String> {
+        let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
+        let ini = inis.get_mut(&m.config).ok_or("unknown settings file for the preset marker")?;
+        let (sec, name) = split_key(&m.key);
+        ini.set(sec, name, marker);
+        ini.set(sec, "graphics_preset_applied", applied);
+        Ok(())
+    }
+
+    fn save_inis(&self, data: &Path, inis: &BTreeMap<String, Ini>, touched: &BTreeSet<String>) -> Result<(), String> {
+        // Write the non-main files first; the marker in nxrt.ini follows only once the concrete values are on disk.
+        let mut ids: Vec<String> = touched.iter().filter(|c| c.as_str() != "main").cloned().collect();
+        ids.sort();
+        if touched.contains("main") {
+            ids.push("main".to_string());
+        }
+        for id in &ids {
+            let Some(path) = self.file_of(data, id) else {
+                return Err(format!("unknown settings file {id}"));
+            };
+            if id == "main" && !path.is_file() {
+                return Err("build the game first: nxrt.ini is written by the setup".into());
+            }
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            }
+            let text = inis.get(id).map(Ini::to_text).unwrap_or_default();
+            std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Every setting's value: what its file says, else its default. An active graphics preset overlays its values, and
+    /// a preset whose concrete value was changed by hand reads as Custom until the runtime/launcher normalizes it.
     pub fn values(&self, data: &Path) -> BTreeMap<String, String> {
-        let mut cache: BTreeMap<String, Ini> = BTreeMap::new();
+        let (inis, _, _) = self.load_inis(data);
+        let (raw_marker, applied) = self.marker_words(&inis);
+        let active = self.preset(&raw_marker).filter(|p| !self.preset_diverged(p, &inis, &applied));
         let mut out = BTreeMap::new();
         for s in &self.settings {
-            let ini = cache.entry(s.config.clone()).or_insert_with(|| {
-                let text = self.file_of(data, &s.config).and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default();
-                Ini::parse(&text)
-            });
-            let (sec, key) = s.key.split_once('/').unwrap_or(("", &s.key));
-            let v = ini.get(sec, key).filter(|v| !v.is_empty()).unwrap_or_else(|| s.default.clone());
+            let (sec, key) = split_key(&s.key);
+            let mut v = inis
+                .get(&s.config)
+                .and_then(|ini| ini.get(sec, key))
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| s.default.clone());
+            if let Some(p) = active {
+                if let Some(pv) = self.preset_value(p, &s.config, &s.key) {
+                    v = pv.to_string();
+                }
+            }
+            if self.is_marker(&s.id) {
+                v = if active.is_some() { raw_marker.clone() } else { "custom".into() };
+            }
             out.insert(s.id.clone(), v);
         }
         out
     }
 
     /// Checks `value` against the setting's choices or range and writes it, leaving every other line of the file alone.
-    /// nxrt.ini must exist (the setup writes it); controls.ini and launcher.ini are created when missing - the game fills
-    /// in the rest of controls.ini on its first start.
+    /// Preset-owned changes follow the preset rules: selecting a preset materializes its values; changing a preset-owned
+    /// setting individually first materializes the active preset, then switches the marker to Custom.
     pub fn set(&self, data: &Path, id: &str, value: &str) -> Result<(), String> {
-        let s = self.settings.iter().find(|s| s.id == id).ok_or_else(|| format!("{id} is not a launcher setting"))?;
+        let s = self.setting(id).ok_or_else(|| format!("{id} is not a launcher setting"))?;
         if let Some(sl) = &s.slider {
             let x: f64 = value.parse().map_err(|_| format!("{id}: {value} is not a number"))?;
             if !(sl.min..=sl.max).contains(&x) {
@@ -86,22 +282,86 @@ impl Table {
             }
         } else if s.dynamic.is_none() && !s.choices.iter().any(|c| c.value == value) {
             return Err(format!("{id}: {value} is not one of its choices"));
-        } else if value.contains(['\n', '\r']) {
+        }
+        if value.contains(['\n', '\r']) {
             return Err(format!("{id}: a value cannot span lines"));
         }
-        let path = self.file_of(data, &s.config).ok_or("unknown settings file")?;
-        let text = match std::fs::read_to_string(&path) {
-            Ok(t) => t,
-            Err(_) if s.config == "main" => return Err("build the game first: nxrt.ini is written by the setup".into()),
-            Err(_) => String::new(),
-        };
-        let mut ini = Ini::parse(&text);
-        let (sec, key) = s.key.split_once('/').unwrap_or(("", &s.key));
-        ini.set(sec, key, value);
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+
+        let (mut inis, existed, load_error) = self.load_inis(data);
+        if let Some(err) = load_error {
+            return Err(err);
         }
-        std::fs::write(&path, ini.to_text()).map_err(|e| e.to_string())
+        let mut touched: BTreeSet<String> = BTreeSet::new();
+        let (raw_marker, applied) = self.marker_words(&inis);
+        let raw_preset = self.preset(&raw_marker);
+        let diverged = raw_preset.map_or(false, |p| self.preset_diverged(p, &inis, &applied));
+        let consistent = raw_preset.filter(|_| !diverged);
+
+        if self.is_marker(id) {
+            let presets = self.presets.as_ref().ok_or("settings.json has no presets block")?;
+            let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
+            if norm(value) == norm(&presets.custom) {
+                self.set_markers(&mut inis, &presets.custom, &presets.custom)?;
+                touched.insert(m.config.clone());
+            } else {
+                let preset = self
+                    .preset(value)
+                    .ok_or_else(|| format!("{id}: {value} is not one of its presets"))?;
+                self.apply_preset_values(preset, &mut inis)?;
+                for cfg in preset.values.keys() {
+                    touched.insert(cfg.clone());
+                }
+                self.set_markers(&mut inis, &preset.id, &preset.id)?;
+                touched.insert(m.config.clone());
+            }
+            if touched.contains("main") && !existed.get("main").copied().unwrap_or(false) {
+                return Err("build the game first: nxrt.ini is written by the setup".into());
+            }
+            return self.save_inis(data, &inis, &touched);
+        }
+
+        let (sec, key) = split_key(&s.key);
+        let mut markers_to_custom = false;
+        if let Some(preset) = consistent {
+            let owned = self.preset_value(preset, &s.config, &s.key).map(str::to_string);
+            let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
+            if owned.is_some() || applied != norm(&preset.id) {
+                // Materialize the active preset before changing one of its keys or before setting something else
+                // while a just-selected preset has not been materialized yet.
+                self.apply_preset_values(preset, &mut inis)?;
+                for cfg in preset.values.keys() {
+                    touched.insert(cfg.clone());
+                }
+                touched.insert(m.config.clone());
+                if let Some(want) = owned {
+                    if low_word(value) != low_word(&want) {
+                        markers_to_custom = true;
+                    } else {
+                        self.set_markers(&mut inis, &preset.id, &preset.id)?;
+                    }
+                } else {
+                    self.set_markers(&mut inis, &preset.id, &preset.id)?;
+                }
+            }
+        } else if raw_preset.is_some() && diverged {
+            // A concrete value had already been changed (e.g. by RecompLauncher): keep it and normalize to Custom.
+            markers_to_custom = true;
+        }
+        if markers_to_custom {
+            let presets = self.presets.as_ref().ok_or("settings.json has no presets block")?;
+            let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
+            self.set_markers(&mut inis, &presets.custom, &presets.custom)?;
+            touched.insert(m.config.clone());
+        }
+        let ini = inis.get_mut(&s.config).ok_or("unknown settings file")?;
+        ini.set(sec, key, value);
+        touched.insert(s.config.clone());
+
+        // nxrt.ini is required for any setting in main and for the marker writes above.
+        if touched.contains("main") && !existed.get("main").copied().unwrap_or(false) {
+            return Err("build the game first: nxrt.ini is written by the setup".into());
+        }
+        self.save_inis(data, &inis, &touched)
     }
 
     /// The launcher's own switch (launcher.ini), "1" unless set otherwise.
@@ -162,4 +422,142 @@ pub fn amiibo_files(data: &Path) -> Vec<String> {
         .collect();
     out.sort();
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+
+    fn temp_data(name: &str) -> PathBuf {
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let p = std::env::temp_dir().join(format!("aionios_settings_{}_{}_{}", std::process::id(), id, name));
+        let _ = std::fs::remove_dir_all(&p);
+        std::fs::create_dir_all(&p).unwrap();
+        std::fs::write(p.join("nxrt.ini"), "[am]\nresolution = 1920x1080\n").unwrap();
+        p
+    }
+
+    fn read(data: &Path, file: &str) -> String {
+        std::fs::read_to_string(data.join(file)).unwrap_or_default()
+    }
+
+    #[test]
+    fn selecting_a_preset_materializes_both_files() {
+        let data = temp_data("select");
+        let t = table();
+        t.set(&data, "graphics_preset", "steam_deck").unwrap();
+        let main = read(&data, "nxrt.ini");
+        let controls = read(&data, "controls.ini");
+        assert!(main.contains("graphics_preset = steam_deck"), "{main}");
+        assert!(main.contains("graphics_preset_applied = steam_deck"), "{main}");
+        assert!(main.contains("resolution = 1280x720"), "{main}");
+        assert!(main.contains("operation_mode = handheld"), "{main}");
+        assert!(controls.contains("fps_limit = 30"), "{controls}");
+        assert!(controls.contains("anisotropy = 4"), "{controls}");
+        assert!(controls.contains("mode = off"), "{controls}");
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_deck"));
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1280x720"));
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("30"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn changing_a_preset_owned_setting_switches_to_custom_and_keeps_other_values() {
+        let data = temp_data("custom");
+        let t = table();
+        t.set(&data, "graphics_preset", "steam_deck").unwrap();
+        t.set(&data, "anisotropy", "16").unwrap();
+        let main = read(&data, "nxrt.ini");
+        let controls = read(&data, "controls.ini");
+        assert!(main.contains("graphics_preset = custom"), "{main}");
+        assert!(main.contains("graphics_preset_applied = custom"), "{main}");
+        assert!(main.contains("resolution = 1280x720"), "{main}");
+        assert!(controls.contains("anisotropy = 16"), "{controls}");
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("custom"));
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1280x720"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn steam_machine_never_changes_resolution() {
+        let data = temp_data("machine");
+        std::fs::write(data.join("nxrt.ini"), "[am]\nresolution = 3440x1440\n").unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "steam_machine").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("resolution = 3440x1440"), "{main}");
+        assert!(!main.contains("1280x720"), "{main}");
+        let vals = t.values(&data);
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("3440x1440"));
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn marker_only_selection_overlays_and_a_later_change_normalizes_to_custom() {
+        let data = temp_data("marker");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\nresolution = 1920x1080\n[xc3]\ngraphics_preset = steam_machine\ngraphics_preset_applied = custom\n",
+        )
+        .unwrap();
+        let t = table();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"));
+        assert_eq!(vals.get("render_quality").map(String::as_str), Some("quality"));
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1920x1080"));
+        // Materialize it once, then change a preset-owned value by hand (as RecompLauncher does): it reads as Custom,
+        // and the launcher's next write keeps the player's value and normalizes the marker.
+        t.set(&data, "graphics_preset", "steam_machine").unwrap();
+        let controls = read(&data, "controls.ini").replace("anisotropy = 16", "anisotropy = 8");
+        std::fs::write(data.join("controls.ini"), controls).unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("custom"));
+        assert_eq!(vals.get("anisotropy").map(String::as_str), Some("8"));
+        t.set(&data, "fps_limit", "120").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("graphics_preset = custom"), "{main}");
+        let controls = read(&data, "controls.ini");
+        assert!(controls.contains("anisotropy = 8"), "{controls}");
+        assert!(controls.contains("fps_limit = 120"), "{controls}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn unreadable_existing_ini_is_preserved() {
+        for (name, bytes) in [
+            ("invalid_utf8", b"[display]\nfps_limit = 30\n\xff\xfe\x80\n".to_vec()),
+            ("utf16le", b"\xff\xfe[\x00d\x00i\x00s\x00p\x00l\x00a\x00y\x00]\x00\n\x00".to_vec()),
+        ] {
+            let data = temp_data(name);
+            let controls = data.join("controls.ini");
+            std::fs::write(&controls, &bytes).unwrap();
+            let before_main = std::fs::read(data.join("nxrt.ini")).unwrap();
+            let t = table();
+            let err = t.set(&data, "graphics_preset", "low").unwrap_err();
+            assert!(err.contains("controls.ini"), "{err}");
+            assert_eq!(std::fs::read(&controls).unwrap(), bytes, "{name}");
+            assert_eq!(std::fs::read(data.join("nxrt.ini")).unwrap(), before_main, "{name}");
+            let _ = std::fs::remove_dir_all(&data);
+        }
+    }
+
+    #[test]
+    fn custom_keeps_the_concrete_values() {
+        let data = temp_data("keep");
+        let t = table();
+        t.set(&data, "graphics_preset", "low").unwrap();
+        t.set(&data, "graphics_preset", "custom").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("graphics_preset = custom"), "{main}");
+        assert!(main.contains("render_quality = performance"), "{main}");
+        let vals = t.values(&data);
+        assert_eq!(vals.get("render_quality").map(String::as_str), Some("performance"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
 }

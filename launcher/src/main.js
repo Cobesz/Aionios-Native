@@ -331,6 +331,8 @@ async function saveSetting(s, value) {
       return;
     }
     if (s.id === 'frame_gen') frameGenBefore = value;
+    // A preset change materializes several settings, and changing a preset-owned setting switches the preset to Custom.
+    await loadSettings();
     toast('Saved.');
   } catch (e) {
     toast(String(e), true);
@@ -402,6 +404,7 @@ listen('engine-done', async ({ payload }) => {
   }
   setBusy(null);
   await refresh();
+  await loadSettings();
 });
 
 ui.pick.addEventListener('click', async () => {

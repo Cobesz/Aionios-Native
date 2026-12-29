@@ -221,7 +221,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 
 | Project or contributor | Contribution |
 |---|---|
-| [Cobesz](https://github.com/Cobesz) | Created the [native Linux x86-64 port and portable AppImage](https://github.com/Puddz/Aionios-Native/pull/65) |
+| [Cobesz](https://github.com/Cobesz) | Created the [native Linux x86-64 port and portable AppImage](https://github.com/Puddz/Aionios-Native/pull/65), [Linux FSR upscaling](https://github.com/Puddz/Aionios-Native/pull/73), [AMD frame generation](https://github.com/Puddz/Aionios-Native/pull/74) and [graphics presets](https://github.com/Puddz/Aionios-Native/pull/75) |
 | [weile10000/xc2-ns2-recomp](https://github.com/weile10000/xc2-ns2-recomp) | This port began as a fork of the XC2 project (GPL-3.0-or-later) and uses its boot code and build tools |
 | [drakolordx7/nxrecomp](https://github.com/drakolordx7/nxrecomp) | Static ARM64 to C++ recompiler |
 | [Zig](https://ziglang.org/) | Compiles and links the game locally, including cross-compilation for Windows under Proton. |

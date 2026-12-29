@@ -1320,6 +1320,60 @@
       "group": "Display"
     },
     {
+      "id": "graphics_preset",
+      "label": "Graphics preset",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Custom",
+          "set": {
+            "xc3/graphics_preset": "custom"
+          }
+        },
+        {
+          "label": "Low",
+          "set": {
+            "xc3/graphics_preset": "low"
+          }
+        },
+        {
+          "label": "Medium",
+          "set": {
+            "xc3/graphics_preset": "medium"
+          }
+        },
+        {
+          "label": "High",
+          "set": {
+            "xc3/graphics_preset": "high"
+          }
+        },
+        {
+          "label": "Ultra",
+          "set": {
+            "xc3/graphics_preset": "ultra"
+          }
+        },
+        {
+          "label": "Steam Deck (30 fps)",
+          "set": {
+            "xc3/graphics_preset": "steam_deck"
+          }
+        },
+        {
+          "label": "Steam Machine",
+          "set": {
+            "xc3/graphics_preset": "steam_machine"
+          }
+        }
+      ],
+      "defaults": {
+        "xc3/graphics_preset": "custom"
+      },
+      "group": "Graphics"
+    },
+    {
       "id": "render_quality",
       "label": "Render quality",
       "help": "How much of the resolution is rendered before upscaling. With DLSS, Native is DLAA.",

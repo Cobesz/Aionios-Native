@@ -40,6 +40,159 @@ from pathlib import Path
 # The build recipe. Bump it whenever a release changes what prepare produces, so every install rebuilds once.
 RECIPE = 3
 
+# BEGIN GENERATED GRAPHICS PRESETS (tools/build/gen_graphics_presets.py)
+GRAPHICS_PRESETS = {
+    'setting': 'graphics_preset',
+    'custom': 'custom',
+    'choices': [
+        {
+            'id': 'custom',
+            'label': 'Custom',
+            'values': {}
+        },
+        {
+            'id': 'low',
+            'label': 'Low',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '2'
+                },
+                'main': {
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'performance',
+                    'xc3/field_model_distance': '1',
+                    'xc3/grass_dense_distance': '1',
+                    'xc3/grass_distance': '1',
+                    'xc3/pickup_distance': '1',
+                    'xc3/scene_scaling': 'true',
+                    'xc3/scenery_distance': '1',
+                    'xc3/shadow_distance': '1',
+                    'xc3/shadow_quality': '1'
+                }
+            }
+        },
+        {
+            'id': 'medium',
+            'label': 'Medium',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '8'
+                },
+                'main': {
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'quality',
+                    'xc3/field_model_distance': '1',
+                    'xc3/grass_dense_distance': '1',
+                    'xc3/grass_distance': '1',
+                    'xc3/pickup_distance': '1',
+                    'xc3/scene_scaling': 'true',
+                    'xc3/scenery_distance': '1',
+                    'xc3/shadow_distance': '1',
+                    'xc3/shadow_quality': '1'
+                }
+            }
+        },
+        {
+            'id': 'high',
+            'label': 'High',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '16'
+                },
+                'main': {
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'native',
+                    'xc3/field_model_distance': '1',
+                    'xc3/grass_dense_distance': '1',
+                    'xc3/grass_distance': '1',
+                    'xc3/pickup_distance': '1',
+                    'xc3/scene_scaling': 'true',
+                    'xc3/scenery_distance': '1',
+                    'xc3/shadow_distance': '1',
+                    'xc3/shadow_quality': '1'
+                }
+            }
+        },
+        {
+            'id': 'ultra',
+            'label': 'Ultra',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '16'
+                },
+                'main': {
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'native',
+                    'xc3/field_model_distance': '2',
+                    'xc3/grass_dense_distance': '2',
+                    'xc3/grass_distance': '4',
+                    'xc3/pickup_distance': '4',
+                    'xc3/scene_scaling': 'false',
+                    'xc3/scenery_distance': '2',
+                    'xc3/shadow_distance': '2',
+                    'xc3/shadow_quality': '4'
+                }
+            }
+        },
+        {
+            'id': 'steam_deck',
+            'label': 'Steam Deck',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '4',
+                    'display/fps_limit': '30',
+                    'latency/mode': 'off'
+                },
+                'main': {
+                    'am/operation_mode': 'handheld',
+                    'am/resolution': '1280x720',
+                    'gfx/present_mode': 'fifo',
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'console',
+                    'xc3/aspect': '16:10',
+                    'xc3/field_model_distance': '1',
+                    'xc3/grass_dense_distance': '1',
+                    'xc3/grass_distance': '1',
+                    'xc3/hud': 'fit',
+                    'xc3/pickup_distance': '1',
+                    'xc3/scene_scaling': 'true',
+                    'xc3/scenery_distance': '1',
+                    'xc3/shadow_distance': '1',
+                    'xc3/shadow_quality': '1'
+                }
+            }
+        },
+        {
+            'id': 'steam_machine',
+            'label': 'Steam Machine',
+            'values': {
+                'controls': {
+                    'display/anisotropy': '16',
+                    'display/fps_limit': 'auto',
+                    'latency/mode': 'off'
+                },
+                'main': {
+                    'am/operation_mode': 'docked',
+                    'gfx/present_mode': 'fifo',
+                    'nvn/mirror_capture': 'auto',
+                    'upscale/render_quality': 'quality',
+                    'xc3/aspect': '16:9',
+                    'xc3/field_model_distance': '1.25',
+                    'xc3/grass_dense_distance': '1.25',
+                    'xc3/grass_distance': '1.5',
+                    'xc3/hud': 'fit',
+                    'xc3/pickup_distance': '2',
+                    'xc3/scene_scaling': 'true',
+                    'xc3/scenery_distance': '1.5',
+                    'xc3/shadow_distance': '1.25',
+                    'xc3/shadow_quality': '2'
+                }
+            }
+        }
+    ]
+}
+# END GENERATED GRAPHICS PRESETS (tools/build/gen_graphics_presets.py)
+
 PROGRAM_ID = "040074F013262001"        # Program 1 of the NS2 Edition: exefs + an almost empty romfs
 APP_ID = 0x010074F013262000            # the application id add-on ids are counted from
 SUPPORTED = {"d93b70bcb9347c11c815f29b6f18bda0c4acbef1": "3.0.0"}
@@ -1293,6 +1446,9 @@ frame_gen = 0
 [upscale]
 render_quality = native
 lock_render_size = 1
+[xc3]
+graphics_preset = custom
+graphics_preset_applied = custom
 [system]
 language = auto
 [media]
@@ -1302,10 +1458,125 @@ movie_pts_wallclock = 0
 """.format(exefs=rel(L.exefs), romfs=rel(L.romfs), dlc=rel(L.dlc), spirv=rel(L.spirv), missing=rel(L.missing))
 
 
-def stage_config(L, r):
+def detect_device_preset(env=None, dmi_root=None):
+    """The graphics preset for this machine: steam_deck, steam_machine or "".
+
+    Steam Deck sets SteamDeck=1 (SteamOS / Steam client) or reports Jupiter/Galileo in SMBIOS; Steam Machine reports
+    "Fremont (Valve)". The DMI files are read directly so this works both in a native Linux shell and under Wine.
+    """
+    env = os.environ if env is None else env
+    root = Path(dmi_root) if dmi_root is not None else Path("/sys/class/dmi/id")
+
+    def dmi(name):
+        try:
+            return (root / name).read_text(encoding="utf-8", errors="ignore").strip().lower()
+        except OSError:
+            return ""
+
+    if str(env.get("SteamDeck", "")).strip() == "1":
+        return "steam_deck"
+    product = dmi("product_name")
+    if "fremont" in product:
+        return "steam_machine"
+    if product in ("jupiter", "galileo") or product.startswith(("jupiter", "galileo")):
+        return "steam_deck"
+    return ""
+
+
+def preset_choice(preset_id):
+    for choice in GRAPHICS_PRESETS.get("choices", []):
+        if choice.get("id") == preset_id:
+            return choice
+    return None
+
+
+def set_ini_values(path, updates, header=""):
+    """Update or add section/key values in an ini file, keeping other lines in place."""
+    path = Path(path)
+    text = path.read_text(encoding="utf-8-sig", errors="replace") if path.is_file() else ""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines()
+    if not lines and header:
+        lines = header.splitlines()
+
+    def section_bounds(name):
+        cur = None
+        start = None
+        for i, line in enumerate(lines):
+            t = line.strip()
+            if t.startswith("[") and t.endswith("]"):
+                if cur == name and start is not None:
+                    return start, i
+                cur = t[1:-1].strip().lower()
+                start = i
+        if cur == name and start is not None:
+            return start, len(lines)
+        return None
+
+    for section, pairs in updates.items():
+        sec_l = section.strip().lower()
+        for key, value in pairs.items():
+            key_l = key.strip().lower()
+            b = section_bounds(sec_l)
+            if b is None:
+                if lines and lines[-1].strip():
+                    lines.append("")
+                lines.append("[%s]" % section)
+                lines.append("%s = %s" % (key, value))
+                continue
+            start, end = b
+            hit = None
+            for i in range(start + 1, end):
+                t = lines[i].strip()
+                if not t or t.startswith(("#", ";")) or "=" not in t:
+                    continue
+                if t.split("=", 1)[0].strip().lower() == key_l:
+                    hit = i
+            if hit is not None:
+                lines[hit] = "%s = %s" % (key, value)
+            else:
+                insert = end
+                while insert > start + 1 and not lines[insert - 1].strip():
+                    insert -= 1
+                lines.insert(insert, "%s = %s" % (key, value))
+    path.write_text(nl.join(lines) + nl, encoding="utf-8", newline="")
+    return path
+
+
+def seed_device_preset(L, log=None):
+    """On a fresh install, apply the detected Steam Deck / Steam Machine preset (marker + values). Existing installs
+    never reach here, so a player's settings are not overwritten."""
+    preset_id = detect_device_preset()
+    if not preset_id:
+        return ""
+    choice = preset_choice(preset_id)
+    if not choice:
+        return ""
+    vals = choice.get("values") or {}
+    main_updates = {"xc3": {"graphics_preset": preset_id, "graphics_preset_applied": preset_id}}
+    for key, value in (vals.get("main") or {}).items():
+        sec, name = key.split("/", 1)
+        main_updates.setdefault(sec, {})[name] = value
+    set_ini_values(L.ini, main_updates)
+    controls_updates = {}
+    for key, value in (vals.get("controls") or {}).items():
+        sec, name = key.split("/", 1)
+        controls_updates.setdefault(sec, {})[name] = value
+    if controls_updates:
+        controls = L.data / "controls.ini"
+        header = "; controls.ini - play settings written by the setup for the detected device preset.\n"
+        set_ini_values(controls, controls_updates, header=header if not controls.is_file() else "")
+    if log:
+        log("preset: detected %s, applied its graphics settings" % preset_id)
+    return preset_id
+
+
+def stage_config(L, r, seed_preset=False):
     for d in (L.save, L.logs, L.missing):
         d.mkdir(parents=True, exist_ok=True)
     ensure_ini(L, r.log)
+    if seed_preset:
+        seed_device_preset(L, r.log)
 
 
 def ensure_ini(L, log=None):
@@ -1538,6 +1809,9 @@ def cmd_prepare(a):
     jobs = a.jobs if a.jobs > 0 else max(2, (os.cpu_count() or 4) - 1)
 
     state = L.load_state()
+    fresh_install = not L.state_file.exists() and not L.ini.exists() and not (L.data / "controls.ini").exists()
+    if fresh_install:
+        state["fresh_install"] = True
     game = Path(a.game) if a.game else None
     if not game and state.get("game", {}).get("path"):
         game = Path(state["game"]["path"])
@@ -1624,7 +1898,8 @@ def cmd_prepare(a):
         stage_shaders(L, r, state, jobs)
         L.save_state(state)
         r.begin("config")
-        stage_config(L, r)
+        stage_config(L, r, seed_preset=bool(state.get("fresh_install", False)))
+        state.pop("fresh_install", None)
         r.begin("pipelines")
         add_pipeline_list(L, r)
         stage_pipelines(L, r)

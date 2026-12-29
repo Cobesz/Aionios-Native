@@ -40,6 +40,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Monitor | `controls.ini` | `[display] monitor` | `auto` (the main monitor) |
 | Keep aspect ratio | `controls.ini` | `[display] keep_aspect` | `1` |
 | Resolution | `nxrt.ini` | `[am] resolution` | `1920x1080` |
+| Graphics preset | `nxrt.ini` | `[xc3] graphics_preset` | `custom`; `low`, `medium`, `high`, `ultra`, `steam_deck`, `steam_machine` (see below) |
 | Frame rate | `controls.ini` | `[display] fps_limit` | `auto` (60 fps); `30`, `120`, `144`, `165`, `180`, `200`, `240`, `0` = unlocked (up to 240) |
 | FPS counter; corner and detail (advanced) | `controls.ini` | `[fps] show`, `corner`, `detail` | `0` (F10 shows it), `top_left`, `1` |
 | Iris combat analytics | `nxrt.ini` | `[xc3] iris` | `false` (off). Requires the separate trusted plug-in at `recompdata/mods/Iris.zip`. Restart after changing it. F2 opens Iris and F3 toggles the meter. |
@@ -113,6 +114,31 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | When the game starts | `launcher.ini` | `[launcher] minimize_on_play` | `1` (minimise the launcher) |
 | Look for updates | `launcher.ini` | `[launcher] check_updates` | `1` (each time the launcher opens); `0` (only with **Check for updates**). It asks GitHub for the latest release and sends nothing about you or your PC |
 | Heroes' Vault (standalone) (advanced) | `launcher.ini` | `[launcher] show_vault` | `0` (the button is hidden) |
+
+### Graphics presets
+
+The graphics preset is a normal choice in the launcher, in the F1 Graphics page and in RecompLauncher (via
+`recomplauncher.json`); its definition lives once in the `presets` block of `launcher/settings.json`.
+`tools/build/gen_graphics_presets.py` validates it and generates the runtime table and the setup engine's fresh-install
+seed table; CI runs its `--check`.
+
+| preset | what it changes |
+|---|---|
+| Low / Medium / High / Ultra | Quality only: render quality (`performance`, `quality`, `native`, `native`), texture filtering (2x, 8x, 16x, 16x), scene scaling and the XC3 draw distances/shadow quality. They never change the output resolution, upscaler or frame generation. Ultra turns scene scaling off and raises the distances and shadow quality. |
+| Steam Deck | `1280x720` output, `handheld` mode, `16:10`, HUD fit, `console` render quality, 4x filtering, `30` fps cap, FIFO present mode, low latency off. It leaves the upscaler and frame generation alone (a fresh install starts on built-in temporal). |
+| Steam Machine | Leaves `[am] resolution` untouched, so the TV's/PC's resolution stays as it is. Docked mode, `16:9`, `quality` render quality (67%), raised XC3 distances and shadow quality, 16x filtering, automatic fps cap, FIFO, low latency off. It leaves the upscaler and frame generation alone. |
+
+Selecting a preset materializes its concrete values into `nxrt.ini` and `controls.ini`. `[xc3] graphics_preset` is
+the user's marker; the runtime also keeps `[xc3] graphics_preset_applied` internally so a marker written by
+RecompLauncher (which writes only the setting it changes) is materialized at the next start, while a concrete
+preset-owned value edited afterwards (also from RecompLauncher) is detected at the next start and kept, with the marker
+switched to `custom`. Changing any preset-owned option in the launcher or F1 menu after selecting a preset also
+switches it to `custom`; choosing `custom` itself leaves the current concrete values alone.
+
+On a fresh install (no `build.json`, `nxrt.ini` or `controls.ini`), the setup engine detects a Steam Deck
+(`SteamDeck=1` or DMI product `Jupiter`/`Galileo`) or Steam Machine (DMI product containing `Fremont`) and writes that
+preset's marker and values before the first start. Existing installs, and installs where a launcher already wrote
+settings, are never seeded over.
 
 The launcher also has a command line for scripts and tests: `Aionios.exe --data <folder> --get-settings`,
 `--set id=value` (repeatable), `--import-save <folder>`, `--list-mods` and `--mod <folder>=on|off`. `Aionios.exe --check-update` prints
@@ -192,6 +218,7 @@ python tools/ci/check_invariants.py     # repository shape, no private paths and
 python tools/ci/check_links.py          # every relative link resolves
 python tools/ci/config_table.py --check # nxrt.ini keys: documented, and every key the code reads is in the table
 python tools/ci/check_play_settings.py  # controls.ini keys: read and written, never one side only
+python tools/build/gen_graphics_presets.py --check  # preset table matches launcher/settings.json
 ```
 
 ## When the page misbehaves

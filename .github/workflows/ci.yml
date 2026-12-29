@@ -35,6 +35,7 @@ jobs:
           python3 tools/ci/config_table.py --check
           python3 tools/ci/check_play_settings.py
           python3 tools/ci/check_install_template.py
+          python3 tools/build/gen_graphics_presets.py --check
 
       - name: No personal paths
         run: |
