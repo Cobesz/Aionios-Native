@@ -72,6 +72,7 @@ int g_inside = 0;               // readers running now: fighters are updated sid
 uint8_t* g_words = nullptr;     // the words that are traded at the moment, and both versions of them
 Pad g_raw, g_ours;
 std::atomic<int64_t> g_vault_ms{INT64_MIN / 2};
+bool g_vault_art = false;  // Vault update and frame gate both run on the main thread.
 
 // The player's pad: the first entry of the list, the way the game takes itself (0x7100011880, 0x710003a0b0).
 uint8_t* player_pad() {
@@ -118,10 +119,17 @@ void leave() {
 
 template <size_t I>
 void reader(Ctx* c) {
+    const uint64_t self = c->x[0];
     if constexpr (I == kVault) g_vault_ms.store(ms(), std::memory_order_relaxed);
     enter();
     g_reader[I](c);
     leave();
+    if constexpr (I == kVault) {
+        // 0x710029dee0 returns step 13 only for an accepted Art. The Vault
+        // stores its next step at 0x710029a488. Read it after the update so
+        // the first frame back in play or in an upgrade menu is unscaled.
+        g_vault_art = rd<uint32_t>(self + 0xe4e70) == 13;
+    }
     if constexpr (I == 0) xc3_tactics_end_tick(c, current_leader());
 }
 
@@ -235,6 +243,12 @@ bool wrap(uint64_t guest, nxrt::GuestFn& orig, nxrt::GuestFn ours) {
 bool in_force() {
     const nxrt::play::LivePadConfig pad = nxrt::play::live_pad_config();
     return pad.label_abxy && pad.combat_by_position && g_from_pad.load(std::memory_order_relaxed);
+}
+
+bool vault_art_playing() {
+    // The Vault updates at 30 Hz, independently of the presentation rate.
+    // Expire the sample if the game stops updating the Vault altogether.
+    return g_vault_art && ms() - g_vault_ms.load(std::memory_order_relaxed) < 100;
 }
 
 uint32_t held() {

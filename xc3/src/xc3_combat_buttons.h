@@ -93,6 +93,7 @@ constexpr Tip kTips[] = {
 // By label in menus, by position in a fight: the setting is on, the layout is the Xbox one and the face buttons are a pad's. What names a
 // fight's button on the screen asks this too, so it always names the one that works.
 bool in_force();
+bool vault_art_playing();               // the game's main thread only
 void face_buttons_from(bool pad);       // the input poll: where a face button was pressed last, a pad or the keyboard
 uint32_t held();                        // what is down on the player's pad, in the game's own words; the game's main thread only
 void install(uint64_t main_base);

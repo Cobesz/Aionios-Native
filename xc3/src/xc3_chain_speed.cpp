@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xc3_chain_speed: the Arts of a Chain Attack sped up ([xc3] chain_attack_speed, off unless switched on).
+// xc3_chain_speed: Chain Attack and Heroes' Vault Arts ([xc3] chain_attack_speed, off unless switched on).
 //
 // Every Art picked in a Chain Attack plays about six seconds of animation, and the finisher ten, before the next choice (GitHub issue
 // #46). The game has no way past them. Nothing is cut here: the whole game runs faster while such an animation plays, so hits, damage,
@@ -68,7 +68,7 @@ int wanted() {
         setting = s == "2x" ? 2 : s == "4x" ? 4 : s == "skip" ? kSkip : 1;
     }
     if (setting == 1) return 1;
-    if (!plays(chain_state())) return 1;
+    if (!plays(chain_state()) && !xc3::combat_buttons::vault_art_playing()) return 1;
     return setting == kSkip || (xc3::combat_buttons::held() & xc3::combat_buttons::kX) ? setting : 1;
 }
 }  // namespace
@@ -104,7 +104,8 @@ bool xc3_chain_speed_stretch(float spent) {
     static bool said = false;
     if (!said) {
         said = true;
-        NXLOG_I("xc3", "chain attack: Arts at %dx speed%s", g_speed, g_rush ? ", some frames are not shown" : "");
+        NXLOG_I("xc3", "%s: Arts at %dx speed%s", xc3::combat_buttons::vault_art_playing() ? "Heroes' Vault" : "chain attack",
+                g_speed, g_rush ? ", some frames are not shown" : "");
     }
     if (!g_rate) g_rate = rate;
     rate = std::max(31u, static_cast<uint32_t>(1.0f / want + 0.5f));
