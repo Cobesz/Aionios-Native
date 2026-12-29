@@ -437,9 +437,13 @@ void flush_batch() {
         // ONCE, not once per frame. A lost device makes every submit fail identically, and the retail log of one
         // session with a lost device held 21,872 copies of this line over 556 seconds - which buries the frames that
         // came BEFORE the loss, the ones that would say why it happened.
-        static std::atomic<bool> told{false};
-        if (!told.exchange(true)) {
-            NXLOG_E(kTag, "vkQueueSubmit2 failed (%d): the device is lost or out of memory", static_cast<int>(r));
+        // A transient allocation error must not suppress a later device loss.
+        static std::atomic<bool> reported_loss{false}, reported_other{false};
+        const bool lost = r == VK_ERROR_DEVICE_LOST;
+        const bool first = !(lost ? reported_loss : reported_other).exchange(true);
+        if (first)
+            NXLOG_E(kTag, "vkQueueSubmit2 failed (%d): %s", static_cast<int>(r), gfx::vk_result_text(r));
+        if (first && lost) {
             if (const std::string why = device_fault_text(g->dev); !why.empty())
                 NXLOG_E(kTag, "device fault: %s", why.c_str());
             NXLOG_E(kTag, "the GPU timeline can no longer be signalled: the device is gone. Restart the game.");
