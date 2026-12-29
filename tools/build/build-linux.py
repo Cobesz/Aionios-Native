@@ -281,8 +281,15 @@ def main(argv=None):
     for p in sorted((REPO / "xc3" / "sites").glob("sites-*.txt")):
         shutil.copy2(p, eng / "sites" / p.name)
     copy_tree(include, eng / "include", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    copy_tree(REPO / "third_party" / "fsr4up-vk", eng / "fsr4up-vk",
+              ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"))
     (eng / "xc3ns2").mkdir()
     shutil.copy2(REPO / "xc3" / "recomp" / "xc3ns2" / "config.py", eng / "xc3ns2" / "config.py")
+    # Linux builds AMD FSR 4 frame generation on the player's PC from AMD's DLL; the engine reads fsr4fg-vk beside itself.
+    fsr4fg = REPO / "third_party" / "fsr4fg-vk"
+    if not (fsr4fg / "src" / "fsr4fg.cpp").is_file():
+        raise SystemExit("missing third_party/fsr4fg-vk source")
+    copy_tree(fsr4fg, eng / "fsr4fg-vk", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     # ---- runtime ---------------------------------------------------------------------------------------------------
     rt = root / "runtime"

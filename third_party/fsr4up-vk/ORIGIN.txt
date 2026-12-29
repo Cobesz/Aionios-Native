@@ -1,0 +1,7 @@
+Vendored source: https://github.com/auz466/fsr4up-vk at commit
+bef010431d775de1d07e1145d387798ecf84c47b (MIT), with the unmodified upstream README.md,
+LICENSE, THIRD_PARTY_NOTICES.md, src/fsr4up.cpp, src/assets.S, tools/setup.py, tools/carve.py,
+tools/reflect.py, data/model.json and third_party/amd-fidelityfx-api/. The tests, harness and
+the remaining asset-generation scripts are not needed at runtime and are left out. The
+third_party/vulkan-headers/ subset is from Khronos Vulkan-Headers 1.4.363 (Apache-2.0 OR MIT,
+see LICENSE.md there) so the library can be built without a Vulkan SDK.

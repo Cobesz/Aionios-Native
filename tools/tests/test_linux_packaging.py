@@ -57,6 +57,12 @@ class RecompLauncherManifestTests(unittest.TestCase):
         app_run = (ROOT / "tools" / "build" / "linux" / "AppRun").read_text(encoding="utf-8")
         self.assertIn("fsr", app_run)
 
+    def test_linux_package_ships_the_fsr4_framegen_source(self):
+        src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
+        self.assertIn('"fsr4fg-vk"', src)
+        self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "src" / "fsr4fg.cpp").is_file())
+        self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "data" / "model.json").is_file())
+
 
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_linux_ci_checks_for_a_real_clang_candidate(self):
@@ -72,6 +78,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
             self.assertIn('= "3.22.1"', wf, name)
             self.assertIn("libxtst-dev", wf, name)
+            self.assertNotIn("glslang-tools", wf, name)
+
+    def test_linux_package_ships_the_fsr4_source(self):
+        src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
+        self.assertIn('"fsr4up-vk"', src)
+        self.assertTrue((ROOT / "third_party" / "fsr4up-vk" / "src" / "fsr4up.cpp").is_file())
+        self.assertTrue((ROOT / "third_party" / "fsr4up-vk" / "data" / "model.json").is_file())
 
     def test_release_workflow_uploads_artifacts_only(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")

@@ -50,6 +50,7 @@
 #include "extras/hdr_nvn.h"
 #include "extras/fsr1_spatial.h"
 #include "extras/spatial_upscaler.h"
+#include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nvn_pipeline.h"
 #include "nvn_counter_scan.h"
@@ -5763,7 +5764,7 @@ bool begin_draw(int mode, bool indexed, int index_type, VkPrimitiveTopology* top
             if (first_time_key("split-unaligned")) NXLOG_I(kTag, "split_unaligned_attributes: vertex data on 2-byte boundaries, read as 16-bit halves (first with vs %s)", vs->hash.c_str());
         }
     }
-    if (extras::temporal_wanted()) temporal_gbuffer_note();
+    if (extras::temporal_wanted() || extras::framegen_requested()) temporal_gbuffer_note();
     if (S.ncolor >= 4 && S.depth_tex && S.depth_tex->b.width >= 320 && S.ds.depth_test && S.ds.depth_write) {
         if (g_scene_depth.get() != S.depth_tex.get()) g_scene_depth = S.depth_tex;   // not a reference count per draw
         const bool neg1 = (S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W);

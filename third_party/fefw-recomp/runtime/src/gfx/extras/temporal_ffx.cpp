@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// AMD FSR 3.1 and FSR 4 through the FidelityFX API (temporal.h). The Vulkan DLLs are loaded at run time: the FSR SDK v2.4.0 pair
+// AMD FSR 3.1 and FSR 4 through the FidelityFX API (temporal.h). On Windows the Vulkan DLLs are loaded at run time: the FSR SDK v2.4.0 pair
 // amd_fidelityfx_loader_vk.dll + amd_fidelityfx_upscaler_vk.dll (MIT, signed), or the v1.1.4 amd_fidelityfx_vk.dll; [upscale] fsr_dll names
 // one explicitly, otherwise upscalers\fsr3\ (where the launcher's download puts them) or the executable's folder is searched. One upscaler DLL
 // holds both: [dlss] upscaler = fsr3 asks it for 3.1, fsr4 for 4.x, which it offers on the Radeon cards AMD supports only; elsewhere fsr4 runs as 3.1.
+// On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v2.4.0 sources (MIT, cmake/ffx_framegen.cmake), because AMD publishes only
+// Windows Vulkan DLLs; FSR 4.1.2 uses a Linux amd_fidelityfx_upscaler_vk.so built from AMD's SDK v2.4.0 DLL (third_party/fsr4up-vk,
+// tools/setup/xc3_setup.py fsr), looked up in the same places with the .so extension. If it is missing or the card cannot run it, FSR 3.1 runs.
 #include <windows.h>
 
 #include <atomic>
@@ -73,9 +76,16 @@ std::wstring find_dll() {
     const std::string cfg = settings().upscale.fsr_dll;
     if (!cfg.empty()) return exists(widen(cfg)) ? widen(cfg) : std::wstring();
     const std::wstring exe = exe_dir();
+#ifdef _WIN32
     for (const std::wstring& dir : {exe + L"upscalers\\fsr3\\", exe})
         for (const wchar_t* n : {L"amd_fidelityfx_loader_vk.dll", L"amd_fidelityfx_upscaler_vk.dll", L"amd_fidelityfx_vk.dll"})
             if (exists(dir + n)) return dir + n;
+#else
+    // Linux: the native FSR 4 provider built from AMD's SDK v2.4.0 DLL (fsr4up-vk); FSR 3.1 is linked in.
+    for (const std::wstring& dir : {exe + L"upscalers/fsr3/", exe})
+        for (const wchar_t* n : {L"amd_fidelityfx_upscaler_vk.so"})
+            if (exists(dir + n)) return dir + n;
+#endif
     return {};
 }
 
@@ -353,16 +363,37 @@ PFN_vkVoidFunction fx_device_proc(VkDevice dev, const char* name) {
 
 class Ffx final : public TemporalBackend {
 public:
+    enum class Source { Dll, LinkedFsr3, SoFsr4 };
+    explicit Ffx(Source source = Source::Dll) : source_(source) {}
     const char* name() const override { return version_.empty() ? "FSR 3" : version_.c_str(); }
 
     bool load(gfx::Device& dev) {
         dev_ = &dev;
         FfxMemory::get().set_up(dev.physical(), dev.features().memory_priority);
+        if (source_ == Source::LinkedFsr3) {
+#if defined(NXRT_HAVE_FFX_SDK) && !defined(_WIN32)
+            create_ = &ffxCreateContext;
+            destroy_ = &ffxDestroyContext;
+            query_ = &ffxQuery;
+            dispatch_ = &ffxDispatch;
+            NXLOG_I(kTag, "FidelityFX API built in (FidelityFX SDK v2.4.0 sources, Vulkan backend)");
+            return true;
+#else
+            NXLOG_W(kTag, "the linked FidelityFX SDK is not part of this build");
+            return false;
+#endif
+        }
         const std::wstring path = find_dll();
         if (path.empty()) {
+#ifdef _WIN32
             NXLOG_W(kTag, "no FidelityFX DLL: put amd_fidelityfx_loader_vk.dll (39 KB) and amd_fidelityfx_upscaler_vk.dll (36 MB) from the "
                           "FidelityFX SDK v2.4.0 signedbin in upscalers\\fsr3 next to the executable, or name the DLL in [upscale] fsr_dll; "
                           "the upscaler alone is enough if that is the only file you have");
+#else
+            NXLOG_W(kTag, "no FSR 4 FidelityFX library: put amd_fidelityfx_upscaler_vk.so (built from AMD's FidelityFX SDK v2.4.0 "
+                          "amd_fidelityfx_upscaler_vk.dll) in upscalers/fsr3 next to the executable, or name it in [upscale] fsr_dll; "
+                          "FSR 3.1 is used instead");
+#endif
             return false;
         }
         mod_ = LoadLibraryW(path.c_str());
@@ -381,12 +412,12 @@ public:
         query_ = reinterpret_cast<PfnFfxQuery>(GetProcAddress(mod_, "ffxQuery"));
         dispatch_ = reinterpret_cast<PfnFfxDispatch>(GetProcAddress(mod_, "ffxDispatch"));
         if (!create_ || !destroy_ || !query_ || !dispatch_) {
-            NXLOG_E(kTag, "the DLL does not export the FidelityFX API");
+            NXLOG_E(kTag, "the FidelityFX module does not export the FidelityFX API");
             return false;
         }
         char n[MAX_PATH];
         WideCharToMultiByte(CP_UTF8, 0, path.c_str(), -1, n, sizeof n, nullptr, nullptr);
-        NXLOG_I(kTag, "FidelityFX API loaded from %s", n);
+        NXLOG_I(kTag, "FidelityFX API%s loaded from %s", source_ == Source::SoFsr4 ? " (FSR 4)" : "", n);
         return true;
     }
 
@@ -407,6 +438,10 @@ public:
         // fsr_follow_size does the same here. Always enable per-size isolation for FSR 4.x to protect amdvlk.
         // A card the DLL offers no FSR 4 for runs 3.1 instead, which takes every size in one context.
         const std::string want_v = effective_want_version();
+        if (f.motion_vectors_jittered != mv_jittered_) {
+            mv_jittered_ = f.motion_vectors_jittered;
+            reset_contexts();
+        }
         bool follow_size = nxrt::config_get_bool("upscale", "fsr_follow_size", false) || (!want_v.empty() && want_v[0] == '4' && offered('4')) ||
                            version_.rfind("FSR 4", 0) == 0;
         if (follow_size != follow_size_active_ || f.depth_inverted != depth_inverted_) {   // a context is made for one direction of the depth
@@ -443,9 +478,9 @@ public:
         ffxDispatchDescUpscale d = {};
         d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
         d.commandList = reinterpret_cast<void*>(cb);
-        d.color = resource(f.color, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
-        d.depth = resource(f.depth, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
-        d.motionVectors = resource(f.motion, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
+        d.color = resource(f.color, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
+        d.depth = resource(f.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
+        d.motionVectors = resource(f.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
         d.output = resource(f.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
         d.jitterOffset = {f.jitter_px[0], f.jitter_px[1]};
         d.motionVectorScale = {f.mv_scale[0], f.mv_scale[1]};
@@ -476,9 +511,13 @@ public:
         nxrt::gfx::cmd_thread_sync();   // FSR records into the command buffer itself
         const ffxReturnCode_t r = dispatch_(active_ ? active_ : &ctx_, &d.header);
         if (r != FFX_API_RETURN_OK) {
-            NXLOG_E(kTag, "ffxDispatch failed (%u): FSR 3 off", r);
+            NXLOG_E(kTag, "ffxDispatch failed (%u): FSR off", r);
             failed_ = true;
             return false;
+        }
+        if (!logged_dispatch_) {
+            logged_dispatch_ = true;
+            NXLOG_I(kTag, "first frame upscaled by %s (%ux%u -> %ux%u)", name(), f.render.width, f.render.height, f.out.width, f.out.height);
         }
         return true;
     }
@@ -517,7 +556,7 @@ private:
             if (!list.empty()) list += ", ";
             list += versions_.back().name;
         }
-        NXLOG_I(kTag, "versions this DLL offers for this card: %s", list.c_str());
+        NXLOG_I(kTag, "upscaler versions offered for this card: %s", list.c_str());
         return versions_;
     }
     bool offered(char major) {
@@ -591,6 +630,7 @@ private:
         if (fl.hdr) create_flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
         if (fl.auto_exposure) create_flags |= FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
         if (fl.non_linear) create_flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+        if (mv_jittered_) create_flags |= FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION;
         cd.flags = create_flags;
         NXLOG_I(kTag, "create flags: hdr %d, auto exposure %d, non linear %d (0x%x)", fl.hdr ? 1 : 0, fl.auto_exposure ? 1 : 0,
                 fl.non_linear ? 1 : 0, static_cast<unsigned>(create_flags));
@@ -614,7 +654,7 @@ private:
             r = create_(&ctx_, &cd.header, nullptr);
         }
         if (r != FFX_API_RETURN_OK) {
-            NXLOG_E(kTag, "ffxCreateContext (upscale %ux%u -> %ux%u) failed (%u): FSR 3 off", render.width, render.height, out.width, out.height, r);
+            NXLOG_E(kTag, "ffxCreateContext (upscale %ux%u -> %ux%u) failed (%u): FSR off", render.width, render.height, out.width, out.height, r);
             ctx_ = nullptr;
             return false;
         }
@@ -622,6 +662,7 @@ private:
         if (!memory.accept_context(ctx_, before, destroy_)) return false;
         max_render_ = render;
         max_out_ = out;
+        logged_dispatch_ = false;
         ffxQueryGetProviderVersion pv = {};
         pv.header.type = FFX_API_QUERY_DESC_TYPE_GET_PROVIDER_VERSION;
         if (query_(&ctx_, &pv.header) == FFX_API_RETURN_OK && pv.versionName) version_ = std::string("FSR ") + pv.versionName;
@@ -720,12 +761,15 @@ private:
     uint32_t seen_gen_ = 0;
     bool follow_size_active_ = false;
     bool depth_inverted_ = true;   // what the contexts were made for
+    bool mv_jittered_ = false;     // the vectors include the jitter difference: cancel it in FSR
 
     ffxContext ctx_ = nullptr;
     VkExtent2D max_render_ = {}, max_out_ = {};
     std::string version_;
     bool non_linear_ = false;   // HANDOVER 95.9: set from work\fsr_flags.txt when the context is made
     bool failed_ = false;
+    bool logged_dispatch_ = false;
+    Source source_ = Source::Dll;
 
 public:
     std::function<void()> take_idle_context() {
@@ -740,6 +784,74 @@ public:
         return [ctx, destroy = destroy_]() mutable { destroy(&ctx, nullptr); };
     }
 };
+
+#ifndef _WIN32
+// Linux: FSR 3.1 is the linked FidelityFX SDK; FSR 4 is the optional fsr4up-vk .so built from AMD's SDK v2.4.0 DLL.
+// The router picks FSR 4 when asked for 4.x and the .so can run on this card, and falls back to linked FSR 3.1
+// (unsupported card, missing .so, or a failed context).
+class FfxRouter final : public TemporalBackend {
+public:
+    bool init(gfx::Device& dev) {
+        dev_ = &dev;
+        fsr3_ = new Ffx(Ffx::Source::LinkedFsr3);
+        if (!fsr3_->load(dev)) {
+            delete fsr3_;
+            fsr3_ = nullptr;
+        }
+        return fsr3_ != nullptr;
+    }
+    const char* name() const override { return active_ ? active_->name() : "FSR 3"; }
+    bool evaluate(VkCommandBuffer cb, const TemporalFrame& f) override {
+        const std::string want = effective_want_version();
+        const bool want4 = !want.empty() && want[0] == '4';
+        if (want4) {
+            if (!fsr4_tried_) {
+                fsr4_tried_ = true;
+                fsr4_ = new Ffx(Ffx::Source::SoFsr4);
+                if (!fsr4_->load(*dev_)) {
+                    delete fsr4_;
+                    fsr4_ = nullptr;
+                }
+            }
+            if (fsr4_ && fsr4_->evaluate(cb, f)) {
+                active_ = fsr4_;
+                return true;
+            }
+        }
+        if (fsr3_) {
+            active_ = fsr3_;
+            return fsr3_->evaluate(cb, f);
+        }
+        if (fsr4_) {
+            active_ = fsr4_;
+            return fsr4_->evaluate(cb, f);
+        }
+        return false;
+    }
+    std::function<void()> take_idle_context() {
+        if (active_) {
+            if (auto task = active_->take_idle_context()) return task;
+        }
+        for (Ffx* f : {fsr4_, fsr3_}) {
+            if (f && f != active_) {
+                if (auto task = f->take_idle_context()) return task;
+            }
+        }
+        return {};
+    }
+    ~FfxRouter() override {
+        delete fsr3_;
+        delete fsr4_;
+    }
+
+private:
+    gfx::Device* dev_ = nullptr;
+    Ffx* fsr3_ = nullptr;
+    Ffx* fsr4_ = nullptr;
+    Ffx* active_ = nullptr;
+    bool fsr4_tried_ = false;
+};
+#endif
 
 }  // namespace
 
@@ -765,14 +877,25 @@ std::string temporal_ffx_active_version() {
     return g_active_version;
 }
 
-bool temporal_ffx_available() { return !find_dll().empty(); }
+bool temporal_ffx_available() {
+#if !defined(_WIN32) && defined(NXRT_HAVE_FFX_SDK)
+    return true;
+#else
+    return !find_dll().empty();
+#endif
+}
 
 std::function<void()> take_idle_ffx_context() {
+#ifdef _WIN32
     auto* f = static_cast<Ffx*>(temporal_ffx(nullptr));
+#else
+    auto* f = static_cast<FfxRouter*>(temporal_ffx(nullptr));
+#endif
     return f ? f->take_idle_context() : std::function<void()>{};
 }
 
 TemporalBackend* temporal_ffx(void* gfx_device) {
+#ifdef _WIN32
     static Ffx* inst = nullptr;
     static bool tried = false;
     if (!tried && gfx_device) {
@@ -782,6 +905,17 @@ TemporalBackend* temporal_ffx(void* gfx_device) {
         else delete f;
     }
     return inst;
+#else
+    static FfxRouter* inst = nullptr;
+    static bool tried = false;
+    if (!tried && gfx_device) {
+        tried = true;
+        auto* f = new FfxRouter();
+        if (f->init(*static_cast<gfx::Device*>(gfx_device))) inst = f;
+        else delete f;
+    }
+    return inst;
+#endif
 }
 
 }  // namespace nxrt::extras

@@ -1373,14 +1373,18 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                             "media", "hwdec", "off", modes, zh, en, 2);
         }
         {   // [dlss] frame_gen in nxrt.ini, the launcher's Frame generation
-            static constexpr const char* kFg[] = {"0", "1", "dynamic"};
-            static constexpr const char* kFgZh[] = {"关闭", "开启 (RTX 40 及更新)", "需要时 (RTX 40 及更新)"};
-            static constexpr const char* kFgEn[] = {"Off", "On (RTX 40 and newer)", "When needed (RTX 40 and newer)"};
+            static constexpr const char* kFg[] = {"0", "1", "dynamic", "fsr3", "fsr4"};
+            static constexpr const char* kFgZh[] = {"关闭", "开启 (RTX 40 及更新)", "需要时 (RTX 40 及更新)", "AMD FSR 3 帧生成", "AMD FSR 4 帧生成 (Radeon RX 9000)"};
+            static constexpr const char* kFgEn[] = {"Off", "On (RTX 40 and newer)", "When needed (RTX 40 and newer)", "AMD FSR 3 Frame Generation", "AMD FSR 4 Frame Generation (Radeon RX 9000)"};
             card_ini_choice(p, "frame_gen", "帧生成", "Frame generation",
-                            "DLSS 帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。需要 RTX 40 系或更新的显卡；所需文件由启动器从 NVIDIA 下载。重启后生效。",
-                            "DLSS Frame Generation shows an extra frame between the game's own, so 60 fps is displayed as 120. Needs an RTX 40 "
-                            "card or newer; the launcher downloads the files it needs from NVIDIA. Takes effect after a restart.",
-                            "dlss", "frame_gen", "0", kFg, kFgZh, kFgEn, 3);
+                            "帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 Windows 与 RTX 40 系或更新的显卡；"
+                            "AMD FSR 3 在 Windows 与 Linux 上可用；AMD FSR 4 需要 Radeon RX 9000 系显卡，其他显卡使用 FSR 3。"
+                            "所需文件由启动器或首次运行时准备。请关闭垂直同步与低延迟。重启后生效。",
+                            "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS needs Windows "
+                            "and an RTX 40 or newer card; AMD FSR 3 works on Windows and Linux; AMD FSR 4 needs a Radeon RX 9000 card, and uses "
+                            "FSR 3 elsewhere. The launcher or first use prepares the files. Keep vsync and low latency off. "
+                            "Takes effect after a restart.",
+                            "dlss", "frame_gen", "0", kFg, kFgZh, kFgEn, 5);
         }
         // FSR's own sharpening ([dlss] sharpness, the launcher's FSR sharpness); the built-in upscaler and DLSS have none
         if (is_fsr && card_slider_f("dlss_sharp", "FSR 锐化", "FSR sharpness",

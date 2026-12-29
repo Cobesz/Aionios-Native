@@ -621,6 +621,7 @@ struct Renderer::Impl {
     }
 
     void destroy_all() {
+        extras::framegen_swapchain_reset();   // stop the FFX presenter thread before waiting on the device queues
         dev->wait_idle();
         probe_stop_join();
         for (auto& s : slots) {
@@ -635,7 +636,6 @@ struct Renderer::Impl {
         }
         slots.clear();
         destroy_targets();
-        extras::framegen_swapchain_reset();
         if (swapchain) { vkDestroySwapchainKHR(vk(), swapchain, nullptr); vk_gauge_swapchains().sub(1); }
         swapchain = VK_NULL_HANDLE;
     }
@@ -972,7 +972,11 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
                 pi.pNext = &pid;
             }
             VkResult pr;
-            {
+            if (extras::framegen_swapchain_owned()) {
+                // The FidelityFX replacement swapchain submits through the queue lock itself and may wait for its presenter
+                // thread; holding the lock across its present would deadlock.
+                pr = s.dev->device_lost() ? VK_ERROR_DEVICE_LOST : vkQueuePresentKHR(s.dev->queue(), &pi);
+            } else {
                 // Present shares the queue with uploads and device-idle waits.
                 // Keep diagnostics outside the lock, as for vkQueueSubmit2.
                 std::lock_guard<std::mutex> lk(s.dev->queue_mutex());

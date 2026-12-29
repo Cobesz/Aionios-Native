@@ -936,6 +936,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     VkPhysicalDeviceShaderFloat8FeaturesEXT af8 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_FLOAT8_FEATURES_EXT};
     const bool x_f8 = props_.vendorID == 0x1002 && has_dext(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME) && has_dext(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME) &&
                       add_ext(VK_KHR_COOPERATIVE_MATRIX_EXTENSION_NAME, &acm) && add_ext(VK_EXT_SHADER_FLOAT8_EXTENSION_NAME, &af8);
+    // FSR 4 frame generation's ML network uses 64-bit image atomics (fsr4fg-vk / AMD's FSR 4 provider).
+    VkPhysicalDeviceShaderImageAtomicInt64FeaturesEXT fi64 = {VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_IMAGE_ATOMIC_INT64_FEATURES_EXT};
+    const bool x_i64 = add_ext(VK_EXT_SHADER_IMAGE_ATOMIC_INT64_EXTENSION_NAME, &fi64);
     VkPhysicalDeviceShaderEarlyAndLateFragmentTestsFeaturesAMD aeal = {
         VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SHADER_EARLY_AND_LATE_FRAGMENT_TESTS_FEATURES_AMD};
     const bool x_eal = add_ext(VK_AMD_SHADER_EARLY_AND_LATE_FRAGMENT_TESTS_EXTENSION_NAME, &aeal);
@@ -1005,6 +1008,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     acm.cooperativeMatrixRobustBufferAccess = VK_FALSE;
     if (x_f8)
         NXLOG_I(kTag, "8-bit floats in cooperative matrices, for FSR 4: %d, %d", acm.cooperativeMatrix, af8.shaderFloat8 && af8.shaderFloat8CooperativeMatrix);
+    if (x_i64)
+        NXLOG_I(kTag, "64-bit image atomics, for FSR 4 frame generation: %d", fi64.shaderImageInt64Atomics);
     avail.features.robustBufferAccess = robust_all ? VK_TRUE : VK_FALSE;
     all2.robustImageAccess2 = all2.nullDescriptor = VK_FALSE;        // buffers only
     // XC3's stream-out geometry shaders emit points without writing PointSize. On pre-maintenance5
@@ -1127,23 +1132,50 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         features_.full_screen_exclusive = true;
     }
 #endif
-    // [dlss] frame_gen = fsr3: the FSR 3 swapchain presents and acquires on queues of its own (extras/framegen_ffx.h)
-    uint32_t fg_queues = 0;
-    if (!headless) {
+    // [dlss] frame_gen = fsr3/fsr4: the FidelityFX swapchain presents and acquires on queues of its own (framegen_ffx.h).
+    // Prefer spare queues in the graphics family; when it has only one queue (RADV, some AMD Windows drivers), use a
+    // second queue family with three queues and present support (typically the compute/transfer family).
+    uint32_t fg_queues = 0, fg_family = queue_family_, fg_first = 0;
+    const float prio[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    VkDeviceQueueCreateInfo qcis[2] = {};
+    qcis[0].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+    qcis[0].queueFamilyIndex = queue_family_;
+    qcis[0].queueCount = 1;
+    qcis[0].pQueuePriorities = prio;
+    uint32_t qci_count = 1;
+    if (!headless && extras::ffx_fg_extra_queues(1)) {
         uint32_t nfam = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
         std::vector<VkQueueFamilyProperties> fams(nfam);
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, fams.data());
-        if (queue_family_ < nfam) fg_queues = extras::ffx_fg_extra_queues(fams[queue_family_].queueCount);
+        if (queue_family_ < nfam && fams[queue_family_].queueCount >= 4) {
+            fg_queues = 3;
+            fg_family = queue_family_;
+            fg_first = 1;
+            qcis[0].queueCount = 4;
+        } else {
+            for (uint32_t i = 0; i < nfam; ++i) {
+                if (i == queue_family_ || fams[i].queueCount < 3) continue;
+                if (!(fams[i].queueFlags & (VK_QUEUE_COMPUTE_BIT | VK_QUEUE_GRAPHICS_BIT))) continue;
+                VkBool32 present = VK_FALSE;
+                if (vkGetPhysicalDeviceSurfaceSupportKHR(physical_, i, surface_, &present) != VK_SUCCESS || !present) continue;
+                fg_queues = 3;
+                fg_family = i;
+                fg_first = 0;
+                qcis[1].sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
+                qcis[1].queueFamilyIndex = i;
+                qcis[1].queueCount = 3;
+                qcis[1].pQueuePriorities = prio;
+                qci_count = 2;
+                break;
+            }
+            if (!fg_queues)
+                NXLOG_W(kTag, "FSR frame generation needs 3 spare queues in the graphics family or a second present-capable family: none; frame generation off");
+        }
     }
-    const float prio[4] = {1.0f, 1.0f, 1.0f, 1.0f};
-    VkDeviceQueueCreateInfo qci = {VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
-    qci.queueFamilyIndex = queue_family_;
-    qci.queueCount = 1 + fg_queues;
-    qci.pQueuePriorities = prio;
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &en};
-    dci.queueCreateInfoCount = 1;
-    dci.pQueueCreateInfos = &qci;
+    dci.queueCreateInfoCount = qci_count;
+    dci.pQueueCreateInfos = qcis;
     dci.enabledExtensionCount = static_cast<uint32_t>(dev_exts.size());
     dci.ppEnabledExtensionNames = dev_exts.data();
     VkDeviceDiagnosticsConfigCreateInfoNV recorder_info = {VK_STRUCTURE_TYPE_DEVICE_DIAGNOSTICS_CONFIG_CREATE_INFO_NV};
@@ -1168,7 +1200,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     count_view_destroys();
     cmd_thread_install();
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
-    if (fg_queues) extras::ffx_fg_install(*this, fg_queues);
+    if (fg_queues) extras::ffx_fg_install(*this, fg_queues, fg_family, fg_first);
 
     uint32_t nq = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nq, nullptr);

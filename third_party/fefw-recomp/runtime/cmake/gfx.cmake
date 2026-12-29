@@ -54,18 +54,27 @@ list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_a2b_off[.]cpp$")    # the transc
 # HD Rumble: RenHDrum's recomp bridge (third_party/renhdrum, MIT OR Apache-2.0), compiled in; it loads renhdrum.dll from next to the
 # executable at run time and does nothing without it. RH_HOST_SDL_SYMBOLS: SDL is static here, src/gfx/hd_rumble.cpp names its functions.
 if(WIN32)
+    # Windows keeps framegen.cpp (DLSS-G + FSR through the signed AMD DLL); framegen_linux.cpp is the Linux implementation.
+    list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/framegen_linux[.]cpp$")
     list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c")
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c" PROPERTIES
         COMPILE_DEFINITIONS "RH_HOST_SDL_SYMBOLS=1" COMPILE_OPTIONS "-w")
 else()
     # Linux: the Windows-only vendors (RenHDrum, Streamline/DLSS, Media Foundation display queries) are replaced by the
-    # stubs in platform/linux/gfx_stubs_linux.cpp; the FSR/TAAU/NIS upscalers and the Vulkan replay layer are portable.
+    # stubs in platform/linux/gfx_stubs_linux.cpp; the FSR/TAAU/NIS upscalers, FSR frame generation and the Vulkan replay
+    # layer are portable. framegen.cpp + framegen_ffx.cpp handle FSR 3/4 on both platforms; DLSS stays Windows-only.
     list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/(win_display|temporal_dlss|framegen)[.]cpp$")
     list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/hd_rumble[.]cpp$")
     list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/gfx_stubs_linux.cpp"
          "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/audio_sink_linux.cpp")
+    # FSR 3.1 upscaling and FSR 3 frame generation are built into the Linux runtime from the SDK v2.4.0 sources.
+    include("${CMAKE_CURRENT_LIST_DIR}/ffx_framegen.cmake")
 endif()
 add_library(nxrt_gfx STATIC ${NXRT_GFX_SOURCES})
+if(TARGET nxrt_ffx_framegen)
+    target_link_libraries(nxrt_gfx PRIVATE nxrt_ffx_framegen)
+    target_compile_definitions(nxrt_gfx PRIVATE NXRT_HAVE_FFX_SDK=1)
+endif()
 target_include_directories(nxrt_gfx PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum")
 # The About page of the F1 menu shows the commit this build was made from (read when CMake configures; absent without git).
 find_package(Git QUIET)

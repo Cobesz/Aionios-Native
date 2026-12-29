@@ -249,13 +249,38 @@ Files: `third_party/ffx_fsr1/` (`fsr1/ffx_fsr1.h`, `ffx_core*.h`, `ffx_common_ty
 
 Files: `third_party/nvidia_nis/` (`NIS_Scaler.h`, `NIS_Config.h`, unmodified). Copyright (c) 2022 NVIDIA CORPORATION & AFFILIATES. Licence text: `third_party/nvidia_nis/LICENSE.txt`. Source: https://github.com/NVIDIAGameWorks/NVIDIAImageScaling, tag v1.0.3. Used by `src/gfx/extras/nis_spatial.cpp` (the constant setup, `NVScalerUpdateConfig`) and by the compute shader in `src/gfx/extras/nis_shaders.inc`, generated from these headers by `scripts/gen_nis_shaders.py`.
 
+## AMD FidelityFX SDK v2.4.0 upscaling and frame generation (MIT)
+
+Files: `third_party/amd_ffx_framegen_sdk/` (`Kits/FidelityFX/` subset: FidelityFX API, `backend/vk`,
+`framegeneration/fsr3` with its shader sources/headers, `upscalers/fsr3` with the FSR 3.1 upscaler sources/headers,
+shaders and provider, and `upscalers/include`; `generated/fg_blob_*.cpp` and `generated/upscaler_blob_*.cpp`
+compiled from AMD's HLSL; Linux compatibility headers and a miniz copy in `linux/`). The Linux provider list and
+compatibility headers follow Dittobyte/Recompia's MIT-licensed Linux FidelityFX build; `ffx_provider_fsr3upscale.cpp`
+uses `ull` instead of the MSVC `ui64` literal suffix, and the upscaler context size macro is raised for 4-byte
+`wchar_t` platforms. Copyright (C) Advanced Micro Devices, Inc. Licence text:
+`third_party/amd_ffx_framegen_sdk/LICENSE-AMD-FX-SDK.md` (the MIT section covering the SDK sources; miniz is MIT).
+Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v2.4.0. Built into the Linux runtime by
+`cmake/ffx_framegen.cmake` as one `nxrt_ffx_framegen` static library with one FidelityFX API and the FSR 3.1 upscaler,
+the FSR 3 frame-generation effect, the 3.1.7 replacement swapchain and the 3.x configure router. Used by
+`src/gfx/extras/temporal_ffx.cpp` (FSR 3.1 upscaling) and `src/gfx/extras/framegen_ffx.cpp` (FSR 3 frame generation and
+the FSR 4 router). On Windows the same functionality is loaded from AMD's DLLs at run time.
+
+## fsr4fg-vk (MIT)
+
+`third_party/fsr4fg-vk` (repository root) is a native Linux Vulkan implementation of AMD FSR Frame Generation 4.0.2 by
+Austin (MIT, see its `LICENSE`, `THIRD_PARTY_NOTICES.md` and `ORIGIN.txt`; it includes AMD FidelityFX API headers under
+MIT and trimmed Khronos Vulkan/SPIR-V headers under Apache-2.0 OR MIT). No AMD binary or weights are checked in: the setup
+builds `amd_fidelityfx_framegeneration_vk.so` on the player's PC from the player's downloaded AMD DLL. `framegen_ffx.cpp`
+loads that `.so` at run time on Linux for `[dlss] frame_gen = fsr4`; FSR 4 frame generation falls back to FSR 3 when the
+GPU or driver does not offer it.
+
 ## AMD FidelityFX SDK v2.4.0, FidelityFX API headers (MIT)
 
 Files: `third_party/amd_ffx_api/` (`api/include/ffx_api.h`, `ffx_api_types.h`, `ffx_api_loader.h`, `vk/ffx_api_vk.h`, `upscalers/include/ffx_upscale.h`, unmodified). Copyright (c) Advanced Micro Devices, Inc. Licence text: `third_party/amd_ffx_api/LICENSE.txt`. Source: https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK, release v2.4.0. Used by `src/gfx/extras/temporal_ffx.cpp`.
 
 ## AMD FidelityFX FSR 3.1 / FSR 4 runtime (not bundled)
 
-`amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` (AMD-signed, from `Kits/FidelityFX/signedbin/` in FidelityFX SDK v2.4.0, https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0) are under the MIT licence: the SDK's `Kits/FidelityFX/docs/license.md` has a binary licence for files it does not name and lists these two by name under MIT. So is `amd_fidelityfx_vk.dll` (from `PrebuiltSignedDLL/` in FidelityFX SDK v1.1.4, https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.4; `LICENSE.txt`), which a player can add by hand. None of these prebuilt DLLs are contained in this repository or redistributed in release packages. The game loads them at run time only (`LoadLibrary`) if present in `upscalers/fsr3/`, beside the executable, or configured via `[upscale] fsr_dll`. When the player chooses AMD FSR, the setup downloads the two v2.4.0 files from AMD's repository onto the player's machine, checks their SHA-256 and saves AMD's licence file beside them. Copyright (C) Advanced Micro Devices, Inc.
+`amd_fidelityfx_loader_vk.dll`, `amd_fidelityfx_upscaler_vk.dll` and `amd_fidelityfx_framegeneration_vk.dll` (AMD-signed, from `Kits/FidelityFX/signedbin/` in FidelityFX SDK v2.4.0, https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0) are under the MIT licence: the SDK's `Kits/FidelityFX/docs/license.md` has a binary licence for files it does not name and lists these by name under MIT. So is `amd_fidelityfx_vk.dll` (from `PrebuiltSignedDLL/` in FidelityFX SDK v1.1.4, https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v1.1.4; `LICENSE.txt`), which a player can add by hand. None of these prebuilt DLLs are contained in this repository or redistributed in release packages. On Windows the game loads them at run time only (`LoadLibrary`) if present in `upscalers/fsr3/`, beside the executable, or configured via `[upscale] fsr_dll` / `[dlss] frame_gen_dll`; when the player chooses AMD FSR, the setup downloads the v2.4.0 files the selected features need from AMD's repository onto the player's machine, checks their SHA-256 and saves AMD's licence file beside them. On Linux, FSR 3.1 upscaling and FSR 3 frame generation are the linked SDK above; FSR 4.1.2 upscaling is built on the player's machine from the same SHA-256-checked `amd_fidelityfx_upscaler_vk.dll` with the MIT `fsr4up-vk` source in `third_party/fsr4up-vk/`, and FSR 4.0.2 frame generation from `amd_fidelityfx_framegeneration_vk.dll` with the MIT `fsr4fg-vk` source in `third_party/fsr4fg-vk/`; the resulting `.so` files are not shipped in the repository or release either. Copyright (C) Advanced Micro Devices, Inc.
 
 ## NVIDIA Streamline SDK v2.14.16 headers (MIT)
 

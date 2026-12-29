@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling / anti-aliasing on the HDR scene before the game's tone map: AMD FSR 3.1 and FSR 4 (FidelityFX API, temporal_ffx.cpp) and NVIDIA DLSS /
-// DLAA (Streamline, temporal_dlss.cpp). Both SDKs are loaded at run time; nothing is linked.
+// DLAA (Streamline, temporal_dlss.cpp). On Windows both SDKs are loaded at run time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources
+// (cmake/ffx_framegen.cmake, SDK v2.4.0) and FSR 4 is loaded at run time from a native .so.
 //
 // Inputs (docs/S14.md, "Temporal upscaling"):
 //   colour   the HDR scene the tone-map draw samples (the same interception as the spatial scene upscaler, nvn_replay.cpp)
@@ -35,6 +36,7 @@ struct TemporalFrame {
     float mv_scale[2] = {};          // motion vectors are in UV units: times the render size gives pixels
     bool reset = false;              // no usable history (first frame, camera cut, size change)
     bool depth_inverted = true;      // near is 1 and far 0 (Pokopia); XC3 draws the other way round
+    bool motion_vectors_jittered = false;  // the vectors include the jitter difference of the previous frame
     float frame_ms = 16.7f;
     float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f, aspect = 1.0f;
     float sharpness = 0.0f;          // 0..1, FSR's RCAS
@@ -56,13 +58,23 @@ public:
 
 // ---- what the replay calls (nvn_replay.cpp) --------------------------------------------------------------------------------------
 bool temporal_wanted();   // a temporal mode is selected
-// A G-buffer draw: `words` is the vertex stage's uniform slot 0 (bytes / 4 words). Keeps the first block that holds a valid camera this frame.
+// A G-buffer draw: `words` is the vertex stage's uniform slot 0 (bytes / 4 words). Keeps the first block that holds a valid camera this frame
+// (XC2's or XC3's camera layout, see parse_camera in temporal.cpp).
 void temporal_note_gbuffer(const uint32_t* words, size_t n_words);
 bool temporal_camera_ready();   // a camera was kept since the last evaluation
+// Frame generation: the camera kept from this frame's G-buffer draw (world axes + near/far/fov), read without consuming it.
+struct TemporalCamera {
+    float pos[3] = {}, up[3] = {}, right[3] = {}, fwd[3] = {};
+    float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f;
+};
+bool temporal_current_camera(TemporalCamera* out);
+void temporal_clear_camera();   // end of a frame when temporal_evaluate did not consume the camera
 // The scene camera's jitter. Pokopia's own TAA jitter (0x7102574a18, written into a view object's projection at +0xc0) never reaches the
 // G-buffer camera block (its view-projection stays unjittered with the enable forced, run b7), so the runtime jitters every vertex uniform
-// slot 0 block that holds a valid camera: adds a Halton(2, 3) offset of the frame (8 phases, +-0.5 px of width x height) to the view-projection in
-// `words` (a copy the draw then binds). False: not a camera block, already jittered, or [upscale] jitter = 0.
+// slot 0 block that holds a valid camera: adds a Halton(2, 3) offset of the frame (8 phases, +-0.5 px of width x height) to the
+// view-projection in `words` (a copy the draw then binds). Both camera layouts are understood: XC2's column-major view-projection at
+// floats 0..15 with the view at 52..67, and XC3's row-major 3x4 view at 0..11 followed by the 4x4 projection at 12..27. False: not a
+// camera block, already jittered, or [upscale] jitter = 0.
 bool temporal_jitter_block(uint32_t* words, size_t n_words, uint32_t width, uint32_t height, uint64_t frame);
 // The tone-map draw: colour (view in SHADER_READ_ONLY_OPTIMAL) and depth (depth-aspect view, layout depth_layout) of the scene, both at least
 // `render` large; depth_neg_one: NVN depth mode NEAR_IS_MINUS_W (NDC z = 2 d - 1). Returns the result (`out` large, GENERAL layout, readable by

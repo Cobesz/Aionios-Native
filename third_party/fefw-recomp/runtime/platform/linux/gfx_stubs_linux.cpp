@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Linux build only: the Windows/vendor-only graphics backends reduced to their portable fallback (ADR 0002).
 //  - NVIDIA Streamline / DLSS / DLAA and DLSS Frame Generation: no native Linux runtime -> option stays visible and
-//    reports unavailable; FSR, NIS and TAAU remain available (temporal_ffx.cpp, fsr1_spatial.cpp, nis_spatial.cpp, taau.cpp).
+//    reports unavailable; FSR frame generation, NIS and TAAU remain available (src/gfx/extras/framegen_linux.cpp,
+//    src/gfx/extras/framegen_ffx.cpp, nis_spatial.cpp, taau.cpp).
 //  - RenHDrum HD Rumble: renhdrum.dll is Windows-only -> init() returns false and the play layer keeps SDL rumble.
 //  - Win32 display HDR query: no advanced-colour state to read; HDR on Linux is driven by the Vulkan swapchain and the
 //    Wayland/Gamescope HDR path (vk_renderer.cpp).
@@ -15,7 +16,6 @@
 #include "nxrt/log.h"
 #include "nxrt/movie.h"
 
-#include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "extras/win_display.h"
 
@@ -32,20 +32,6 @@ bool streamline_framegen_available() { return false; }
 void streamline_check_framegen(VkPhysicalDevice) {}
 void streamline_shutdown() {}
 void* streamline_proc(const char*) { return nullptr; }
-
-// ---- Frame generation: the FSR 3 path needs the FidelityFX Vulkan runtime; unavailable on Linux so far --------------
-int framegen_mode() { return 0; }
-bool framegen_requested() { return false; }
-bool framegen_dlss() { return false; }
-bool framegen_running() { return false; }
-FramegenTelemetry framegen_telemetry() { return {}; }
-void* sl_frame_token() { return nullptr; }
-void framegen_inputs(void*, VkCommandBuffer, const FramegenInputs&) {}
-void framegen_hudless(VkCommandBuffer, VkImage, VkImageView, VkFormat, VkExtent2D) {}
-void framegen_present_begin(VkCommandBuffer, VkExtent2D, VkExtent2D, const int32_t[4], bool, bool) {}
-void framegen_present_end() {}
-void framegen_swapchain_reset() {}
-void framegen_shutdown(void*) {}
 
 // ---- Windows display HDR query: no answer on Linux -----------------------------------------------------------
 bool query_display_hdr(void*, DisplayHdrInfo* out) {

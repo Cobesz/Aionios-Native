@@ -410,11 +410,11 @@ const char* fmt_name(Texture* t) { return t && t->fmt ? t->fmt->name : "?"; }
 
 void log_first(const DlssEval& e, const Region& c, const Region& o, Upscaler u) {
     NXLOG_I(kTag, "network %u: first evaluation, %s: colour %s %ux%u region %d,%d %dx%d -> output %s %ux%u region %d,%d %dx%d; depth %s, motion %s "
-                  "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g",
+                  "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g, flags 0x%x",
             e.net->id, upscaler_name(u), fmt_name(e.color.get()), e.color->b.width, e.color->b.height, c.x, c.y, c.w, c.h, fmt_name(e.output.get()),
             e.output->b.width, e.output->b.height, o.x, o.y, o.w, o.h, e.depth ? fmt_name(e.depth.get()) : "none", e.motion ? fmt_name(e.motion.get()) : "none",
             static_cast<double>(e.p.mv_scale[0]), static_cast<double>(e.p.mv_scale[1]), e.mask ? fmt_name(e.mask.get()) : "none",
-            static_cast<double>(e.p.jitter[0]), static_cast<double>(e.p.jitter[1]), e.p.reset, e.p.eval_index, static_cast<double>(e.p.pre_exposure));
+            static_cast<double>(e.p.jitter[0]), static_cast<double>(e.p.jitter[1]), e.p.reset, e.p.eval_index, static_cast<double>(e.p.pre_exposure), e.net->flags);
 }
 
 // The result (GENERAL layout) into the output texture's region.
@@ -668,6 +668,7 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
     tf.mv_scale[1] = static_cast<float>(use.height);
     tf.reset = reset;
     tf.depth_inverted = (e.net->flags & kDlssFlagDepthInverted) != 0;   // the upscaler looks for the nearest thing around a pixel
+    tf.motion_vectors_jittered = (e.net->flags & kDlssFlagMvJittered) != 0;
     tf.frame_ms = frame_ms;
     tf.sharpness = settings().sharpness;
     if (u == Upscaler::Fsr3) {   // FSR tells what was uncovered by distances in metres; DLSS does without
@@ -732,6 +733,29 @@ void feed_framegen(Frame& f, NetGpu& n, const extras::TaauPrepFrame& prep, VkExt
     fi.reset = reset;
     fi.depth_inverted = depth_inverted;
     fi.flip_y = gpu::window_origin_mode() == NVN_WINDOW_ORIGIN_MODE_LOWER_LEFT;
+    {   // FSR 4 frame generation needs the scene camera; temporal.cpp keeps it from this frame's G-buffer draw
+        extras::TemporalCamera cam;
+        if (extras::temporal_current_camera(&cam)) {
+            for (int i = 0; i < 3; ++i) {
+                fi.camera_pos[i] = cam.pos[i];
+                fi.camera_up[i] = cam.up[i];
+                fi.camera_right[i] = cam.right[i];
+                fi.camera_fwd[i] = cam.fwd[i];
+            }
+            fi.camera_near = cam.near_z;
+            fi.camera_far = cam.far_z;
+            fi.camera_fov_y = cam.fov_y;
+            fi.camera_valid = true;
+        } else {
+            const float zn = gfx::tuning().camera_near.load(std::memory_order_relaxed), zf = gfx::tuning().camera_far.load(std::memory_order_relaxed),
+                        fov = gfx::tuning().camera_fov_y.load(std::memory_order_relaxed);
+            if (zn > 0.0f && zf > zn && fov > 0.0f) {
+                fi.camera_near = zn;
+                fi.camera_far = zf;
+                fi.camera_fov_y = fov;
+            }
+        }
+    }
     extras::framegen_inputs(&device(), f.cb, fi);
     gpu::fg_note_eval();
 }
