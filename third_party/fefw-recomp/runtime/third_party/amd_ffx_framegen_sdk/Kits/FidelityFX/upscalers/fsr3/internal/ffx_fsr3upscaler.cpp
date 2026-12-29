@@ -173,10 +173,7 @@ typedef union Fsr3UpscalerSecondaryUnion {
 } Fsr3UpscalerSecondaryUnion;
 
 // Lanczos
-static float lanczos2(float value)
-{
-    return abs(value) < FFX_EPSILON ? 1.f : (sinf(FFX_PI * value) / (FFX_PI * value)) * (sinf(0.5f * FFX_PI * value) / (0.5f * FFX_PI * value));
-}
+#include "ffx_lanczos.h"
 
 // Calculate halton number for index and base.
 static float halton(int32_t index, int32_t base)
@@ -550,7 +547,7 @@ static void getInternalResourceDescriptions(const FfxApiDimensions2D* maxRenderS
     for (uint32_t currentLanczosWidthIndex = 0; currentLanczosWidthIndex < lanczos2LutWidth; currentLanczosWidthIndex++)
     {
         const float x = 2.0f * currentLanczosWidthIndex / float(lanczos2LutWidth - 1);
-        const float y = lanczos2(x);
+        const float y = nxrt::ffx::lanczos2_weight(x);
         lanczos2Weights[currentLanczosWidthIndex] = int16_t(roundf(y * 32767.0f));
     }
     internalResourceDescriptions->lanczosLutData = { FfxResourceHeapPlacementInfo::InitDefault(), { FFX_API_RESOURCE_TYPE_TEXTURE2D, FFX_API_SURFACE_FORMAT_R16_SNORM, lanczos2LutWidth, 1, 1, 1, FFX_API_RESOURCE_FLAGS_NONE, (FFX_API_RESOURCE_USAGE_READ_ONLY) },
