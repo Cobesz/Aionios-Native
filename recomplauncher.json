@@ -1328,7 +1328,7 @@
     {
       "id": "graphics_preset",
       "label": "Graphics preset",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency and 67% render quality. Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and the AMD FSR 4 upscaler. Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom (the upscaler and frame generation stay the player's choice). Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
       "in": "main",
       "choices": [
         {
@@ -1454,6 +1454,30 @@
       ],
       "defaults": {
         "xc3/scene_scaling": "true"
+      },
+      "group": "Graphics"
+    },
+    {
+      "id": "operation_mode",
+      "label": "Console mode",
+      "help": "Docked or Handheld. Handheld makes the game pick its lighter handheld settings; the Steam Deck preset selects it only on a handheld host. Takes effect after a restart.",
+      "in": "main",
+      "choices": [
+        {
+          "label": "Docked",
+          "set": {
+            "am/operation_mode": "docked"
+          }
+        },
+        {
+          "label": "Handheld",
+          "set": {
+            "am/operation_mode": "handheld"
+          }
+        }
+      ],
+      "defaults": {
+        "am/operation_mode": "docked"
       },
       "group": "Graphics"
     },
@@ -2089,30 +2113,6 @@
       },
       "group": "Graphics",
       "advanced": true
-    },
-    {
-      "id": "operation_mode",
-      "label": "Console mode",
-      "help": "Handheld makes the game pick its lighter handheld settings.",
-      "in": "main",
-      "choices": [
-        {
-          "label": "Docked",
-          "set": {
-            "am/operation_mode": "docked"
-          }
-        },
-        {
-          "label": "Handheld",
-          "set": {
-            "am/operation_mode": "handheld"
-          }
-        }
-      ],
-      "defaults": {
-        "am/operation_mode": "docked"
-      },
-      "group": "Game"
     },
     {
       "id": "language",

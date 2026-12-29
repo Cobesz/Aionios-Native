@@ -1231,14 +1231,14 @@ bool card_graphics_preset(UiHost& host, Page& p) {
         if (ids[i] == cur) idx = static_cast<int>(i);
     if (!card_choice_vec("graphics_preset", "图形预设", "Graphics preset",
                          "一次性应用一组推荐设置。低/中/高/极高调整画质，并使用适合帧生成的快速（mailbox）垂直同步和自动低延迟，不改分辨率、帧率和超分器/帧生成；"
-                         "Steam Deck 设置 1280x720、16:10、掌机模式、30 fps、mailbox 和自动低延迟；Steam Machine 不修改输出分辨率、宽高比和 HUD，设置底座模式、60 fps、mailbox、自动低延迟和 67% 渲染。"
-                         "切换到不设置某项的预设时会恢复之前的值；之后单独修改任何预设内的选项会自动变为「自定义」。",
+                         "Steam Deck 设置 1280x720、16:10、掌机模式、30 fps、mailbox 和自动低延迟；Steam Machine 不修改输出分辨率、宽高比和 HUD，设置底座模式、60 fps、mailbox、自动低延迟、67% 渲染、默认绘制距离/阴影和 AMD FSR 4 超分。"
+                         "切换到不设置某项的预设时会恢复之前的值；之后单独修改任何预设内的选项会自动变为「自定义」（超分器和帧生成始终由玩家选择）。",
                          "Applies a recommended set of options. Low/Medium/High/Ultra change rendering quality and use frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, "
                          "leaving your resolution, fps limit, upscaler and frame generation alone. "
                          "Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. "
-                         "Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency and 67% render quality. "
+                         "Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and the AMD FSR 4 upscaler. "
                          "Switching to a preset that does not set an option restores the value it had before the previous preset changed it. "
-                         "Changing any preset-owned option afterwards switches this to Custom.",
+                         "Changing any preset-owned option afterwards switches this to Custom (the upscaler and frame generation stay the player's choice).",
                          &idx, labels))
         return true;
     if (idx <= 0) {
@@ -1273,6 +1273,17 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
 
     card_group("图形预设", "Graphics Preset");
     card_graphics_preset(host, p);
+
+    card_group("主机模式", "Console mode");
+    {
+        static constexpr const char* kOp[] = {"docked", "handheld"};
+        static constexpr const char* kOpZh[] = {"主机模式 (底座)", "掌机模式"};
+        static constexpr const char* kOpEn[] = {"Docked", "Handheld"};
+        card_ini_choice(p, "op_mode", "主机模式", "Console mode",
+                        "掌机模式会让游戏使用较轻的掌机画面设置。重启后生效。",
+                        "Handheld makes the game pick its lighter handheld settings. Takes effect after a restart.",
+                        "am", "operation_mode", "docked", kOp, kOpZh, kOpEn, 2);
+    }
 
     card_group("超分与抗锯齿", "Upscaling & Anti-Aliasing");
     {
@@ -2129,14 +2140,7 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
             if (const char* why = name.empty() ? nullptr : amiibo::read_file(name, tag)) set_notice(p, name + " " + why, true);
         }
     }
-    {   // [am] operation_mode and [system] language in nxrt.ini, the launcher's Console mode and Language
-        static constexpr const char* kOp[] = {"docked", "handheld"};
-        static constexpr const char* kOpZh[] = {"主机模式 (底座)", "掌机模式"};
-        static constexpr const char* kOpEn[] = {"Docked", "Handheld"};
-        card_ini_choice(p, "op_mode", "主机模式", "Console mode",
-                        "掌机模式会让游戏使用较轻的掌机画面设置。重启后生效。",
-                        "Handheld makes the game pick its lighter handheld settings. Takes effect after a restart.",
-                        "am", "operation_mode", "docked", kOp, kOpZh, kOpEn, 2);
+    {   // [system] language in nxrt.ini, the launcher's Language (Console mode is on the Graphics page)
         static constexpr const char* kLang[] = {"auto", "BritishEnglish", "Japanese", "French", "German", "Italian", "Spanish", "Korean",
                                                 "SimplifiedChinese", "TraditionalChinese"};
         // Plain names: the menu's fonts have no Hangul, and not every accented letter

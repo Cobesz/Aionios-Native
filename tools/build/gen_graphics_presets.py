@@ -25,9 +25,12 @@ END = "# END GENERATED GRAPHICS PRESETS (tools/build/gen_graphics_presets.py)"
 
 # controls.ini preset keys play mode knows how to apply. Extending this needs support in play_presets.cpp.
 CONTROLS_KEYS = {"display/anisotropy", "display/fps_limit", "latency/mode"}
-# Options no preset may touch: the player's resolution/upscaler/frame generation. Steam Deck is the one preset that sets
+# The player's choices: presets may suggest an applied default (Steam Machine applies FSR 4), but never own or restore
+# them, and changing them afterwards never turns the preset into Custom.
+NON_OWNED_MAIN = {"dlss/upscaler", "dlss/frame_gen"}
+# Options no preset may touch: frame generation and the legacy upscale section. Steam Deck is the one preset that sets
 # its own handheld output size; Steam Machine deliberately leaves [am] resolution alone (TVs differ).
-FORBIDDEN_MAIN = {"upscale/mode", "upscale/frame_generation", "dlss/upscaler", "dlss/frame_gen"}
+FORBIDDEN_MAIN = {"upscale/mode", "upscale/frame_generation", "dlss/frame_gen"}
 
 
 def load():
@@ -76,7 +79,12 @@ def validate(table):
                 if cfg == "controls" and key not in CONTROLS_KEYS:
                     problems.append("preset %s uses controls key %s, which play mode cannot apply" % (cid, key))
                 if cfg == "main" and key in FORBIDDEN_MAIN:
-                    problems.append("preset %s must not change %s (upscaler and frame generation are the player's choice)" % (cid, key))
+                    problems.append("preset %s must not change %s (frame generation is the player's choice)" % (cid, key))
+                if cfg == "main" and key == "dlss/upscaler":
+                    if cid != "steam_machine":
+                        problems.append("preset %s must not change dlss/upscaler (only Steam Machine suggests FSR 4)" % cid)
+                    elif val != "fsr4":
+                        problems.append("preset steam_machine: dlss/upscaler must be 'fsr4'")
                 if key == "am/resolution" and cid != "steam_deck":
                     problems.append("preset %s must not change [am] resolution" % cid)
                 if not isinstance(val, str) or not val or any(ch in val for ch in ";=~"):
@@ -112,7 +120,8 @@ def validate(table):
     if machine:
         vals = machine.get("values") or {}
         want = {("main", "am/operation_mode"): "docked", ("main", "gfx/present_mode"): "mailbox",
-                ("controls", "display/fps_limit"): "60", ("controls", "latency/mode"): "auto"}
+                ("main", "dlss/upscaler"): "fsr4", ("controls", "display/fps_limit"): "60",
+                ("controls", "latency/mode"): "auto"}
         for (cfg, key), expected in want.items():
             got = (vals.get(cfg) or {}).get(key)
             if got != expected:
@@ -150,7 +159,7 @@ def choices_or_problem(table):
 
 
 def preset_key_defaults(table):
-    """Every key any preset owns, with the built-in default from launcher/settings.json.
+    """Every key any preset owns (the player-choice defaults applied by presets excluded), with the built-in default.
 
     The runtime saves the values these keys had before a preset changed them, so switching to a preset that does not
     own a key can restore it. A key with no saved value falls back to this default (fresh installs, older files).
@@ -160,6 +169,8 @@ def preset_key_defaults(table):
     for c in choices_or_problem(table):
         for cfg, values in (c.get("values") or {}).items():
             for key in values:
+                if cfg == "main" and key in NON_OWNED_MAIN:
+                    continue
                 keys.add((cfg, key))
     defaults, problems = [], []
     for cfg, key in sorted(keys):

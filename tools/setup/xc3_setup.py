@@ -185,17 +185,18 @@ GRAPHICS_PRESETS = {
                 },
                 'main': {
                     'am/operation_mode': 'docked',
+                    'dlss/upscaler': 'fsr4',
                     'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'quality',
-                    'xc3/field_model_distance': '1.25',
-                    'xc3/grass_dense_distance': '1.25',
-                    'xc3/grass_distance': '1.5',
-                    'xc3/pickup_distance': '2',
+                    'xc3/field_model_distance': '1',
+                    'xc3/grass_dense_distance': '1',
+                    'xc3/grass_distance': '1',
+                    'xc3/pickup_distance': '1',
                     'xc3/scene_scaling': 'true',
-                    'xc3/scenery_distance': '1.5',
-                    'xc3/shadow_distance': '1.25',
-                    'xc3/shadow_quality': '2'
+                    'xc3/scenery_distance': '1',
+                    'xc3/shadow_distance': '1',
+                    'xc3/shadow_quality': '1'
                 }
             }
         }

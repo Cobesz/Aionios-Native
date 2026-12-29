@@ -95,9 +95,22 @@ std::string effective_value(const GraphicsPreset& preset, const GraphicsPresetVa
     return graphics_preset_value_for_host(preset, v.config, v.section, v.key, v.value, host_is_handheld());
 }
 
+bool old_steam_machine_quality(const GraphicsPresetValue& v, const std::string& cur) {
+    if (std::strcmp(v.section, "xc3") != 0) return false;
+    struct OldValue { const char* key; const char* value; };
+    static constexpr OldValue kOld[] = {
+        {"field_model_distance", "1.25"}, {"grass_dense_distance", "1.25"}, {"grass_distance", "1.5"},
+        {"pickup_distance", "2"}, {"scenery_distance", "1.5"}, {"shadow_distance", "1.25"}, {"shadow_quality", "2"},
+    };
+    for (const OldValue& o : kOld)
+        if (std::strcmp(v.key, o.key) == 0) return same_text(cur, o.value);
+    return false;
+}
+
 // One-time migration of concrete values written by earlier builds: key additions to the preset table (console mode,
-// mailbox present mode, Auto low latency) and the old Steam Machine fps cap. Only the old default value is moved; any
-// other divergence still goes through the normal divergence -> Custom path.
+// mailbox present mode, Auto low latency), the old Steam Machine fps cap/quality multipliers and its built-in upscaler
+// default. Only the old default value is moved; manual divergence still goes through the normal -> Custom path (except
+// the player-choice upscaler, which stays non-owned and is preserved when it was changed).
 bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* settings) {
     bool controls_changed = false;
     int migrated = 0;
@@ -106,8 +119,12 @@ bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* setting
         const std::string want = effective_value(preset, v);
         if (std::strcmp(v.config, "main") == 0) {
             const std::string cur = config_get_str(v.section, v.key, "");
+            const bool steam_machine = std::strcmp(preset.id, "steam_machine") == 0;
             const bool old = (std::strcmp(v.section, "am") == 0 && std::strcmp(v.key, "operation_mode") == 0 && same_text(cur, "handheld") && !same_text(want, "handheld")) ||
-                             (std::strcmp(v.section, "gfx") == 0 && std::strcmp(v.key, "present_mode") == 0 && same_text(cur, "fifo") && same_text(want, "mailbox"));
+                             (std::strcmp(v.section, "gfx") == 0 && std::strcmp(v.key, "present_mode") == 0 && same_text(cur, "fifo") && same_text(want, "mailbox")) ||
+                             (steam_machine && std::strcmp(v.section, "dlss") == 0 && std::strcmp(v.key, "upscaler") == 0 &&
+                              (cur.empty() || same_text(cur, "taau")) && same_text(want, "fsr4")) ||
+                             (steam_machine && old_steam_machine_quality(v, cur) && same_text(want, "1"));
             if (!old || same_text(cur, want)) continue;
             if (set_main_value(v.section, v.key, want)) ++migrated;
         } else if (std::strcmp(v.config, "controls") == 0) {
@@ -247,6 +264,7 @@ bool preset_load_reconcile(Settings* settings, const std::string& controls_path)
     bool migrated_controls = migrate_old_preset_defaults(*preset, settings);
     for (size_t i = 0; i < preset->count; ++i) {
         const GraphicsPresetValue& v = preset->values[i];
+        if (!graphics_preset_key_owned(v.config, v.section, v.key)) continue;
         const std::string want = effective_value(*preset, v);
         std::string cur;
         if (std::string(v.config) == "main") {
