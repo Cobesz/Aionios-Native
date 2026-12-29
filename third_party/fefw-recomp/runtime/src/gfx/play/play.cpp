@@ -58,6 +58,8 @@
 #include "extras/temporal.h"
 #include "menu_mouse.h"
 #include "play_engine.h"
+#include "play_presets.h"
+#include "nxrt/graphics_presets.h"
 #include "play_game.h"
 #include "play_selftest.h"
 #include "play_types.h"
@@ -404,7 +406,7 @@ int render_output_height() {
 
 namespace {
 
-Game3dSettings hydrate_game3d_from_config() {
+Game3dSettings hydrate_game3d_from_config_impl() {
     Game3dSettings r;
     const std::string q = config_get_str("upscale", "render_quality", "");
     r.res_preset = 0;   // native (100%) default when [upscale] render_quality is unset
@@ -466,7 +468,10 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
     if (g3d.capture != old_g.capture) {   // [nvn] mirror_capture: decided at start-up (the copies, the frame lead), so it waits for a restart
         std::string err;
         if (!config_write("nvn", "mirror_capture", g3d.capture, &err)) NXLOG_W(kTag, "cannot persist [nvn] mirror_capture to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "mirror_capture -> %s saved to nxrt.ini (takes effect on restart)", g3d.capture.c_str());
+        else {
+            NXLOG_I(kTag, "mirror_capture -> %s saved to nxrt.ini (takes effect on restart)", g3d.capture.c_str());
+            graphics_preset_note_config_value("main", "nvn", "mirror_capture", g3d.capture.c_str());
+        }
     }
     if (g3d.out_res != old_g.out_res) {   // the output resolution: what the game is told its TV is (and initial window size)
         std::string err;
@@ -480,8 +485,11 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
             config_write("gfx", "window_height", "0", &err);
         }
         if (!ok_am) NXLOG_W(kTag, "cannot persist [am] resolution to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "output resolution -> %s saved to nxrt.ini (takes effect on restart)",
-                     g3d.out_res.empty() ? "auto" : g3d.out_res.c_str());
+        else {
+            NXLOG_I(kTag, "output resolution -> %s saved to nxrt.ini (takes effect on restart)",
+                    g3d.out_res.empty() ? "auto" : g3d.out_res.c_str());
+            graphics_preset_note_config_value("main", "am", "resolution", g3d.out_res.c_str());
+        }
     }
     if (g3d.ultrawide != old_g.ultrawide) {
         std::string err;
@@ -502,7 +510,10 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
             ok = config_write("xc2", "native_res", "0", &err) && config_write("xc2", "res_class", "0", &err);
         }
         if (!ok) NXLOG_W(kTag, "cannot persist the 3D render quality to nxrt.ini: %s", err.c_str());
-        else NXLOG_I(kTag, "3D render quality -> %s saved to nxrt.ini (takes effect on restart)", rq.key);
+        else {
+            NXLOG_I(kTag, "3D render quality -> %s saved to nxrt.ini (takes effect on restart)", rq.key);
+            graphics_preset_note_config_value("main", "upscale", "render_quality", rq.key);
+        }
     }
 }
 
@@ -625,6 +636,8 @@ void vib_sink(uint32_t slot, int hand, const hid::VibrationValue& v, void*) {
 }
 
 }  // namespace
+
+Game3dSettings hydrate_game3d_from_config() { return hydrate_game3d_from_config_impl(); }
 
 [[noreturn]] void exit_process(int code, const char* verdict, const std::string& message) {
     G& st = g();
@@ -997,6 +1010,7 @@ void apply_pending_settings(uint64_t now) {
     const int old_w = st.settings.display.width, old_h = st.settings.display.height;
     const Game3dSettings old_g3d = st.settings.game3d;
     st.settings = s;
+    preset_note_controls_settings(st.settings);
     st.settings_epoch++;
     lk.unlock();
     if (st.engine) st.engine->set_settings(s, now);
@@ -1551,6 +1565,12 @@ bool load() {
                     st.settings.migration_added.empty() ? "nothing new" : st.settings.migration_added.c_str());
         else
             NXLOG_W(kTag, "cannot save the upgraded %s: %s", st.path.c_str(), e3.c_str());
+    }
+    // Graphics preset: materialize a newly chosen preset or turn it into Custom when a preset-owned value was changed.
+    if (preset_load_reconcile(&st.settings, st.path)) {
+        std::string e4;
+        if (save_settings(st.path, st.settings, &e4)) NXLOG_I(kTag, "controls.ini updated by the graphics preset");
+        else NXLOG_W(kTag, "cannot save controls.ini after applying the graphics preset: %s", e4.c_str());
     }
     // Display extras: a value set in mpr.ini or in the environment (NXRT_HDR_MODE ...) overrides the file; the file overrides the built-in defaults.
     st.settings.extras = merge_env(st.settings.extras);

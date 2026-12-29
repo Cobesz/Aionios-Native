@@ -269,12 +269,14 @@ async function loadSettings() {
 
 // Whose files an upscaler needs: 'dlss' (NVIDIA's), 'fsr' (AMD's) or null. It is also the name of the engine's download
 // and of the "are they here" flag in its status.
-const upscalerFiles = (value) => (value === 'dlss' ? 'dlss' : value === 'fsr3' || value === 'fsr4' ? 'fsr' : null);
+const upscalerFiles = (value, engine) =>
+  (value === 'dlss' ? 'dlss' : value === 'fsr3' ? (engine && engine.fsr3 ? null : 'fsr') : value === 'fsr4' ? 'fsr' : null);
 const filesName = { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR' };
 
 function showUpscalerNotes(value) {
-  $('dlss-note').hidden = upscalerFiles(value) !== 'dlss';
-  $('fsr-note').hidden = upscalerFiles(value) !== 'fsr';
+  const engine = status && status.engine;
+  $('dlss-note').hidden = upscalerFiles(value, engine) !== 'dlss';
+  $('fsr-note').hidden = upscalerFiles(value, engine) !== 'fsr';
 }
 
 async function saveSetting(s, value) {
@@ -284,7 +286,7 @@ async function saveSetting(s, value) {
     if (s.id === 'show_vault') showVault(value === '1');
     if (s.id === 'upscaler') {
       showUpscalerNotes(value);
-      const files = upscalerFiles(value);
+      const files = upscalerFiles(value, status && status.engine);
       if (files && !(status && status.engine && status.engine[files])) {
         lastError = '';
         $('settings-hint').textContent = `Downloading ${filesName[files]}…`;
@@ -363,7 +365,7 @@ listen('engine-done', async ({ payload }) => {
       toast('DLSS Frame Generation could not be downloaded' + (lastError ? ': ' + lastError : '.'), true);
     } else {
       // Without the DLLs the runtime would fall back on its own; say so now and put the old choice back.
-      await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore) === job ? 'taau' : upscalerBefore }).catch(() => {});
+      await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore, status && status.engine) === job ? 'taau' : upscalerBefore }).catch(() => {});
       toast(lastError || filesName[job] + ' could not be downloaded.', true);
     }
   } else if (job === 'update') {

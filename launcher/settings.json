@@ -542,6 +542,19 @@
       ]
     },
     {
+      "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics", "in": "main", "key": "xc3/graphics_preset", "default": "custom",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "choices": [
+        { "value": "custom", "label": "Custom" },
+        { "value": "low", "label": "Low" },
+        { "value": "medium", "label": "Medium" },
+        { "value": "high", "label": "High" },
+        { "value": "ultra", "label": "Ultra" },
+        { "value": "steam_deck", "label": "Steam Deck (30 fps)" },
+        { "value": "steam_machine", "label": "Steam Machine" }
+      ]
+    },
+    {
       "id": "render_quality", "label": "Render quality", "group": "Graphics", "in": "main", "key": "upscale/render_quality", "default": "native",
       "help": "How much of the resolution is rendered before upscaling. With DLSS, Native is DLAA.",
       "choices": [
@@ -1198,6 +1211,146 @@
       ]
     }
   ],
+  "presets": {
+    "setting": "graphics_preset",
+    "custom": "custom",
+    "choices": [
+      { "id": "custom", "label": "Custom" },
+      {
+        "id": "low", "label": "Low",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "true",
+            "xc3/grass_distance": "1",
+            "xc3/grass_dense_distance": "1",
+            "xc3/field_model_distance": "1",
+            "xc3/scenery_distance": "1",
+            "xc3/shadow_distance": "1",
+            "xc3/shadow_quality": "1",
+            "xc3/pickup_distance": "1",
+            "nvn/mirror_capture": "auto",
+            "upscale/render_quality": "performance"
+          },
+          "controls": {
+            "display/anisotropy": "2"
+          }
+        }
+      },
+      {
+        "id": "medium", "label": "Medium",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "true",
+            "xc3/grass_distance": "1",
+            "xc3/grass_dense_distance": "1",
+            "xc3/field_model_distance": "1",
+            "xc3/scenery_distance": "1",
+            "xc3/shadow_distance": "1",
+            "xc3/shadow_quality": "1",
+            "xc3/pickup_distance": "1",
+            "nvn/mirror_capture": "auto",
+            "upscale/render_quality": "quality"
+          },
+          "controls": {
+            "display/anisotropy": "8"
+          }
+        }
+      },
+      {
+        "id": "high", "label": "High",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "true",
+            "xc3/grass_distance": "1",
+            "xc3/grass_dense_distance": "1",
+            "xc3/field_model_distance": "1",
+            "xc3/scenery_distance": "1",
+            "xc3/shadow_distance": "1",
+            "xc3/shadow_quality": "1",
+            "xc3/pickup_distance": "1",
+            "nvn/mirror_capture": "auto",
+            "upscale/render_quality": "native"
+          },
+          "controls": {
+            "display/anisotropy": "16"
+          }
+        }
+      },
+      {
+        "id": "ultra", "label": "Ultra",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "false",
+            "xc3/grass_distance": "4",
+            "xc3/grass_dense_distance": "2",
+            "xc3/field_model_distance": "2",
+            "xc3/scenery_distance": "2",
+            "xc3/shadow_distance": "2",
+            "xc3/shadow_quality": "4",
+            "xc3/pickup_distance": "4",
+            "nvn/mirror_capture": "auto",
+            "upscale/render_quality": "native"
+          },
+          "controls": {
+            "display/anisotropy": "16"
+          }
+        }
+      },
+      {
+        "id": "steam_deck", "label": "Steam Deck",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "true",
+            "xc3/grass_distance": "1",
+            "xc3/grass_dense_distance": "1",
+            "xc3/field_model_distance": "1",
+            "xc3/scenery_distance": "1",
+            "xc3/shadow_distance": "1",
+            "xc3/shadow_quality": "1",
+            "xc3/pickup_distance": "1",
+            "nvn/mirror_capture": "auto",
+            "am/resolution": "1280x720",
+            "am/operation_mode": "handheld",
+            "xc3/aspect": "16:10",
+            "xc3/hud": "fit",
+            "upscale/render_quality": "console",
+            "gfx/present_mode": "fifo"
+          },
+          "controls": {
+            "display/fps_limit": "30",
+            "display/anisotropy": "4",
+            "latency/mode": "off"
+          }
+        }
+      },
+      {
+        "id": "steam_machine", "label": "Steam Machine",
+        "values": {
+          "main": {
+            "xc3/scene_scaling": "true",
+            "xc3/grass_distance": "1.5",
+            "xc3/grass_dense_distance": "1.25",
+            "xc3/field_model_distance": "1.25",
+            "xc3/scenery_distance": "1.5",
+            "xc3/shadow_distance": "1.25",
+            "xc3/shadow_quality": "2",
+            "xc3/pickup_distance": "2",
+            "nvn/mirror_capture": "auto",
+            "am/operation_mode": "docked",
+            "xc3/aspect": "16:9",
+            "xc3/hud": "fit",
+            "upscale/render_quality": "quality",
+            "gfx/present_mode": "fifo"
+          },
+          "controls": {
+            "display/fps_limit": "auto",
+            "display/anisotropy": "16",
+            "latency/mode": "off"
+          }
+        }
+      }
+    ]
+  },
   "recomplauncher_settings": [
     {
       "id": "start_mode", "label": "Play starts", "in": "args", "group": "Game", "advanced": true,

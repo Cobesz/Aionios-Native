@@ -1178,6 +1178,26 @@ bool load_settings(const std::string& path, Settings* out, std::string* err) {
     return true;
 }
 
+bool apply_settings_value(Settings* s, const char* section, const char* key, const std::string& value, std::string* err) {
+    if (err) err->clear();
+    const Sec sec = fixed_sec(lower(section ? section : ""));
+    if (sec == Sec::Unknown || sec == Sec::None) {
+        if (err) *err = std::string("unknown controls.ini section [") + (section ? section : "") + "]";
+        return false;
+    }
+    bool known = false;
+    std::string msg;
+    if (!apply_fixed(sec, lower(key ? key : ""), value, s, &known, &msg)) {
+        if (err) *err = msg;
+        return false;
+    }
+    if (!known) {
+        if (err) *err = std::string("unknown controls.ini key ") + (key ? key : "");
+        return false;
+    }
+    return true;
+}
+
 bool save_settings(const std::string& path, const Settings& s, std::string* err) {
     namespace fs = std::filesystem;
     std::error_code ec;

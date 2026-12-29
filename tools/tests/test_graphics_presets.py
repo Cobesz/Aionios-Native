@@ -1,0 +1,136 @@
+"""Graphics presets: settings table, generated runtime/engine tables, manifest, detection and fresh-install seeding."""
+import copy
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "build"))
+sys.path.insert(0, str(ROOT / "tools" / "setup"))
+
+import gen_graphics_presets as gen  # noqa: E402
+import xc3_setup as setup  # noqa: E402
+
+
+class PresetTableTests(unittest.TestCase):
+    def setUp(self):
+        self.table = gen.load()
+
+    def test_table_is_valid_and_generated_files_match(self):
+        self.assertEqual(gen.validate(self.table), [])
+        self.assertEqual(gen.OUT_CPP.read_text(encoding="utf-8"), gen.render_cpp(self.table))
+        engine = gen.ENGINE.read_text(encoding="utf-8")
+        self.assertEqual(engine, gen.render_engine(engine, self.table))
+
+    def test_steam_machine_never_touches_resolution_and_upscaler_is_left_alone(self):
+        bad = copy.deepcopy(self.table)
+        machine = next(c for c in bad["presets"]["choices"] if c["id"] == "steam_machine")
+        machine["values"]["main"]["am/resolution"] = "1920x1080"
+        problems = gen.validate(bad)
+        self.assertTrue(any("[am] resolution" in p for p in problems), problems)
+        bad = copy.deepcopy(self.table)
+        low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
+        low["values"]["main"]["dlss/frame_gen"] = "1"
+        problems = gen.validate(bad)
+        self.assertTrue(any("frame generation" in p for p in problems), problems)
+
+    def test_steam_deck_starts_at_720p_handheld_30(self):
+        deck = setup.preset_choice("steam_deck")
+        self.assertEqual(deck["values"]["main"]["am/resolution"], "1280x720")
+        self.assertEqual(deck["values"]["controls"]["display/fps_limit"], "30")
+        self.assertEqual(deck["values"]["main"]["xc3/aspect"], "16:10")
+
+    def test_recomplauncher_manifest_exposes_the_preset_choice(self):
+        manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
+        setting = next(s for s in manifest["settings"] if s["id"] == "graphics_preset")
+        self.assertEqual(setting["in"], "main")
+        self.assertEqual(setting["defaults"], {"xc3/graphics_preset": "custom"})
+        choices = [c["set"]["xc3/graphics_preset"] for c in setting["choices"]]
+        self.assertEqual(choices, ["custom", "low", "medium", "high", "ultra", "steam_deck", "steam_machine"])
+        self.assertEqual([c["label"] for c in setting["choices"]][-2:], ["Steam Deck (30 fps)", "Steam Machine"])
+
+
+class DeviceDetectionTests(unittest.TestCase):
+    def dmi(self, product="", family=""):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        if product:
+            (root / "product_name").write_text(product + "\n", encoding="utf-8")
+        if family:
+            (root / "product_family").write_text(family + "\n", encoding="utf-8")
+        return root
+
+    def test_steam_deck_env_and_smbios(self):
+        self.assertEqual(setup.detect_device_preset({"SteamDeck": "1"}, self.dmi()), "steam_deck")
+        self.assertEqual(setup.detect_device_preset({}, self.dmi("Jupiter")), "steam_deck")
+        self.assertEqual(setup.detect_device_preset({}, self.dmi("Galileo")), "steam_deck")
+
+    def test_steam_machine_fremont(self):
+        self.assertEqual(setup.detect_device_preset({}, self.dmi("Fremont (Valve)")), "steam_machine")
+        self.assertEqual(setup.detect_device_preset({}, self.dmi("FREMONT")), "steam_machine")
+
+    def test_other_pc_and_missing_dmi(self):
+        self.assertEqual(setup.detect_device_preset({}, self.dmi("B650M", "Desktop")), "")
+        self.assertEqual(setup.detect_device_preset({}, self.dmi().parent / "does-not-exist"), "")
+
+
+class FreshInstallSeedTests(unittest.TestCase):
+    def layout(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        d = Path(tmp.name)
+        L = SimpleNamespace(data=d, ini=d / "nxrt.ini", exefs=d / "exefs", romfs=d / "romfs",
+                            dlc=d / "dlc", spirv=d / "spirv", missing=d / "missing",
+                            save=d / "save", logs=d / "logs")
+        L.ini.write_text(setup.ini_text(L), encoding="utf-8")
+        return L
+
+    def test_fresh_steam_deck_gets_marker_values_and_30_fps(self):
+        L = self.layout()
+        logs = []
+        with mock.patch.object(setup, "detect_device_preset", return_value="steam_deck"):
+            self.assertEqual(setup.seed_device_preset(L, logs.append), "steam_deck")
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "graphics_preset"), "steam_deck")
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "graphics_preset_applied"), "steam_deck")
+        self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "1280x720")
+        self.assertEqual(setup.ini_get(L.ini, "am", "operation_mode"), "handheld")
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "aspect"), "16:10")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "fps_limit"), "30")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "anisotropy"), "4")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "latency", "mode"), "off")
+        self.assertIn("steam_deck", logs[-1])
+
+    def test_fresh_steam_machine_keeps_the_players_resolution_untouched_value(self):
+        L = self.layout()
+        setup.set_ini_values(L.ini, {"am": {"resolution": "3440x1440"}})
+        with mock.patch.object(setup, "detect_device_preset", return_value="steam_machine"):
+            setup.seed_device_preset(L, lambda _line: None)
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "graphics_preset"), "steam_machine")
+        self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "3440x1440")
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "aspect"), "16:9")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "fps_limit"), "auto")
+
+    def test_other_pc_stays_custom(self):
+        L = self.layout()
+        with mock.patch.object(setup, "detect_device_preset", return_value=""):
+            self.assertEqual(setup.seed_device_preset(L, lambda _line: None), "")
+        self.assertEqual(setup.ini_get(L.ini, "xc3", "graphics_preset"), "custom")
+        self.assertFalse((L.data / "controls.ini").exists())
+
+    def test_existing_install_is_not_seeded(self):
+        L = self.layout()
+        L.ini.write_text("[fs]\nromfs = myromfs\n[xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n", encoding="utf-8")
+        before = L.ini.read_text(encoding="utf-8")
+        with mock.patch.object(setup, "detect_device_preset", return_value="steam_deck"):
+            setup.stage_config(L, SimpleNamespace(log=lambda _line: None), seed_preset=False)
+        self.assertEqual(L.ini.read_text(encoding="utf-8"), before)
+        self.assertFalse((L.data / "controls.ini").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

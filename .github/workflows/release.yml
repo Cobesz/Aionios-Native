@@ -210,6 +210,7 @@ jobs:
           python tools/ci/config_table.py --check
           python tools/ci/check_play_settings.py
           python tools/ci/check_install_template.py
+          python tools/build/gen_graphics_presets.py --check
           python tools/ci/check_profiles.py --check
           python tools/build/gen_launcher_manifest.py --check
           python tools/lifter/apply_patches.py --check

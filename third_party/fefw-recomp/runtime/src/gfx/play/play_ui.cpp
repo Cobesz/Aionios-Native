@@ -32,12 +32,14 @@
 #include "nxrt/nvn_backend.h"
 #include "nvn/nvn_mirror_cap.h"
 #include "nxrt/overlay.h"
+#include "nxrt/graphics_presets.h"
 #include "nxrt/play.h"
 #include "nxrt/platform.h"
 #include "../../services/amiibo.h"
 #include "play_game.h"
 #include "play_hints.h"
 #include "play_hud_edit.h"
+#include "play_presets.h"
 
 namespace nxrt::play {
 
@@ -928,6 +930,7 @@ bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, 
         set_notice(p, std::string(tr("无法写入 ", "Could not save ")) + key + ": " + err, true);
         return false;
     }
+    graphics_preset_note_config_value("main", section, key, values[next]);
     set_notice(p, std::string(tr(lzh, len)) + ": " + (g_zh ? zh_names[next] : en_names[next]) +
                       (restart ? tr("（已保存，下次启动生效）", " (saved, applies at the next start)") : tr("（已保存）", " (saved)")), false);
     return true;
@@ -945,6 +948,7 @@ bool card_ini_percent(Page& p, const char* id, const char* lzh, const char* len,
         set_notice(p, std::string(tr("无法写入 ", "Could not save ")) + key + ": " + err, true);
         return false;
     }
+    graphics_preset_note_config_value("main", section, key, value);
     return true;
 }
 
@@ -1210,8 +1214,52 @@ void tab_display(const LiveStatus& live, Page& p, float bottom_h) {
     pane_end(live);
 }
 
+// ---- Graphics presets --------------------------------------------------------------------------------------------------------------
+// [xc3] graphics_preset: picking a preset materializes its nxrt.ini and controls.ini values right away; changing any
+// preset-owned value individually switches the marker back to Custom (the card_ini_choice / apply paths do that).
+bool card_graphics_preset(UiHost& host, Page& p) {
+    std::vector<std::string> ids{"custom"};
+    std::vector<std::string> labels{tr("自定义", "Custom")};
+    for (size_t i = 0; i < graphics_preset_count(); ++i) {
+        const GraphicsPreset* preset = graphics_preset_at(i);
+        ids.emplace_back(preset->id);
+        labels.emplace_back(preset->label);
+    }
+    const std::string cur = graphics_preset_current();
+    int idx = 0;
+    for (size_t i = 0; i < ids.size(); ++i)
+        if (ids[i] == cur) idx = static_cast<int>(i);
+    if (!card_choice_vec("graphics_preset", "图形预设", "Graphics preset",
+                         "一次性应用一组推荐设置。低/中/高/极高只调整画质，不改分辨率、超分器和帧生成；Steam Deck 设置 1280x720、16:10、掌机模式和 30 fps；"
+                         "Steam Machine 不修改输出分辨率，按 67% 渲染再放大。之后单独修改任何预设内的选项会自动变为「自定义」。",
+                         "Applies a recommended set of options. Low/Medium/High/Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. "
+                         "Steam Deck sets 1280x720, 16:10, handheld mode and 30 fps. Steam Machine leaves the output resolution to your TV and renders at 67%. "
+                         "Changing any preset-owned option afterwards switches this to Custom.",
+                         &idx, labels))
+        return true;
+    if (idx <= 0) {
+        graphics_preset_write_marker("custom");
+        graphics_preset_write_applied("custom");
+        set_notice(p, tr("图形预设：自定义（当前数值保持不变）", "Graphics preset: Custom (current values kept)"), false);
+        return true;
+    }
+    const GraphicsPreset* preset = graphics_preset_find(ids[static_cast<size_t>(idx)].c_str());
+    if (!preset) return false;
+    graphics_preset_apply_main_values(*preset);
+    preset_apply_controls_to_settings(*preset, &p.edit);
+    p.edit.game3d = hydrate_game3d_from_config();
+    graphics_preset_write_marker(preset->id);
+    graphics_preset_write_applied(preset->id);
+    sanitize(p.edit);
+    host.apply(p.edit);
+    p.dirty = false;
+    set_notice(p, std::string(tr("图形预设：", "Graphics preset: ")) + preset->label +
+                      tr("（已应用并保存；部分选项下次启动生效）", " (applied and saved; some options take effect at the next start)"), false);
+    return true;
+}
+
 // ---- Tab 1: Graphics ----------------------------------------------------------------------------------------------------------------
-void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
+void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h) {
     DisplaySettings& d = p.edit.display;
     Game3dSettings& g3d = p.edit.game3d;
     extras::PictureSettings& pic = p.edit.extras.picture;
@@ -1219,6 +1267,9 @@ void tab_graphics(const LiveStatus& live, Page& p, float bottom_h) {
     extras::UpscaleSettings& up = p.edit.extras.upscale;
 
     pane_begin("tab_graphics", bottom_h);
+
+    card_group("图形预设", "Graphics Preset");
+    card_graphics_preset(host, p);
 
     card_group("超分与抗锯齿", "Upscaling & Anti-Aliasing");
     {
@@ -2585,7 +2636,7 @@ void draw_settings_page(UiHost& host) {
     const float bottom_h = px(56.0f);
     switch (p.active_tab) {
         case 0: tab_display(live, p, bottom_h); break;
-        case 1: tab_graphics(live, p, bottom_h); break;
+        case 1: tab_graphics(host, live, p, bottom_h); break;
         case 2: tab_audio(live, p, bottom_h); break;
         case 3: tab_controls(host, live, p, bottom_h); break;
         case 4: tab_gameplay(live, p, bottom_h); break;
