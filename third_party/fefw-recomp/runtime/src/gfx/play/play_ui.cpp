@@ -91,7 +91,7 @@ constexpr const char* kSizeLabelsEn[] = {
 constexpr int kSizePresetCount = static_cast<int>(sizeof kSizePresets / sizeof kSizePresets[0]);
 
 // What XC3 runs at: its own 60 (auto), half of it, and the lifted rates; 0 is unlocked, which the game holds at 240.
-constexpr int kFpsChoices[] = {-1, 30, 120, 144, 165, 180, 200, 240, 0};
+constexpr int kFpsChoices[] = {-1, 30, 60, 120, 144, 165, 180, 200, 240, 0};
 constexpr int kFpsChoiceCount = static_cast<int>(sizeof kFpsChoices / sizeof kFpsChoices[0]);
 
 constexpr const char* kAnisoZh[] = {"关闭 (与主机相同)", "2x", "4x", "8x", "16x"};
@@ -1230,23 +1230,26 @@ bool card_graphics_preset(UiHost& host, Page& p) {
     for (size_t i = 0; i < ids.size(); ++i)
         if (ids[i] == cur) idx = static_cast<int>(i);
     if (!card_choice_vec("graphics_preset", "图形预设", "Graphics preset",
-                         "一次性应用一组推荐设置。低/中/高/极高只调整画质，不改分辨率、超分器和帧生成；Steam Deck 设置 1280x720、16:10、掌机模式和 30 fps；"
-                         "Steam Machine 不修改输出分辨率，按 67% 渲染再放大。之后单独修改任何预设内的选项会自动变为「自定义」。",
-                         "Applies a recommended set of options. Low/Medium/High/Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. "
-                         "Steam Deck sets 1280x720, 16:10, handheld mode and 30 fps. Steam Machine leaves the output resolution to your TV and renders at 67%. "
+                         "一次性应用一组推荐设置。低/中/高/极高调整画质，并使用适合帧生成的快速（mailbox）垂直同步和自动低延迟，不改分辨率、帧率和超分器/帧生成；"
+                         "Steam Deck 设置 1280x720、16:10、掌机模式、30 fps、mailbox 和自动低延迟；Steam Machine 不修改输出分辨率、宽高比和 HUD，设置底座模式、60 fps、mailbox、自动低延迟和 67% 渲染。"
+                         "切换到不设置某项的预设时会恢复之前的值；之后单独修改任何预设内的选项会自动变为「自定义」。",
+                         "Applies a recommended set of options. Low/Medium/High/Ultra change rendering quality and use frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, "
+                         "leaving your resolution, fps limit, upscaler and frame generation alone. "
+                         "Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. "
+                         "Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency and 67% render quality. "
+                         "Switching to a preset that does not set an option restores the value it had before the previous preset changed it. "
                          "Changing any preset-owned option afterwards switches this to Custom.",
                          &idx, labels))
         return true;
     if (idx <= 0) {
-        graphics_preset_write_marker("custom");
-        graphics_preset_write_applied("custom");
+        graphics_preset_mark_custom("");
         set_notice(p, tr("图形预设：自定义（当前数值保持不变）", "Graphics preset: Custom (current values kept)"), false);
         return true;
     }
     const GraphicsPreset* preset = graphics_preset_find(ids[static_cast<size_t>(idx)].c_str());
     if (!preset) return false;
-    graphics_preset_apply_main_values(*preset);
-    preset_apply_controls_to_settings(*preset, &p.edit);
+    const std::string previous = graphics_preset_current();
+    preset_apply(*preset, previous, &p.edit);
     p.edit.game3d = hydrate_game3d_from_config();
     graphics_preset_write_marker(preset->id);
     graphics_preset_write_applied(preset->id);
@@ -1379,11 +1382,11 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             card_ini_choice(p, "frame_gen", "帧生成", "Frame generation",
                             "帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 Windows 与 RTX 40 系或更新的显卡；"
                             "AMD FSR 3 在 Windows 与 Linux 上可用；AMD FSR 4 需要 Radeon RX 9000 系显卡，其他显卡使用 FSR 3。"
-                            "所需文件由启动器或首次运行时准备。请关闭垂直同步与低延迟。重启后生效。",
+                            "所需文件由启动器或首次运行时准备。可与预设的快速（mailbox）垂直同步和自动低延迟配合使用；切换帧生成不会使预设变为「自定义」。重启后生效。",
                             "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS needs Windows "
                             "and an RTX 40 or newer card; AMD FSR 3 works on Windows and Linux; AMD FSR 4 needs a Radeon RX 9000 card, and uses "
-                            "FSR 3 elsewhere. The launcher or first use prepares the files. Keep vsync and low latency off. "
-                            "Takes effect after a restart.",
+                            "FSR 3 elsewhere. The launcher or first use prepares the files. Works with the preset defaults: Fast (mailbox) V-sync "
+                            "and Auto low latency. Changing it never switches the preset to Custom. Takes effect after a restart.",
                             "dlss", "frame_gen", "0", kFg, kFgZh, kFgEn, 5);
         }
         // FSR's own sharpening ([dlss] sharpness, the launcher's FSR sharpness); the built-in upscaler and DLSS have none

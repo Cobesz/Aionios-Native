@@ -29,7 +29,7 @@ resolution = 1920x1080
 ; overrides it, and the player's choice then never survives a restart (issue #73). Uncomment only to pin a size.
 ; window_width = 1920
 ; window_height = 1080
-present_mode = fifo
+present_mode = mailbox
 
 [dlss]
 upscaler = taau
@@ -48,6 +48,8 @@ lock_render_size = 1
 graphics_preset = custom
 ; Internal: the preset whose values were last materialized (see docs/CONFIG.md).
 graphics_preset_applied = custom
+; Internal: saved baselines of preset-owned keys so switching presets restores what the new preset does not own.
+graphics_preset_saved =
 
 [system]
 language = auto

@@ -223,4 +223,26 @@ std::string ini_merge(const std::string& base, const std::string& updates, const
     return out;
 }
 
+std::string ini_remove(const std::string& base, const std::string& section, const std::string& key) {
+    if (base.empty()) return base;
+    const std::string want_section = lower(trim(section));
+    const std::string want_key = lower(trim(key));
+    const bool crlf = base.find("\r\n") != std::string::npos;
+    const char* eol = crlf ? "\r\n" : "\n";
+    std::string out;
+    std::string sec;
+    for (const std::string& line : split_lines(base)) {
+        std::string name, k;
+        size_t eq = 0;
+        if (header_of(line, &name)) {
+            sec = name;
+        } else if (key_of(line, &k, &eq) && sec == want_section && k == want_key) {
+            continue;
+        }
+        out += line;
+        out += eol;
+    }
+    return out;
+}
+
 }  // namespace nxrt

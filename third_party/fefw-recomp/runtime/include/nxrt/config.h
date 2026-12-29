@@ -44,8 +44,13 @@ std::string config_file_path();
 // (lower case, e.g. "bindings.play") is replaced whole by the update's lines instead (sections whose keys repeat). An empty base gives
 // `updates` as it is. Section and key names compare case-insensitively.
 std::string ini_merge(const std::string& base, const std::string& updates, const std::vector<std::string>& replace_sections = {});
+// Removes every `key = ...` line of `section` from base, keeping comments, order and other keys. The caller is expected
+// to have checked the file exists; a missing section returns base unchanged.
+std::string ini_remove(const std::string& base, const std::string& section, const std::string& key);
 // Writes `key = value` into config_file_path() (merged as ini_merge does; a temp file renamed over it) and config_set()s it so later reads
 // see it (an environment variable still wins). False, with *err, when there is no ini path or the file cannot be written.
 bool config_write(const char* section, const char* key, const std::string& value, std::string* err = nullptr);
+// Removes `key` from `section` of config_file_path() and from the in-memory table (same atomic write and serialization as config_write).
+bool config_remove(const char* section, const char* key, std::string* err = nullptr);
 
 }  // namespace nxrt

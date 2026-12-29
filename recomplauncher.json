@@ -270,6 +270,12 @@
           }
         },
         {
+          "label": "60 fps (locked)",
+          "set": {
+            "display/fps_limit": "60"
+          }
+        },
+        {
           "label": "120 fps",
           "set": {
             "display/fps_limit": "120"
@@ -1315,14 +1321,14 @@
         }
       ],
       "defaults": {
-        "gfx/present_mode": "fifo"
+        "gfx/present_mode": "mailbox"
       },
       "group": "Display"
     },
     {
       "id": "graphics_preset",
       "label": "Graphics preset",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency and 67% render quality. Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
       "in": "main",
       "choices": [
         {
@@ -1537,7 +1543,7 @@
     {
       "id": "frame_gen",
       "label": "Frame generation",
-      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs Windows and an RTX 40 or newer card; the launcher downloads NVIDIA's files the first time it is chosen. AMD FSR 3 works on Windows and Linux on any supported Vulkan card. AMD FSR 4 needs a Radeon RX 9000 card and uses FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Keep vsync and low latency off. Takes effect after a restart.",
+      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs Windows and an RTX 40 or newer card; the launcher downloads NVIDIA's files the first time it is chosen. AMD FSR 3 works on Windows and Linux on any supported Vulkan card. AMD FSR 4 needs a Radeon RX 9000 card and uses FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Works with the preset defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to Custom. Takes effect after a restart.",
       "in": "main",
       "choices": [
         {
@@ -1943,7 +1949,7 @@
         }
       ],
       "defaults": {
-        "latency/mode": "off"
+        "latency/mode": "auto"
       },
       "group": "Graphics"
     },

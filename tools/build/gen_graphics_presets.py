@@ -79,6 +79,8 @@ def validate(table):
                     problems.append("preset %s must not change %s (upscaler and frame generation are the player's choice)" % (cid, key))
                 if key == "am/resolution" and cid != "steam_deck":
                     problems.append("preset %s must not change [am] resolution" % cid)
+                if not isinstance(val, str) or not val or any(ch in val for ch in ";=~"):
+                    problems.append("preset %s: %s/%s value %r must be non-empty text without ; = ~" % (cid, cfg, key, val))
                 if "choices" in s:
                     if not any(ch["value"] == val for ch in s["choices"]):
                         problems.append("preset %s: %s/%s = %r is not one of its choices" % (cid, cfg, key, val))
@@ -95,21 +97,82 @@ def validate(table):
         marker_ids = [c["value"] for c in marker.get("choices", [])]
         if ids != marker_ids:
             problems.append("preset ids %r do not match %s choices %r" % (ids, setting_id, marker_ids))
-    deck = next((c for c in presets.get("choices", []) if c.get("id") == "steam_deck"), None)
+    choices = {c.get("id"): c for c in presets.get("choices", [])}
+    deck = choices.get("steam_deck")
     if deck:
         vals = deck.get("values") or {}
         want = {("main", "am/resolution"): "1280x720", ("main", "am/operation_mode"): "handheld",
-                ("main", "xc3/aspect"): "16:10", ("controls", "display/fps_limit"): "30"}
+                ("main", "xc3/aspect"): "16:10", ("main", "gfx/present_mode"): "mailbox",
+                ("controls", "display/fps_limit"): "30", ("controls", "latency/mode"): "auto"}
         for (cfg, key), expected in want.items():
             got = (vals.get(cfg) or {}).get(key)
             if got != expected:
                 problems.append("steam_deck: %s/%s must be %r (got %r)" % (cfg, key, expected, got))
+    machine = choices.get("steam_machine")
+    if machine:
+        vals = machine.get("values") or {}
+        want = {("main", "am/operation_mode"): "docked", ("main", "gfx/present_mode"): "mailbox",
+                ("controls", "display/fps_limit"): "60", ("controls", "latency/mode"): "auto"}
+        for (cfg, key), expected in want.items():
+            got = (vals.get(cfg) or {}).get(key)
+            if got != expected:
+                problems.append("steam_machine: %s/%s must be %r (got %r)" % (cfg, key, expected, got))
+        for cfg, key in (("main", "xc3/aspect"), ("main", "xc3/hud"), ("main", "am/resolution")):
+            if key in (vals.get(cfg) or {}):
+                problems.append("steam_machine: must not set %s/%s (leave the display to the TV/PC)" % (cfg, key))
+    for c in choices_or_problem(table):
+        cid = c.get("id")
+        vals = c.get("values") or {}
+        # Every preset is frame-generation-friendly: Fast (mailbox) presenting and Auto low latency.
+        if (vals.get("main") or {}).get("gfx/present_mode") != "mailbox":
+            problems.append("%s: gfx/present_mode must be 'mailbox'" % cid)
+        if (vals.get("controls") or {}).get("latency/mode") != "auto":
+            problems.append("%s: latency/mode must be 'auto'" % cid)
+        # Console mode: only Steam Deck may set handheld; every other preset explicitly docks.
+        mode = (vals.get("main") or {}).get("am/operation_mode")
+        expected_mode = "handheld" if cid == "steam_deck" else "docked"
+        if mode != expected_mode:
+            problems.append("%s: am/operation_mode must be %r" % (cid, expected_mode))
+        # Output shape and fps belong to the device presets only.
+        if cid != "steam_deck":
+            for key in ("xc3/aspect", "xc3/hud"):
+                if key in (vals.get("main") or {}):
+                    problems.append("%s: must not set %s" % (cid, key))
+        if cid not in ("steam_deck", "steam_machine") and "display/fps_limit" in (vals.get("controls") or {}):
+            problems.append("%s: must not set display/fps_limit" % cid)
+    problems.extend(preset_key_defaults(table)[1])
     return problems
 
 
 def choices_or_problem(table):
     p = table["presets"]
     return [c for c in p.get("choices", []) if c.get("id") != "custom"]
+
+
+def preset_key_defaults(table):
+    """Every key any preset owns, with the built-in default from launcher/settings.json.
+
+    The runtime saves the values these keys had before a preset changed them, so switching to a preset that does not
+    own a key can restore it. A key with no saved value falls back to this default (fresh installs, older files).
+    """
+    by_setting = {(s["in"], s["key"]): s for s in table["settings"]}
+    keys = set()
+    for c in choices_or_problem(table):
+        for cfg, values in (c.get("values") or {}).items():
+            for key in values:
+                keys.add((cfg, key))
+    defaults, problems = [], []
+    for cfg, key in sorted(keys):
+        s = by_setting.get((cfg, key))
+        if not s or "default" not in s:
+            problems.append("preset key %s/%s has no setting default" % (cfg, key))
+            continue
+        val = s["default"]
+        if not isinstance(val, str) or any(ch in val for ch in ";=~"):
+            problems.append("preset key %s/%s default %r must be text without ; = ~" % (cfg, key, val))
+            continue
+        defaults.append((cfg, key, val))
+    return defaults, problems
 
 
 def render_cpp(table):
@@ -128,6 +191,15 @@ def render_cpp(table):
         out.extend(rows)
         out.append("};")
         arrays.append((c["id"], c["label"], arr, len(rows)))
+    defaults, problems = preset_key_defaults(table)
+    if problems:
+        raise SystemExit("\n".join(problems))
+    out.append("static const GraphicsPresetValue kGraphicsPresetDefaults[] = {")
+    for cfg, key, val in defaults:
+        section, name = key.split("/", 1)
+        val = val.replace("\\", "\\\\").replace('"', '\\"')
+        out.append('    {"%s", "%s", "%s", "%s"},' % (cfg, section, name, val))
+    out.append("};")
     out.append("static const GraphicsPreset kGraphicsPresetTable[] = {")
     for cid, label, arr, count in arrays:
         out.append('    {"%s", "%s", %s, %d},' % (cid, label, arr, count))

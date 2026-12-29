@@ -41,6 +41,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/svc.h"
 #include "nxrt/config.h"
+#include "nxrt/render_quality.h"
 #include "nxrt/jc2_mouse.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hd_rumble.h"
@@ -397,12 +398,12 @@ void publish_live_mouse_config(const MouseSettings& m) {
 // The F1 render quality: the upscaler's input as a share of the output height (table in nxrt/render_quality.h).
 }  // namespace
 
-// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size), else 1080.
+// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size),
+// else the operation mode's own default (docked 1080p, handheld 720p).
 int render_output_height() {
     const std::string am = config_get_str("am", "resolution", "");
-    const size_t x = am.find_first_of("xX");
-    const int h = x == std::string::npos ? 0 : std::atoi(am.c_str() + x + 1);
-    return h >= 720 && h <= 4320 ? h : 1080;
+    const std::string mode = config_get_str("am", "operation_mode", "docked");
+    return render_quality_output_height(am.c_str(), mode.c_str());
 }
 
 namespace {

@@ -57,6 +57,7 @@
       "choices": [
         { "value": "auto", "label": "60 fps" },
         { "value": "30", "label": "30 fps" },
+        { "value": "60", "label": "60 fps (locked)" },
         { "value": "120", "label": "120 fps" },
         { "value": "144", "label": "144 fps" },
         { "value": "165", "label": "165 fps" },
@@ -534,7 +535,7 @@
       "slider": { "min": -0.5, "max": 0.5, "step": 0.01, "format": "%g", "percent": true }
     },
     {
-      "id": "present_mode", "label": "V-sync", "group": "Display", "in": "main", "key": "gfx/present_mode", "default": "fifo",
+      "id": "present_mode", "label": "V-sync", "group": "Display", "in": "main", "key": "gfx/present_mode", "default": "mailbox",
       "choices": [
         { "value": "fifo", "label": "On" },
         { "value": "mailbox", "label": "Fast (mailbox)" },
@@ -543,7 +544,7 @@
     },
     {
       "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics", "in": "main", "key": "xc3/graphics_preset", "default": "custom",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency and 67% render quality. Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
       "choices": [
         { "value": "custom", "label": "Custom" },
         { "value": "low", "label": "Low" },
@@ -601,7 +602,7 @@
     },
     {
       "id": "frame_gen", "label": "Frame generation", "group": "Graphics", "in": "main", "key": "dlss/frame_gen", "default": "0",
-      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs Windows and an RTX 40 or newer card; the launcher downloads NVIDIA's files the first time it is chosen. AMD FSR 3 works on Windows and Linux on any supported Vulkan card. AMD FSR 4 needs a Radeon RX 9000 card and uses FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Keep vsync and low latency off. Takes effect after a restart.",
+      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs Windows and an RTX 40 or newer card; the launcher downloads NVIDIA's files the first time it is chosen. AMD FSR 3 works on Windows and Linux on any supported Vulkan card. AMD FSR 4 needs a Radeon RX 9000 card and uses FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Works with the preset defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to Custom. Takes effect after a restart.",
       "choices": [
         { "value": "0", "label": "Off" },
         { "value": "1", "label": "NVIDIA DLSS (RTX 40 and newer)" },
@@ -700,7 +701,7 @@
       ]
     },
     {
-      "id": "low_latency", "label": "Low latency", "group": "Graphics", "in": "controls", "key": "latency/mode", "default": "off",
+      "id": "low_latency", "label": "Low latency", "group": "Graphics", "in": "controls", "key": "latency/mode", "default": "auto",
       "help": "NVIDIA Reflex or AMD Anti-Lag 2, whichever the GPU has: less delay between a button and the picture.",
       "choices": [
         { "value": "off", "label": "Off" },
@@ -1230,6 +1231,8 @@
         "id": "low", "label": "Low",
         "values": {
           "main": {
+            "am/operation_mode": "docked",
+            "gfx/present_mode": "mailbox",
             "xc3/scene_scaling": "true",
             "xc3/grass_distance": "1",
             "xc3/grass_dense_distance": "1",
@@ -1242,7 +1245,8 @@
             "upscale/render_quality": "performance"
           },
           "controls": {
-            "display/anisotropy": "2"
+            "display/anisotropy": "2",
+            "latency/mode": "auto"
           }
         }
       },
@@ -1250,6 +1254,8 @@
         "id": "medium", "label": "Medium",
         "values": {
           "main": {
+            "am/operation_mode": "docked",
+            "gfx/present_mode": "mailbox",
             "xc3/scene_scaling": "true",
             "xc3/grass_distance": "1",
             "xc3/grass_dense_distance": "1",
@@ -1262,7 +1268,8 @@
             "upscale/render_quality": "quality"
           },
           "controls": {
-            "display/anisotropy": "8"
+            "display/anisotropy": "8",
+            "latency/mode": "auto"
           }
         }
       },
@@ -1270,6 +1277,8 @@
         "id": "high", "label": "High",
         "values": {
           "main": {
+            "am/operation_mode": "docked",
+            "gfx/present_mode": "mailbox",
             "xc3/scene_scaling": "true",
             "xc3/grass_distance": "1",
             "xc3/grass_dense_distance": "1",
@@ -1282,7 +1291,8 @@
             "upscale/render_quality": "native"
           },
           "controls": {
-            "display/anisotropy": "16"
+            "display/anisotropy": "16",
+            "latency/mode": "auto"
           }
         }
       },
@@ -1290,6 +1300,8 @@
         "id": "ultra", "label": "Ultra",
         "values": {
           "main": {
+            "am/operation_mode": "docked",
+            "gfx/present_mode": "mailbox",
             "xc3/scene_scaling": "false",
             "xc3/grass_distance": "4",
             "xc3/grass_dense_distance": "2",
@@ -1302,7 +1314,8 @@
             "upscale/render_quality": "native"
           },
           "controls": {
-            "display/anisotropy": "16"
+            "display/anisotropy": "16",
+            "latency/mode": "auto"
           }
         }
       },
@@ -1324,12 +1337,12 @@
             "xc3/aspect": "16:10",
             "xc3/hud": "fit",
             "upscale/render_quality": "console",
-            "gfx/present_mode": "fifo"
+            "gfx/present_mode": "mailbox"
           },
           "controls": {
             "display/fps_limit": "30",
             "display/anisotropy": "4",
-            "latency/mode": "off"
+            "latency/mode": "auto"
           }
         }
       },
@@ -1347,15 +1360,13 @@
             "xc3/pickup_distance": "2",
             "nvn/mirror_capture": "auto",
             "am/operation_mode": "docked",
-            "xc3/aspect": "16:9",
-            "xc3/hud": "fit",
             "upscale/render_quality": "quality",
-            "gfx/present_mode": "fifo"
+            "gfx/present_mode": "mailbox"
           },
           "controls": {
-            "display/fps_limit": "auto",
+            "display/fps_limit": "60",
             "display/anisotropy": "16",
-            "latency/mode": "off"
+            "latency/mode": "auto"
           }
         }
       }
