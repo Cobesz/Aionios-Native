@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 
 RECORD = struct.Struct("<III52s")
-ACTIONS = (b"S_ladder_", b"S_gimmick_coop_")
+ACTIONS = (b"S_ladder_", b"S_climb_", b"S_gimmick_coop_")
 
 
 def check(ok):
@@ -117,7 +117,7 @@ def add_states(hero, party):
     original = {name(x): x for x in links(target)}
     donor = {name(x): x for x in links(source)}
     check(b"S_move" in original and not any(k.startswith(ACTIONS) for k in original))
-    check(b"S_ladder_up_start" in donor and b"S_gimmick_coop_01" in donor)
+    check(b"S_ladder_up_start" in donor and b"S_climb_grab" in donor and b"S_gimmick_coop_01" in donor)
 
     def actions(offset):
         return [x for x in links(offset) if name(x + 8).startswith(ACTIONS)]
@@ -147,9 +147,9 @@ def extend(raw, stem, donor, source):
     check(other.count(donor) == 1 and len(stem) == len(donor))
     files[main] = key, add_states(graph, other.replace(donor, stem))
     for name, entry in source.items():
-        if name.endswith(b".anm") and name.startswith((b"ladder", b"landing_ladder", b"gimmick_coop_")):
+        if name.endswith(b".anm") and name.startswith((b"ladder", b"landing_ladder", b"climb_", b"landing_climb", b"gimmick_coop_")):
             files.setdefault(name, entry)
-    check(b"ladder_up.anm" in files and b"gimmick_coop_01.anm" in files)
+    check(b"ladder_up.anm" in files and b"climb_up.anm" in files and b"gimmick_coop_01.anm" in files)
     return pack(raw[:160], files)
 
 

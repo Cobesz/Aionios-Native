@@ -2004,8 +2004,8 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
                         "Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place.",
                         "xc3", "remember_tactics", "off", kTactics, kTacticsZh, kTacticsEn, 3, false);
         card_ini_choice(p, "hero_leader", "操控英雄", "Play as heroes",
-                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯和开启空投补给的动作。可在“英雄战斗面板”中选择战斗时左侧显示的内容。",
-                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",
+                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯、攀爬藤蔓和开启空投补给的动作。可在“英雄战斗面板”中选择战斗时左侧显示的内容。",
+                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add animations for ladders, climbable vines and supply drops. The Hero battle panel setting controls the left side in combat.",
                         "xc3", "hero_leader", "false", kHero, kHeroZh, kHeroEn, 2, false);
         static constexpr const char* kPanel[] = {"tactics", "interlink"};
         static constexpr const char* kPanelZh[] = {"战术", "灵衔连结组合"};
