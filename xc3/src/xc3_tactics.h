@@ -28,21 +28,27 @@ struct Orders {
 
 // A Hero can visit one pair at a time. Only follow that pair through
 // transformation, a change of pilot and the eventual return to the field.
+struct FieldReturn {
+    uint32_t pilot = 0, hero = 0;
+};
+
 struct Visit {
-    enum Phase { Request, Starting, Switching, Controlling, Returning };
-    enum Action { Cancel, Wait, TakeForm, RestoreHero };
+    enum Phase { Request, Starting, Switching, Controlling, Returning, AfterBattle };
+    enum Action { Cancel, Wait, TakeForm, RestoreHero, ReturnField };
     uint32_t hero = 0;
     int pair = 0;
     Phase phase = Request;
     unsigned waiting = 0;
     uint64_t battle = 0;
     uint8_t first = 0, second = 0;
+    uint32_t field_pilot = 0;
 
     static unsigned pilot(unsigned native, bool a, bool b) {
         return native ? native : a ? 1u : b ? 2u : 0u;
     }
 
     Action next(bool fighting, bool active, bool changing, bool on_form, bool on_hero, uint8_t slot, bool locked) {
+        field_pilot = 0;
         if (phase == Request) return Cancel;   // the game skipped the input this tick
         if (phase == Starting || phase == Switching) {
             if (!on_form) {
@@ -56,8 +62,15 @@ struct Visit {
         if (!on_form && slot != first && slot != second) return Cancel;
         if (fighting && on_form && phase == Controlling) return Wait;
         if (fighting && !on_form && active && !changing) return Cancel;
-        phase = Returning;
+        // A busy pilot can spend most of the battle retry window finishing an Art.
+        // Give the field its own bounded wait for the victory sequence to finish.
+        if (phase == AfterBattle && fighting) return Cancel;
+        if (!fighting && phase != AfterBattle) waiting = 0;
+        phase = fighting ? Returning : AfterBattle;
         if (++waiting > 90) return Cancel;
+        // After teardown the battle lock stays set. Wait for the game to finish
+        // changing back to a pilot, then ask the field controller to switch.
+        if (!fighting && !active && !changing && !on_form) return ReturnField;
         return changing || locked ? Wait : RestoreHero;
     }
 };
@@ -70,6 +83,8 @@ inline int pair_for(uint32_t dpad) {
 struct Ctx;
 
 bool xc3_hero_fighter(Ctx* c, uint64_t fighter);
+xc3::tactics::FieldReturn xc3_field_return(uint64_t battle);
+void xc3_cancel_visit();
 bool xc3_change_leader(Ctx* c, uint64_t battle, uint64_t from, uint32_t target, bool form);
 bool xc3_hero_tactics();
 uint32_t xc3_hero_pairs();
