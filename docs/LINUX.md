@@ -132,9 +132,13 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   Registered protection changes and new reservations now leave the maps cache alone, `VirtualQuery` answers registered
   ranges from `g_mem` and stops free gaps at the next registered region, released registered ranges are removed from
   the cached snapshot in place, and the maps file is parsed from one buffered read. `memory.virtual_query_tracks_registered_mappings_without_map_reload`
-  covers it. A scripted 240 fps field/menu run with the player's save (title → field → movement → attack → menu) now
-  shows no watchdog freeze after boot (was 0.5-1.2 s freezes on movement and on opening the main menu), steady
-  192-207 fps in field (was 151-194 with repeated stalls) and no slow frame over 300 ms after entering the field.
+  covers it. A follow-up race fix captures the maps generation before reading `/proc/self/maps`, so a concurrent
+  direct mapping (for example an IPC staging buffer) created while another thread reloads the cache is not hidden
+  from `is_mapped()` until the 500 ms refresh; `memory.aligned_allocation_stays_visible_while_maps_cache_reloads`
+  covers the concurrent case. A scripted 240 fps field/menu run with the player's save (title → field → movement →
+  attack → menu) now shows no watchdog freeze after boot (was 0.5-1.2 s freezes on movement and on opening the main
+  menu), steady 192-207 fps in field (was 151-194 with repeated stalls) and no slow frame over 300 ms after entering
+  the field.
   Two game-driven loading pauses remain: the boot-time title asset load (~1.9 s on this machine, down from ~3.4 s
   once the maps reload storm was removed) while the game's own CPU loading code runs, and one ~0.55 s texture upload
   and memory-pool import pause when the field first loads.

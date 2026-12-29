@@ -275,6 +275,12 @@ std::atomic<uint64_t> g_maps_gen{1};
 void invalidate_maps() { g_maps_gen.fetch_add(1, std::memory_order_acq_rel); }
 
 void load_maps_locked() {
+    // Capture the generation before reading the snapshot. Another thread can create or release a direct mapping (and
+    // bump g_maps_gen) while /proc/self/maps is read; storing the generation observed at the end would stamp the older
+    // snapshot as current and hide that mapping until the 500 ms refresh. For example the audio pacing thread probes a
+    // sample buffer through is_mapped() while another thread stages IPC buffers with _aligned_malloc(), which made
+    // guest_readable() intermittently reject valid buffers.
+    const uint64_t gen = g_maps_gen.load(std::memory_order_acquire);
     g_maps_entries.clear();
     const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
     if (fd >= 0) {
@@ -338,7 +344,7 @@ void load_maps_locked() {
             g_maps_entries.push_back(std::move(m));
         }
     }
-    g_maps_loaded_gen = g_maps_gen.load(std::memory_order_acquire);
+    g_maps_loaded_gen = gen;
     g_maps_loaded_at = std::chrono::steady_clock::now();
 }
 
