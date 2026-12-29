@@ -365,7 +365,7 @@ listen('engine-done', async ({ payload }) => {
       toast('DLSS Frame Generation could not be downloaded' + (lastError ? ': ' + lastError : '.'), true);
     } else {
       // Without the DLLs the runtime would fall back on its own; say so now and put the old choice back.
-      await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore) === job ? 'taau' : upscalerBefore }).catch(() => {});
+      await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore, status && status.engine) === job ? 'taau' : upscalerBefore }).catch(() => {});
       toast(lastError || filesName[job] + ' could not be downloaded.', true);
     }
   } else if (job === 'update') {

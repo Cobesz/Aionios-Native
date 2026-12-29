@@ -86,6 +86,13 @@ class FsrDownloadTests(unittest.TestCase):
             self.L.ini.write_text("[dlss]\nupscaler = %s\n" % word, encoding="utf-8")
             self.assertEqual(setup.wants_fsr(self.L), want, word)
 
+    def test_custom_fsr_dll_needs_no_download(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\n[upscale]\nfsr_dll = C:/missing/custom.dll\n", encoding="utf-8")
+        self.assertTrue(setup.fsr_ready(self.L))
+        self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(self.server.asked, [])
+        self.assertIn("fsr_dll is set", self.lines[-1])
+
 
 class FsrLinuxTests(unittest.TestCase):
     """Linux: FSR 3.1 is linked into the runtime; FSR 4 is built on demand from AMD's DLL with fsr4up-vk."""
@@ -173,6 +180,14 @@ class FsrLinuxTests(unittest.TestCase):
             self.assertFalse(setup.ensure_fsr(self.L, self.r))
         self.assertFalse(setup.fsr_ready(self.L))
         self.assertIn("does not match its checksum", self.lines[-1])
+
+    def test_custom_fsr_dll_skips_linux_build_even_when_missing(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\n[upscale]\nfsr_dll = /missing/custom.so\n", encoding="utf-8")
+        with mock.patch.object(setup, "_run_fsr4", side_effect=AssertionError("must not build")):
+            self.assertTrue(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(self.server.asked, [])
+        self.assertEqual(self.lines[-1], "fsr: [upscale] fsr_dll is set; using the configured FSR library and preparing none")
 
 
 if __name__ == "__main__":

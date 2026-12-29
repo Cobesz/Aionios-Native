@@ -231,6 +231,8 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [Arm astc-encoder](https://github.com/ARM-software/astc-encoder) (Apache-2.0) | ASTC texture decoder used by the Windows texture transcoder |
 | [seedds/nxnative](https://github.com/seedds/nxnative) | Opus audio decoding and the XC3 Switch 2 profile used as a reference |
 | [Three-Dola / RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble support (MIT or Apache-2.0) |
+| [auz466/fsr4up-vk](https://github.com/auz466/fsr4up-vk) (MIT) | Linux FSR 4.1.2 upscaler provider sources, built on the player's PC from AMD's FidelityFX DLL |
+| [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrapper and shader permutation generator for FSR 3.1 |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |
 
 See [project provenance](xc3/PROVENANCE.md), [runtime modifications](third_party/fefw-recomp/MODIFICATIONS.md)

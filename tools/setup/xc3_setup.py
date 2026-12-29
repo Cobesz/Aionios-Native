@@ -1858,7 +1858,14 @@ def _fsr4_linux_ready(L):
     return True   # a library the player prepared by hand
 
 
+def _fsr_dll_override(L):
+    """A player-provided FSR library in [upscale] fsr_dll; the setup neither downloads nor builds for it."""
+    return ini_get(L.ini, "upscale", "fsr_dll").strip()
+
+
 def fsr_ready(L):
+    if _fsr_dll_override(L):
+        return True
     if not IS_WIN:
         return _fsr4_linux_ready(L)
     d = fsr_dir(L)
@@ -1918,6 +1925,9 @@ def _fetch_fsr_file(name, dest, r, done0, total):
 def _ensure_fsr_linux(L, r):
     if ini_get(L.ini, "dlss", "upscaler").lower() == "fsr3":
         r.log("fsr: AMD FSR 3.1 is built into the Linux runtime; no files to download")
+        return True
+    if _fsr_dll_override(L):
+        r.log("fsr: [upscale] fsr_dll is set; using the configured FSR library and preparing none")
         return True
     if _fsr4_linux_ready(L):
         return True
@@ -1990,6 +2000,9 @@ def ensure_fsr(L, r):
 
 def ensure_fsr_windows(L, r):
     """Fetch AMD's FSR DLLs into upscalers\\fsr3 (only the missing or damaged ones). True when all are there."""
+    if _fsr_dll_override(L):
+        r.log("fsr: [upscale] fsr_dll is set; using the configured FSR DLL and preparing none")
+        return True
     import urllib.request
     d = fsr_dir(L)
     todo = [n for n, (_, _, sha) in FSR_FILES.items() if not (d / n).is_file() or sha256_file(d / n) != sha]
@@ -2374,9 +2387,9 @@ def play_once(a, seconds):
     # the runtime says so in its log and upscales with the built-in temporal upscaler instead.
     if (wants_dlss(L) or wants_framegen(L)) and not dlss_ready(L):
         ensure_dlss(L, Reporter(L.logs / "setup.log"))
-    if not IS_WIN and wants_fsr4(L) and not fsr_ready(L):
+    if not IS_WIN and wants_fsr4(L) and not fsr_ready(L) and not _fsr_dll_override(L):
         ensure_fsr(L, Reporter(L.logs / "setup.log"))
-    if IS_WIN and wants_fsr(L) and not fsr_ready(L) and not ini_get(L.ini, "upscale", "fsr_dll"):   # the same for AMD FSR
+    if IS_WIN and wants_fsr(L) and not fsr_ready(L) and not _fsr_dll_override(L):   # the same for AMD FSR
         ensure_fsr(L, Reporter(L.logs / "setup.log"))
     log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
     argv = [str(L.exe), "--exefs", str(L.code_exefs()), "--link", "host", "--gfx", "headless" if a.headless else "window",
