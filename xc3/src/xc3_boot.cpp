@@ -94,6 +94,7 @@ void xc3_save_date_install();                 // xc3_save_date.cpp
 #include "xc3ns2/xc3ns2_game.h"
 #include "xc3_modules.h"
 #include "xc3_shortcuts.h"
+#include "xc3_mark_checked.h"
 
 #include "play_types.h"
 
@@ -1839,6 +1840,7 @@ int main(int argc, char **argv) {
     xc3_save_date_install();        // [xc3] save_dates: a save dated later than its file was written is read with the file's time (xc3_save_date.cpp)
     xc3::combat_buttons::install(main_base);    // [pad] combat_by_position: fights and shortcuts by position, menus by label (xc3_combat_buttons.cpp)
     xc3::shortcuts::install(main_base);         // keys and spare pad buttons that open a page at once (F1 menu, Key bindings; xc3_shortcuts.cpp)
+    xc3::mark_checked::install(main_base);      // Items-style ZR action in Tips and Training Drills
     xc3::quit_menu::install(main_base);         // [xc3] quit_in_menus: "Return to Desktop" under System, "Quit Game" on the title screen (xc3_quit_menu.cpp)
 
     // Only the input to the tick countdown. The manager's elapsed time,
