@@ -72,6 +72,13 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
             self.assertIn('= "3.22.1"', wf, name)
             self.assertIn("libxtst-dev", wf, name)
+            self.assertIn("glslang-tools", wf, name)
+
+    def test_linux_package_ships_the_fsr4_source(self):
+        src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
+        self.assertIn('"fsr4up-vk"', src)
+        self.assertTrue((ROOT / "third_party" / "fsr4up-vk" / "src" / "fsr4up.cpp").is_file())
+        self.assertTrue((ROOT / "third_party" / "fsr4up-vk" / "data" / "model.json").is_file())
 
     def test_release_workflow_uploads_artifacts_only(self):
         wf = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")

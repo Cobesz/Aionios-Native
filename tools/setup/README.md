@@ -87,12 +87,23 @@ With `[dlss] frame_gen = 1` (the launcher's Frame generation) two more files com
 ## AMD FSR
 
 `[dlss] upscaler = fsr3` or `fsr4` hands the same calls to AMD FSR through the FidelityFX API
-(`runtime/src/gfx/extras/temporal_ffx.cpp`). `fsr` reads the two signed Vulkan DLLs (`amd_fidelityfx_loader_vk`,
-`amd_fidelityfx_upscaler_vk`) and AMD's licence out of the tag v2.4.0 of the FidelityFX SDK repository (35 MB), checks
-each against `FSR_FILES`, and puts them in `<data>\bin\upscalers\fsr3`, where the runtime looks. `play` does the same
-first when one of the two is chosen and a file is missing (not when `[upscale] fsr_dll` names a DLL of the player's
-own); if the download fails the runtime uses its built-in temporal upscaler. One DLL holds FSR 3.1 and FSR 4, and says
-itself which of them the card can run.
+(`runtime/src/gfx/extras/temporal_ffx.cpp`). On Windows `fsr` reads the two signed Vulkan DLLs
+(`amd_fidelityfx_loader_vk`, `amd_fidelityfx_upscaler_vk`) and AMD's licence out of the tag v2.4.0 of the FidelityFX
+SDK repository (35 MB), checks each against `FSR_FILES`, and puts them in `<data>\bin\upscalers\fsr3`, where the
+runtime looks. `play` does the same first when one of the two is chosen and a file is missing (not when `[upscale]
+fsr_dll` names a DLL of the player's own); if the download fails the runtime uses its built-in temporal upscaler.
+One DLL holds FSR 3.1 and FSR 4, and says itself which of them the card can run.
+
+On Linux, AMD ships no native Vulkan library, so `fsr` prepares FSR 4 differently: FSR 3.1 is built into
+`libxc3_rt.so` from the FidelityFX SDK v1.1.4 sources (`runtime/third_party/amd_ffx_sdk`, MIT), while FSR 4.1.2 is
+built on the player's PC by the vendored `fsr4up-vk` source (`third_party/fsr4up-vk`, MIT, pinned commit) from AMD's
+SHA-256-checked `amd_fidelityfx_upscaler_vk.dll` of FidelityFX SDK v2.4.0, using the Zig compiler `prepare` already
+fetched. The result, `amd_fidelityfx_upscaler_vk.so` (about 69 MB), goes into `<data>/bin/upscalers/fsr3/` beside
+AMD's licence and `SOURCE.txt`; `fsr` verifies the stamped source/AMD-DLL version and skips rebuilding when it is
+current. Selecting `fsr3` on Linux needs no download, selects the linked FSR 3.1.4, and `fsr4` selects the built
+FSR 4.1.2 library when the card can run it, falling back to FSR 3.1 otherwise. The launcher and `play` run this
+preparation when FSR 4 is selected and the library is missing. Building `libxc3_rt.so` on Linux needs
+`glslang-tools` (`glslangValidator`) to generate the FSR 3.1 shader permutations; the shipped runtime does not.
 
 ## Other files
 

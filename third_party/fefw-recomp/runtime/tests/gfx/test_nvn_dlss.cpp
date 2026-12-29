@@ -743,4 +743,7 @@ NXTEST_ALONE(upscaler_words) {
     CHECK(nxrt::nvn::dlss_live_info().sharpness == 1.0f);
     CHECK_EQ(nxrt::extras::ffx_version_for("FSR4"), std::string("4"));
     CHECK_EQ(nxrt::extras::ffx_version_for("fsr3"), std::string("3.1"));
+#ifndef _WIN32
+    CHECK(nxrt::extras::temporal_ffx_available());   // FSR 3.1 is built into the Linux runtime
+#endif
 }
