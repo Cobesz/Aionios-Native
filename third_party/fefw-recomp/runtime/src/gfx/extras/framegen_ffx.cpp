@@ -754,16 +754,6 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateIn
     VkSwapchainCreateInfoKHR c2 = *ci;
     c2.oldSwapchain = VK_NULL_HANDLE;
     if (c2.presentMode != VK_PRESENT_MODE_FIFO_KHR) {
-#ifndef _WIN32
-        // Keep the renderer's immediate/mailbox choice on Linux: a Wayland FIFO swapchain can be throttled to ~20 fps by
-        // the compositor, and the presets use mailbox so frame generation stays responsive.
-        static bool told = false;
-        if (!told) {
-            told = true;
-            NXLOG_I(kTag, "FSR frame generation: keeping present mode %d on Linux (the renderer's present mode decides pacing)",
-                    static_cast<int>(c2.presentMode));
-        }
-#else
         static bool told = false;
         if (!told) {
             told = true;
@@ -771,7 +761,6 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateIn
                     static_cast<int>(c2.presentMode));
         }
         c2.presentMode = VK_PRESENT_MODE_FIFO_KHR;
-#endif
     }
 
     if (f.sc_ctx && f.create_sc && f.destroy_sc) {

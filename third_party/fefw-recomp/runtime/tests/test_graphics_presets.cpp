@@ -6,6 +6,7 @@
 #include "nxrt/config.h"
 #include "nxrt/graphics_presets.h"
 #include "nxrt/host_device.h"
+#include "nxrt/play.h"
 #include "nxrt/render_quality.h"
 #include "../src/gfx/play/play_presets.h"
 #include "../src/gfx/play/play_types.h"
@@ -278,7 +279,7 @@ NXTEST(preset_switch_without_saved_baseline_restores_defaults) {
     std::filesystem::remove(main_path, ec);
 }
 
-NXTEST(preset_legacy_leftovers_are_cleared_once_and_baseline_recorded) {
+NXTEST(preset_uncertain_legacy_values_are_preserved_and_baseline_recorded) {
     namespace play = nxrt::play;
     const auto main_path = temp_ini("legacy");
     {
@@ -293,7 +294,8 @@ NXTEST(preset_legacy_leftovers_are_cleared_once_and_baseline_recorded) {
     REQUIRE(ultra != nullptr);
     play::preset_apply(*ultra, "custom", &s);
     CHECK(config_remove("xc3", "graphics_preset_saved"));
-    // Simulate the old preset code leaving Steam Deck's display settings behind while the marker says Ultra.
+    // Old code could leave these values behind; with Ultra as the only known previous preset their origin is uncertain,
+    // so they must be preserved instead of being matched against Steam Deck.
     CHECK(config_write("am", "operation_mode", "handheld"));
     CHECK(config_write("xc3", "aspect", "16:10"));
     CHECK(config_write("xc3", "hud", "fit"));
@@ -301,16 +303,88 @@ NXTEST(preset_legacy_leftovers_are_cleared_once_and_baseline_recorded) {
     s.extras.latency.mode = nxrt::extras::LatencyMode::Off;
     CHECK(play::preset_load_reconcile(&s, temp_ini("unused2").string()));
     CHECK(config_get_str("am", "operation_mode", "") == "docked");
-    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
-    CHECK(config_get_str("am", "resolution", "") == "2560x1440");   // no other preset sets this resolution, so it is kept
-    CHECK(s.display.fps_cap == -1);
+    CHECK(config_get_str("xc3", "aspect", "") == "16:10");
+    CHECK(config_get_str("xc3", "hud", "") == "fit");
+    CHECK(config_get_str("am", "resolution", "") == "2560x1440");
+    CHECK(s.display.fps_cap == 30);
     CHECK(graphics_preset_current() == "ultra");
     CHECK(!graphics_preset_saved_read().empty());
     std::error_code ec;
     std::filesystem::remove(main_path, ec);
 }
 
-NXTEST(preset_single_handheld_leftover_is_cleared_on_first_apply) {
+NXTEST(preset_custom_display_values_survive_selecting_ultra) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("custom_display");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\nresolution = 1280x720\n"
+               "[xc3]\naspect = 16:9\ngraphics_preset = ultra\ngraphics_preset_applied = custom\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    config_set("host", "handheld", "off");
+    play::Settings s;
+    s.display.fps_cap = 30;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Auto;
+    CHECK(play::preset_load_reconcile(&s, temp_ini("unused_custom").string()));
+    CHECK(config_get_str("am", "resolution", "") == "1280x720");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(s.display.fps_cap == 30);
+    CHECK(graphics_preset_current() == "ultra");
+    CHECK(graphics_preset_applied() == "ultra");
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_known_previous_preset_clears_only_matching_values_without_baseline) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("known_prev");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = docked\nresolution = 1280x720\n"
+               "[gfx]\npresent_mode = mailbox\n"
+               "[xc3]\naspect = 16:10\nhud = fit\ngraphics_preset = ultra\ngraphics_preset_applied = steam_deck\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    config_set("host", "handheld", "off");
+    play::Settings s;
+    s.display.fps_cap = 60;
+    s.display.anisotropy = 4;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Auto;
+    CHECK(play::preset_load_reconcile(&s, temp_ini("unused_known").string()));
+    CHECK(config_get_str("am", "resolution", "") == "1920x1080");   // matched Steam Deck: known previous value
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(s.display.fps_cap == 60);                                   // did not match Steam Deck: manual value preserved
+    CHECK(config_get_str("am", "operation_mode", "") == "docked");
+    CHECK(graphics_preset_current() == "ultra");
+    CHECK(graphics_preset_applied() == "ultra");
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST_ALONE(custom_handheld_mode_survives_play_load) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("custom_handheld_load");
+    const auto controls_path = temp_ini("custom_handheld_load_controls");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[host]\nhandheld = off\n"
+               "[am]\noperation_mode = handheld\nresolution = 1920x1080\n"
+               "[xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    const auto controls = play::default_settings();
+    REQUIRE(play::save_settings(controls_path.string(), controls, nullptr));
+    config_set("play", "controls", controls_path.string().c_str());
+    CHECK(play::load());
+    CHECK(config_get_str("am", "operation_mode", "") == "handheld");
+    CHECK(read_file(main_path).find("operation_mode = handheld") != std::string::npos);
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+    std::filesystem::remove(controls_path, ec);
+}
+
+NXTEST(preset_quality_preset_applies_docked_operation_mode) {
     namespace play = nxrt::play;
     const auto main_path = temp_ini("handheld_leftover");
     {

@@ -269,55 +269,30 @@ impl Table {
         }
     }
 
-    /// Older files did not keep restore baselines. Clear obvious leftovers of another preset (non-default values that
-    /// match another preset's setting) before a preset is applied or changed. A value matching no preset is kept.
-    fn cleanup_legacy_leftovers(
+    fn effective_current_value(&self, config: &str, key: &str, inis: &BTreeMap<String, Ini>) -> String {
+        let (sec, name) = split_key(key);
+        inis.get(config)
+            .and_then(|i| i.get(sec, name))
+            .filter(|v| !v.is_empty())
+            .map(|v| v.to_string())
+            .unwrap_or_else(|| self.setting_default(config, key))
+    }
+
+    /// A key is known to carry the previous preset's value only when that preset owns it and the current value still
+    /// equals that preset's effective value; anything else is manual/uncertain and must be preserved.
+    fn previous_value_in_place(
         &self,
-        active: &PresetChoice,
-        inis: &mut BTreeMap<String, Ini>,
-    ) -> Result<BTreeSet<String>, String> {
-        let mut matches: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
-        let choices = self.presets.as_ref().map(|p| p.choices.as_slice()).unwrap_or(&[]);
-        for (cfg, key) in self.preset_union_keys() {
-            if self.preset_value(active, &cfg, &key).is_some() {
-                continue;
-            }
-            let (sec, name) = split_key(&key);
-            let default = self.setting_default(&cfg, &key);
-            let cur = inis
-                .get(&cfg)
-                .and_then(|i| i.get(sec, name))
-                .unwrap_or_else(|| default.clone());
-            if low_word(&cur) == low_word(&default) {
-                continue;
-            }
-            for other in choices {
-                if other.id == active.id {
-                    continue;
-                }
-                if let Some(ov) = self.preset_value(other, &cfg, &key) {
-                    if low_word(ov) == low_word(&cur) {
-                        matches.entry(other.id.clone()).or_default().push((cfg.clone(), key.clone()));
-                    }
-                }
-            }
-        }
-        let mut done: BTreeSet<(String, String)> = BTreeSet::new();
-        let mut touched = BTreeSet::new();
-        for (_, keys) in matches {
-            for (cfg, key) in keys {
-                if !done.insert((cfg.clone(), key.clone())) {
-                    continue;
-                }
-                let (sec, name) = split_key(&key);
-                let def = self.setting_default(&cfg, &key);
-                if let Some(ini) = inis.get_mut(&cfg) {
-                    ini.set(sec, name, &def);
-                    touched.insert(cfg);
-                }
-            }
-        }
-        Ok(touched)
+        previous: &PresetChoice,
+        config: &str,
+        key: &str,
+        inis: &BTreeMap<String, Ini>,
+        handheld_host: bool,
+    ) -> bool {
+        let Some(raw) = self.preset_value(previous, config, key) else {
+            return false;
+        };
+        let want = self.preset_effective_value(previous, config, key, raw, handheld_host);
+        low_word(&self.effective_current_value(config, key, inis)) == low_word(want)
     }
 
     fn apply_preset_values_with_restore(
@@ -333,12 +308,12 @@ impl Table {
         for (cfg, key) in self.preset_union_keys() {
             let joined = format!("{cfg}/{key}");
             let owned_new = self.preset_value(preset, &cfg, &key).is_some();
-            let owned_prev = previous.and_then(|p| self.preset_value(p, &cfg, &key)).is_some();
+            let prev_here = previous.map_or(false, |p| self.previous_value_in_place(p, &cfg, &key, inis, handheld_host));
             let (sec, name) = split_key(&key);
             if owned_new {
                 let baseline = if let Some(v) = saved.get(&joined) {
                     v.clone()
-                } else if owned_prev {
+                } else if prev_here {
                     Some(self.setting_default(&cfg, &key))
                 } else {
                     inis.get(&cfg).and_then(|i| i.get(sec, name))
@@ -353,7 +328,7 @@ impl Table {
                     None => ini.remove(sec, name),
                 }
                 touched.insert(cfg);
-            } else if owned_prev {
+            } else if prev_here {
                 let def = self.setting_default(&cfg, &key);
                 let ini = inis
                     .get_mut(&cfg)
@@ -567,7 +542,6 @@ impl Table {
         let diverged = raw_preset.map_or(false, |p| self.preset_diverged(p, &inis, &applied, handheld));
         let consistent = raw_preset.filter(|_| !diverged);
 
-        let saved_empty = self.saved_entries(&inis).is_empty();
         if self.is_marker(id) {
             let presets = self.presets.as_ref().ok_or("settings.json has no presets block")?;
             let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
@@ -580,10 +554,6 @@ impl Table {
                     .preset(value)
                     .ok_or_else(|| format!("{id}: {value} is not one of its presets"))?;
                 let previous = self.preset(&applied);
-                if saved_empty {
-                    let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
-                    touched.extend(cleaned);
-                }
                 let applied_keys = self.apply_preset_values_with_restore(preset, previous, &mut inis, handheld)?;
                 touched.extend(applied_keys);
                 self.set_markers(&mut inis, &preset.id, &preset.id)?;
@@ -605,10 +575,6 @@ impl Table {
             if owned.is_some() || applied != norm(&preset.id) {
                 // Materialize the active preset before changing one of its keys or before setting something else
                 // while a just-selected preset has not been materialized yet.
-                if saved_empty {
-                    let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
-                    touched.extend(cleaned);
-                }
                 let applied_keys =
                     self.apply_preset_values_with_restore(preset, self.preset(&applied), &mut inis, handheld)?;
                 touched.extend(applied_keys);
@@ -1017,7 +983,95 @@ mod tests {
     }
 
     #[test]
-    fn single_handheld_leftover_is_cleared_on_quality_preset() {
+    fn custom_display_values_survive_switching_to_ultra() {
+        let data = temp_data("custom_display");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\nresolution = 1280x720\n[xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n",
+        )
+        .unwrap();
+        std::fs::write(data.join("controls.ini"), "[display]\nfps_limit = 30\n").unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1280x720"), "{vals:?}");
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("30"), "{vals:?}");
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"), "{vals:?}");
+        assert!(read(&data, "nxrt.ini").contains("resolution = 1280x720"));
+        assert!(read(&data, "controls.ini").contains("fps_limit = 30"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn known_previous_preset_clears_only_matching_values_without_baseline() {
+        let data = temp_data("known_prev");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\nresolution = 1280x720\noperation_mode = docked\n[gfx]\npresent_mode = mailbox\n\
+             [xc3]\naspect = 16:10\nhud = fit\ngraphics_preset = steam_deck\ngraphics_preset_applied = steam_deck\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("controls.ini"),
+            "[display]\nfps_limit = 60\nanisotropy = 4\n[latency]\nmode = auto\n",
+        )
+        .unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1920x1080"), "{vals:?}");
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"), "{vals:?}");
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("60"), "{vals:?}");
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"), "{vals:?}");
+        assert!(read(&data, "controls.ini").contains("fps_limit = 60"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn legacy_leftovers_without_known_previous_preset_are_preserved() {
+        let data = temp_data("uncertain");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\nresolution = 1280x720\noperation_mode = docked\n[gfx]\npresent_mode = mailbox\n\
+             [xc3]\naspect = 16:10\nhud = fit\ngraphics_preset = ultra\ngraphics_preset_applied = ultra\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("controls.ini"),
+            "[display]\nfps_limit = 30\nanisotropy = 4\n[latency]\nmode = auto\n",
+        )
+        .unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "low").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1280x720"), "{vals:?}");
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("30"), "{vals:?}");
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("16:10"), "{vals:?}");
+        assert_eq!(vals.get("hud").map(String::as_str), Some("fit"), "{vals:?}");
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("low"), "{vals:?}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn custom_handheld_mode_is_preserved() {
+        let data = temp_data("custom_handheld");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\noperation_mode = handheld\nresolution = 1920x1080\n\
+             [xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n",
+        )
+        .unwrap();
+        std::fs::write(data.join("controls.ini"), "[display]\nfps_limit = auto\n").unwrap();
+        let t = table();
+        assert_eq!(t.values(&data).get("operation_mode").map(String::as_str), Some("handheld"));
+        t.set(&data, "fps_limit", "60").unwrap();
+        assert_eq!(t.values(&data).get("operation_mode").map(String::as_str), Some("handheld"));
+        assert!(read(&data, "nxrt.ini").contains("operation_mode = handheld"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn quality_preset_sets_docked_operation_mode() {
         let data = temp_data("singleleftover");
         std::fs::write(
             data.join("nxrt.ini"),

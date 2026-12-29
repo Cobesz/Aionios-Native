@@ -41,7 +41,6 @@
 #include "nxrt/kernel.h"
 #include "nxrt/svc.h"
 #include "nxrt/config.h"
-#include "nxrt/host_device.h"
 #include "nxrt/render_quality.h"
 #include "nxrt/jc2_mouse.h"
 #include "nxrt/dispatch.h"
@@ -1544,20 +1543,6 @@ bool load() {
     G& st = g();
     if (st.loaded) return st.load_ok;
     st.loaded = true;
-    // Handheld console mode is only meaningful on a real handheld; a stale or accidental handheld setting on a desktop
-    // makes the game's handheld output path disagree with the desktop output resolution (zoomed/cropped picture).
-    if (!host_is_handheld()) {
-        std::string mode = config_get_str("am", "operation_mode", "docked");
-        for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        while (!mode.empty() && (mode.back() == ' ' || mode.back() == '\t' || mode.back() == '\r' || mode.back() == '\n')) mode.pop_back();
-        if (mode == "handheld") {
-            std::string err;
-            if (config_write("am", "operation_mode", "docked", &err))
-                NXLOG_W(kTag, "[am] operation_mode = handheld on a non-handheld host: changed to docked");
-            else
-                config_set("am", "operation_mode", "docked");
-        }
-    }
     st.path = config_get_str("play", "controls", "controls.ini");
     std::string err;
     const bool existed = GetFileAttributesA(st.path.c_str()) != INVALID_FILE_ATTRIBUTES;

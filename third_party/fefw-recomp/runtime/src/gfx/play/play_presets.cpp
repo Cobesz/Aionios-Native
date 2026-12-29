@@ -85,23 +85,6 @@ bool restore_value(const GraphicsPresetSavedEntry& e, const char* fallback, Sett
     return !same_text(before, settings_value_for(*settings, e.section.c_str(), e.key.c_str()));
 }
 
-std::string current_value(const GraphicsPresetValue& k, const Settings& settings) {
-    if (std::strcmp(k.config, "main") == 0) {
-        if (config_has(k.section, k.key)) return config_get_str(k.section, k.key, "");
-        return k.value;   // absent: the built-in default is in force
-    }
-    const std::string v = settings_value_for(settings, k.section, k.key);
-    return v.empty() ? std::string(k.value) : v;
-}
-
-const char* preset_value_for(const GraphicsPreset& p, const char* config, const char* section, const char* key) {
-    for (size_t i = 0; i < p.count; ++i) {
-        const GraphicsPresetValue& v = p.values[i];
-        if (std::strcmp(v.config, config) == 0 && std::strcmp(v.section, section) == 0 && std::strcmp(v.key, key) == 0) return v.value;
-    }
-    return nullptr;
-}
-
 const GraphicsPresetSavedEntry* find_saved(const std::vector<GraphicsPresetSavedEntry>& saved, const GraphicsPresetValue& k) {
     for (const GraphicsPresetSavedEntry& e : saved)
         if (e.config == k.config && e.section == k.section && e.key == k.key) return &e;
@@ -143,44 +126,40 @@ bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* setting
     return controls_changed;
 }
 
-// Older builds did not save baselines. If a preset still carries non-default values that belong to another preset's
-// device settings (Steam Deck leaves 30 fps, handheld mode and 16:10), clear those leftovers to their defaults once.
-// A value that matches no other preset (for example a hand-picked resolution) is left alone.
-bool cleanup_legacy_leftovers(const GraphicsPreset& active, Settings* settings) {
-    std::map<std::string, std::vector<size_t>> matches;
-    for (size_t i = 0; i < graphics_preset_key_count(); ++i) {
-        const GraphicsPresetValue* k = graphics_preset_key(i);
-        if (graphics_preset_owns_in(active, k->config, k->section, k->key)) continue;
-        const std::string cur = current_value(*k, *settings);
-        if (same_text(cur, k->value)) continue;
-        for (size_t p = 0; p < graphics_preset_count(); ++p) {
-            const GraphicsPreset* other = graphics_preset_at(p);
-            if (!other || std::strcmp(other->id, active.id) == 0) continue;
-            if (!graphics_preset_owns_in(*other, k->config, k->section, k->key)) continue;
-            const char* ov = preset_value_for(*other, k->config, k->section, k->key);
-            if (ov && same_text(cur, ov)) matches[other->id].push_back(i);
-        }
+// The current file/settings value of a preset key, with an absent main key meaning the built-in default.
+std::string current_value(const GraphicsPresetValue& k, const Settings& settings) {
+    if (std::strcmp(k.config, "main") == 0) {
+        if (config_has(k.section, k.key)) return config_get_str(k.section, k.key, "");
+        return k.value;
     }
-    std::vector<bool> done(graphics_preset_key_count(), false);
-    bool controls_changed = false;
-    int cleared = 0;
-    for (const auto& m : matches) {
-        for (size_t idx : m.second) {
-            if (done[idx]) continue;
-            done[idx] = true;
-            const GraphicsPresetValue* k = graphics_preset_key(idx);
-            GraphicsPresetSavedEntry def;
-            def.config = k->config;
-            def.section = k->section;
-            def.key = k->key;
-            def.value = k->value;
-            def.present = true;
-            if (restore_value(def, k->value, settings)) controls_changed = true;
-            ++cleared;
-        }
+    const std::string v = settings_value_for(settings, k.section, k.key);
+    return v.empty() ? std::string(k.value) : v;
+}
+
+GraphicsPresetSavedEntry current_entry(const GraphicsPresetValue& k, const Settings& settings) {
+    GraphicsPresetSavedEntry e;
+    e.config = k.config;
+    e.section = k.section;
+    e.key = k.key;
+    if (std::strcmp(k.config, "main") == 0) {
+        e.present = config_has(k.section, k.key);
+        e.value = e.present ? config_get_str(k.section, k.key, "") : std::string();
+    } else {
+        e.present = true;
+        e.value = settings_value_for(settings, k.section, k.key);
     }
-    if (cleared > 0) NXLOG_I(kTag, "preset %s: cleared %d leftover setting(s) from an earlier preset", active.id, cleared);
-    return controls_changed;
+    return e;
+}
+
+// A key is known to carry the previous preset's value only when that preset owns it and the current value still equals
+// that preset's effective value. Anything else is a manual/unknown value and is preserved.
+bool previous_value_in_place(const GraphicsPreset& previous, const GraphicsPresetValue& k, const Settings& settings) {
+    for (size_t i = 0; i < previous.count; ++i) {
+        const GraphicsPresetValue& pv = previous.values[i];
+        if (std::strcmp(pv.config, k.config) != 0 || std::strcmp(pv.section, k.section) != 0 || std::strcmp(pv.key, k.key) != 0) continue;
+        return same_text(current_value(k, settings), effective_value(previous, pv));
+    }
+    return false;
 }
 
 }  // namespace
@@ -192,36 +171,30 @@ bool preset_apply(const GraphicsPreset& preset, const std::string& previous_id, 
     next.reserve(preset.count);
 
     bool controls_changed = false;
-    if (saved.empty() && cleanup_legacy_leftovers(preset, settings)) controls_changed = true;
     int restored = 0;
     for (size_t i = 0; i < graphics_preset_key_count(); ++i) {
         const GraphicsPresetValue* k = graphics_preset_key(i);
         const bool owned_new = graphics_preset_owns_in(preset, k->config, k->section, k->key);
-        const bool owned_prev = prev && graphics_preset_owns_in(*prev, k->config, k->section, k->key);
+        const bool prev_here = prev && previous_value_in_place(*prev, *k, *settings);
         const GraphicsPresetSavedEntry* sv = find_saved(saved, *k);
         if (owned_new) {
             GraphicsPresetSavedEntry e;
-            e.config = k->config;
-            e.section = k->section;
-            e.key = k->key;
             if (sv) {
-                e.present = sv->present;
-                e.value = sv->value;
-            } else if (owned_prev) {
+                e = *sv;
+            } else if (prev_here) {
+                e.config = k->config;
+                e.section = k->section;
+                e.key = k->key;
                 e.present = true;
                 e.value = k->value;   // the previous preset's value was in place: fall back to the built-in default
-            } else if (std::strcmp(k->config, "main") == 0) {
-                e.present = config_has(k->section, k->key);
-                e.value = e.present ? config_get_str(k->section, k->key, "") : std::string();
             } else {
-                e.present = true;
-                e.value = settings_value_for(*settings, k->section, k->key);
+                e = current_entry(*k, *settings);
             }
             next.push_back(e);
         } else if (sv) {
             if (restore_value(*sv, k->value, settings)) controls_changed = true;
             ++restored;
-        } else if (owned_prev) {
+        } else if (prev_here) {
             GraphicsPresetSavedEntry def;
             def.config = k->config;
             def.section = k->section;
@@ -293,10 +266,9 @@ bool preset_load_reconcile(Settings* settings, const std::string& controls_path)
             }
         }
     }
-    // Fresh installs and files written before saved baselines existed: record the defaults as the restore baseline
-    // (and clear obvious leftovers of another preset once).
+    // Fresh installs and files written before saved baselines existed: record the defaults as the restore baseline.
+    // Do not guess at leftovers from other presets here; manual Custom values must survive.
     if (graphics_preset_saved_read().empty()) {
-        const bool changed = cleanup_legacy_leftovers(*preset, settings);
         std::vector<GraphicsPresetSavedEntry> baseline;
         for (size_t i = 0; i < graphics_preset_key_count(); ++i) {
             const GraphicsPresetValue* k = graphics_preset_key(i);
@@ -311,7 +283,7 @@ bool preset_load_reconcile(Settings* settings, const std::string& controls_path)
         }
         graphics_preset_saved_write(baseline);
         NXLOG_I(kTag, "preset %s: saved defaults as the restore baseline", preset->id);
-        return changed || migrated_controls;
+        return migrated_controls;
     }
     return migrated_controls;
 }

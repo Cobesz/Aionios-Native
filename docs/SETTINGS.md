@@ -142,13 +142,16 @@ key the previous preset changed, that saved value is put back (or the key remove
 `1280x720`, handedness, 16:10, 30 fps cap and HUD fit return to the resolution, aspect, frame cap and HUD setting that
 were in use before, while Ultra still applies its quality and frame-friendly pacing values (`mailbox`, Auto low latency,
 docked). All presets own `am/operation_mode`, `gfx/present_mode` and `latency/mode`: only Steam Deck on a handheld host
-can materialize `handheld`; every other preset and desktop host writes `docked`. `[dlss] upscaler` and
-`[dlss] frame_gen` are never preset-owned, so changing them never turns the preset into Custom.
+can materialize `handheld`; every other preset and desktop host writes `docked` when a preset is applied. A manual
+Custom `handheld` choice is left alone. `[dlss] upscaler` and `[dlss] frame_gen` are never preset-owned, so changing
+them never turns the preset into Custom.
 Keys with no saved baseline (fresh Steam Deck seeds and files written by older builds) return to the default from
-`launcher/settings.json`; a one-time cleanup drops leftovers that match another preset (such as handheld mode left on a
-quality preset) while keeping values no preset defines, and old defaults (`fifo`, low-latency `off`, old Steam Machine
-fps `auto`, stale handheld) migrate once without switching to Custom. Switching to `custom` or editing a preset-owned
-option clears the saved baseline and keeps the concrete values as the player's own.
+`launcher/settings.json` only when a known previous preset owns them and their current value still equals that preset's
+effective value. Values from Custom, or values that no longer match the previous preset, are preserved instead of being
+matched against another preset (so a manually chosen 1280x720/30 fps setup survives selecting Ultra). Old defaults
+(`fifo`, low-latency `off`, old Steam Machine fps `auto`, stale handheld) migrate once without switching to Custom.
+Switching to `custom` or editing a preset-owned option clears the saved baseline and keeps the concrete values as the
+player's own.
 
 On a fresh install (no `build.json`, `nxrt.ini` or `controls.ini`), the setup engine detects a Steam Deck
 (`SteamDeck=1` or DMI product `Jupiter`/`Galileo`) or Steam Machine (DMI product containing `Fremont`) and writes that

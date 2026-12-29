@@ -88,7 +88,7 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   Steam Machine (SMBIOS product containing `Fremont`) is seeded with that device's preset (Deck: 1280x720, 16:10,
   handheld mode, 30 fps, mailbox, Auto low latency; Steam Machine: no resolution/aspect/HUD change, 60 fps, mailbox,
   Auto low latency, 67% render quality). Only the Steam Deck preset on a handheld host selects handheld mode; every
-  other preset and desktop host stays docked. The runtime reads
+  other preset and desktop host stays docked, while a manual Custom handheld choice is preserved. The runtime reads
   `/sys/class/dmi/id` directly on native Linux; the launcher and RecompLauncher expose the same presets. Values are
   starting points until the Deck and Steam Machine hardware validation below is done.
 - AMD/RADV pool imports on Linux use **native dma-buf BOs** instead of `VK_EXT_external_memory_host` userptr BOs
