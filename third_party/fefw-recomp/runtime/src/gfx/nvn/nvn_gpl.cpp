@@ -210,6 +210,7 @@ std::string fo_key(const GraphicsKey& key) {
 VkPipeline create_part(VkGraphicsPipelineCreateInfo& gi, const char* what) {
     gi.flags |= VK_PIPELINE_CREATE_LIBRARY_BIT_KHR;
     if (g_retain) gi.flags |= VK_PIPELINE_CREATE_RETAIN_LINK_TIME_OPTIMIZATION_INFO_BIT_EXT;
+    note_pipeline_build(what, nullptr);
     VkPipeline p = VK_NULL_HANDLE;
     const auto t0 = Clock::now();
     const bool prepare_to_disk = g_discard.load(std::memory_order_relaxed) && g_prepare_cache.load(std::memory_order_relaxed);
@@ -282,7 +283,7 @@ VkPipeline build_fs(VkShaderModule fs, const ProgLayout& pl) {
 
 VkPipeline build_vi(const GraphicsKey& key) {
     VertexInputDesc in;
-    key_vertex_input(key, in);
+    key_vertex_input(key, in, vertex_format_supported);
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = in.nvb;
     vi.pVertexBindingDescriptions = in.vb;
@@ -419,9 +420,9 @@ VkPipeline get_part(const std::string& key, bool render, const std::function<VkP
     if (render && ms > 8.0 && key[0] != 'V' && key[0] != 'O' && t_link_key) {      // g_mu is held here
         const std::array<const ShaderInfo*, 3> prog = {t_link_key->stage[0], t_link_key->stage[1], t_link_key->stage[2]};
         std::string act, pred;
-        for (const SpvIntSlot& sl : key_int_slots(*t_link_key)) act += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u");
+        for (const SpvIntSlot& sl : key_int_slots(*t_link_key, vertex_format_supported)) act += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u");
         { GraphicsKey pk; pk.stage[0] = t_link_key->stage[0]; predict_int_attributes(pk);
-          for (const SpvIntSlot& sl : key_int_slots(pk)) pred += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u"); }
+          for (const SpvIntSlot& sl : key_int_slots(pk, vertex_format_supported)) pred += " " + std::to_string(sl.location) + (sl.is_signed ? "s" : "u"); }
         NXLOG_W(kTag, "program was set %d, bound %d; queue %zu hot %zu cold, %d running; integer slots of the draw:%s, predicted:%s",
                 static_cast<int>(g_seen.count(prog)), static_cast<int>(g_hot.count(prog)), g_hot_q.size(), g_cold_q.size(), g_running, act.c_str(), pred.c_str());
     }
@@ -781,8 +782,8 @@ VkPipeline gpl_link(const GraphicsKey& key, const ProgLayout& layout, std::share
     r.clamp = key.depth_clamp;
     r.neg = key.depth_neg_one && !key.stage[0]->refl.split_depth;
     learn_raster(r);
-    for (const SpvIntSlot& sl : key_int_slots(key))
-        if (!sl.split) { g_pred_signed.store(sl.is_signed, std::memory_order_relaxed); break; }
+    for (const SpvIntSlot& sl : key_int_slots(key, vertex_format_supported))
+        if (!sl.split && !sl.is_float) { g_pred_signed.store(sl.is_signed, std::memory_order_relaxed); break; }
     StageModules sm;
     static const bool async = config_get_bool("nvn", "gpl_async", true);
     if (async && pending && frames_flowing()) {
@@ -1256,7 +1257,12 @@ bool gpl_prepare(const PrepareOptions& o, PrepareResult* res) {
     PrepareResult local;
     PrepareResult& r = res ? *res : local;
     r = PrepareResult{};
-    if (!device().features().graphics_pipeline_library) { r.error = "the GPU or driver does not support pipeline libraries"; return false; }
+    if (!device().features().graphics_pipeline_library) {
+        r.reason = "the GPU or driver does not support pipeline libraries; shaders compile during play and stay in the pipeline cache";
+        r.skipped = true;
+        NXLOG_I(kTag, "shader preparation: skipped (the GPU or driver does not support pipeline libraries)");
+        return true;
+    }
     if (!shader_cache().is_open()) { r.error = "no shader cache is open"; return false; }
     std::string file = o.programs_file;
     if (file.empty()) file = default_programs_file();

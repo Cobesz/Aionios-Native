@@ -888,7 +888,7 @@ namespace nxrt::nvn::be::gpu {
 bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<SpvIntSlot>& slots, std::vector<uint32_t>& out) {
     enum : uint32_t { OpTypeIntOp = 21, OpTypeFloatOp = 22, OpTypeVectorOp = 23, OpTypeArrayOp = 28, OpTypePointerOp = 32, OpConstantOp = 43, OpVariableOp = 59,
                       OpLoadOp = 61, OpStoreOp = 62, OpAccessChainOp = 65, OpInBoundsAccessChainOp = 66, OpDecorateOp = 71, OpCompositeConstructOp = 80,
-                      OpBitcastOp = 124, OpEntryPointOp = 15, OpFunctionOp = 54, DecComponent = 31, StorageInputC = 1, StoragePrivateC = 6 };
+                      OpCompositeInsertOp = 82, OpBitcastOp = 124, OpEntryPointOp = 15, OpFunctionOp = 54, DecComponent = 31, StorageInputC = 1, StoragePrivateC = 6 };
     if (slots.empty() || in.size() < 5) return false;
     std::vector<Inst> insts;
     for (size_t i = 5; i < in.size();) {
@@ -921,14 +921,20 @@ bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<Spv
     // One piece of work per input variable that changes. A plain variable is one vec4 at its Location; the translator also declares an Input
     // array of vec4 (a shader that indexes its attributes with a computed index), which covers Locations base .. base + length - 1.
     // kind 0 float, 1 uint, 2 sint, 3 split into 16-bit halves (comps 32-bit components; high_var: the input of components 2 and 3)
-    struct Elem { uint32_t location; int kind; uint32_t new_var; uint32_t comps = 0; bool int_fill = false; uint32_t high_var = 0; };
+    struct Elem {
+        uint32_t location; int kind; uint32_t new_var; uint32_t comps = 0; bool int_fill = false; uint32_t high_var = 0;
+        bool pad_alpha = false;
+    };
     struct Work { uint32_t old_var, old_ptr, array_type; size_t var_at; std::vector<Elem> elems; };
     std::vector<Work> work;
     size_t first_var_at = SIZE_MAX;
-    std::map<uint32_t, int> slot_kind;                            // Location -> 1 uint / 2 sint
+    std::map<uint32_t, int> slot_kind;                            // Location -> 0 float / 1 uint / 2 sint / 3 split
     std::map<uint32_t, const SpvIntSlot*> split_of;               // Location -> its slot, when it is fed as 16-bit halves
+    std::map<uint32_t, bool> pad_of;                              // Location -> fetch widened to 4 components, component 3 is 1
     for (const SpvIntSlot& sl : slots) {
-        slot_kind[sl.location] = sl.split ? 3 : sl.is_signed ? 2 : 1;
+        if (sl.pad_alpha && sl.split) return false;               // split attributes already supply component 3
+        slot_kind[sl.location] = sl.split ? 3 : sl.is_float ? 0 : sl.is_signed ? 2 : 1;
+        if (sl.pad_alpha) pad_of[sl.location] = true;
         if (!sl.split) continue;
         if (sl.split > 4 || sl.location >= kSplitLocation) return false;
         split_of[sl.location] = &sl;
@@ -952,10 +958,15 @@ bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<Spv
         if (!var) return false;
         if (work_of_var.count(var)) continue;                      // the array of an earlier slot
         Work wk{var, var_type[var], array_type, at, {}};
+        auto add_elem = [&](uint32_t loc) {
+            Elem e{loc, slot_kind.count(loc) ? slot_kind[loc] : 0, 0};
+            e.pad_alpha = pad_of.count(loc) != 0;
+            wk.elems.push_back(e);
+        };
         if (array_type) {
-            for (uint32_t e = 0; e < len; ++e) wk.elems.push_back({base + e, slot_kind.count(base + e) ? slot_kind[base + e] : 0, 0});
+            for (uint32_t e = 0; e < len; ++e) add_elem(base + e);
         } else {
-            wk.elems.push_back({sl.location, slot_kind[sl.location], 0});
+            add_elem(sl.location);
         }
         for (Elem& el : wk.elems)
             if (el.kind == 3) { el.comps = split_of[el.location]->split; el.int_fill = split_of[el.location]->int_fill; }
@@ -1055,6 +1066,23 @@ bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<Spv
             }
     }
 
+    // Widened 3-component attributes: the new input has four components; component 3 is the console's default 1 (0,0,0,1).
+    uint32_t pad_f = 0, pad_u = 0, pad_s = 0;
+    auto pad_const = [&](int kind) -> uint32_t {
+        if (kind == 0) {
+            if (!pad_f) { pad_f = bound++; late.insert(late.end(), {(4u << 16) | OpConstantOp, f32, pad_f, 0x3f800000u}); }
+            return pad_f;
+        }
+        if (kind == 1) {
+            if (!u32) return 0;
+            if (!pad_u) { pad_u = bound++; late.insert(late.end(), {(4u << 16) | OpConstantOp, u32, pad_u, 1u}); }
+            return pad_u;
+        }
+        if (!s32) return 0;
+        if (!pad_s) { pad_s = bound++; late.insert(late.end(), {(4u << 16) | OpConstantOp, s32, pad_s, 1u}); }
+        return pad_s;
+    };
+
     // the entry function: the new instructions go behind its leading OpVariable run
     uint32_t entry_func = 0;
     for (const Inst& n : insts)
@@ -1074,12 +1102,6 @@ bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<Spv
     for (const Work& wk : work) {
         std::vector<uint32_t> values;
         for (const Elem& el : wk.elems) {
-            if (!el.kind) {                                        // a float element: the new input holds the same value
-                const uint32_t loaded = bound++;
-                init.insert(init.end(), {(4u << 16) | OpLoadOp, v4, loaded, el.new_var});
-                values.push_back(loaded);
-                continue;
-            }
             if (el.kind == 3) {                                    // join the halves: low | high << 16
                 enum : uint32_t { OpCompositeExtractOp = 81, OpShiftLeftLogicalOp = 196, OpBitwiseOrOp = 197 };
                 const uint32_t lo = bound++, hi = el.high_var ? bound++ : 0;
@@ -1100,11 +1122,24 @@ bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<Spv
                 values.push_back(cast);
                 continue;
             }
-            const uint32_t vec = el.kind == 2 ? v4i : v4u;
-            const uint32_t loaded = bound++, cast = bound++;
+            const uint32_t vec = el.kind == 0 ? v4 : el.kind == 2 ? v4i : v4u;
+            const uint32_t loaded = bound++;
             init.insert(init.end(), {(4u << 16) | OpLoadOp, vec, loaded, el.new_var});
-            init.insert(init.end(), {(4u << 16) | OpBitcastOp, v4, cast, loaded});
-            values.push_back(cast);
+            uint32_t val = loaded;
+            if (el.pad_alpha) {
+                const uint32_t one = pad_const(el.kind);
+                if (!one) return false;
+                const uint32_t filled = bound++;
+                init.insert(init.end(), {(6u << 16) | OpCompositeInsertOp, vec, filled, one, loaded, 3u});
+                val = filled;
+            }
+            if (el.kind == 0) {
+                values.push_back(val);                             // a float element: the new input holds the same value
+            } else {
+                const uint32_t cast = bound++;
+                init.insert(init.end(), {(4u << 16) | OpBitcastOp, v4, cast, val});
+                values.push_back(cast);
+            }
         }
         if (!wk.array_type) {
             init.insert(init.end(), {(3u << 16) | OpStoreOp, wk.old_var, values[0]});

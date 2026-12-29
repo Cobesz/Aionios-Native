@@ -40,4 +40,16 @@ VkFormat vertex_format(int nvn_format);
 bool vk_format_is_integer(VkFormat f);
 bool vk_format_is_signed_int(VkFormat f);
 
+// How a vertex attribute of `f` is fetched when the device's bufferFeatures has (or lacks) VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.
+// 3-component 8/16-bit formats (and 32-bit RGB where that is unsupported) cannot be fetched by AMD's hardware and amdvlk64.dll
+// crashes on them (#80); a supported 4-component sibling is used and the shader supplies the missing fourth component as 1.
+struct VertexFormatFix {
+    VkFormat fetch = VK_FORMAT_UNDEFINED;   // format for VkVertexInputAttributeDescription
+    bool pad_alpha = false;                 // fetch has a fourth component; the shader sets it to 1 (Console: (0,0,0,1))
+    bool ok = true;                         // false: no VERTEX_BUFFER_BIT and no known 4-component replacement
+};
+VertexFormatFix vertex_format_fix(VkFormat f, bool vertex_buffer_supported);
+// NVN format name whose Vulkan format is f (for diagnostics), or "" when none maps to it.
+const char* nvn_name_for_vk(VkFormat f);
+
 }  // namespace nxrt::nvn

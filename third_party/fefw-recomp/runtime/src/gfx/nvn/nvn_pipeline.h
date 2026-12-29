@@ -134,15 +134,20 @@ bool fs_int_outputs_available(const ShaderInfo* fs);
 // (GraphicsKey::tess); null = no such stage. False on a Vulkan error.
 struct StageModules { VkShaderModule m[5] = {}; };
 bool resolve_stage_modules(const GraphicsKey& key, StageModules* out);
-// The vertex inputs the vertex shader declares as floats that this key feeds with integer attributes (the shader module is then a patched variant).
-std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key);
+// The vertex inputs the vertex shader declares as floats that this key feeds with integer attributes (the shader module is then a patched
+// variant), attributes fetched as 16-bit halves, or 3-component formats widened to 4 components because the GPU has no vertex-buffer
+// format for them (the shader supplies the fourth component as 1).
+using VertexFormatSupportedFn = bool (*)(VkFormat);
+bool vertex_format_supported(VkFormat f);     // VkFormatProperties::bufferFeatures has VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT
+std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key, VertexFormatSupportedFn supported = nullptr);
 // The Vulkan vertex input of a key: up to 16 bindings, and up to 32 attributes (a split attribute of three or four components takes two).
 struct VertexInputDesc {
     VkVertexInputBindingDescription vb[16];
     VkVertexInputAttributeDescription va[32];
     uint32_t nvb = 0, nva = 0;
 };
-void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d);
+// `supported` null: treat every format as vertex-buffer capable (pure use/tests). The pipeline builders pass vertex_format_supported.
+void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d, VertexFormatSupportedFn supported = nullptr);
 // Components of a format made of 32-bit components, 0 for every other format.
 uint32_t components32(VkFormat f);
 // The dynamic state list every graphics pipeline and pipeline library uses.
@@ -150,6 +155,8 @@ const VkPipelineDynamicStateCreateInfo* pipeline_dynamic_state();
 // The pNext of every translated shader stage: robust uniform buffer access ([nvn] robust_ubo), or null when off or not supported.
 const void* ubo_robustness();
 bool robust_storage();
+// Diagnostics: remember the last graphics pipeline started (key, formats, stages) for the crash/freeze report.
+void note_pipeline_build(const char* what, const GraphicsKey* key);
 VkPipelineCache pipeline_cache_handle();
 VkPipelineCache pipeline_library_cache_handle();
 void note_pipeline_created(double ms, const char* what, bool persisted = true);   // counters and the dirty flag of the cache file

@@ -1224,6 +1224,11 @@ static bool run_shader_prepare(bool interactive, bool force, const std::string& 
         if (!interactive) std::fprintf(stderr, "shader prepare failed: %s\n", res.error.c_str());
         return false;
     }
+    if (res.skipped) {
+        NXLOG_I("xc2", "shader prepare: skipped (%s)", res.reason.c_str());
+        if (!interactive) std::fprintf(stderr, "shader prepare: skipped (%s)\n", res.reason.c_str());
+        return true;
+    }
     if (res.already_ready) {
         NXLOG_I("xc2", "shader prepare: cache already up to date (%llu programs)",
                 static_cast<unsigned long long>(res.programs));

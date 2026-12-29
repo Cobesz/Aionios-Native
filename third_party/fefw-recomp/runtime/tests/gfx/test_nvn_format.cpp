@@ -377,3 +377,40 @@ NXTEST(vertex_format_cases) {
     CHECK_EQ(vertex_format(NVN_FORMAT_NONE), VK_FORMAT_UNDEFINED);
     CHECK_EQ(vertex_format(9999), VK_FORMAT_UNDEFINED);
 }
+
+NXTEST(vertex_format_fix_widens_three_component_formats) {
+    // Supported: unchanged, no shader patch.
+    const VertexFormatFix supported = vertex_format_fix(VK_FORMAT_R16G16B16_SFLOAT, true);
+    CHECK_EQ(supported.fetch, VK_FORMAT_R16G16B16_SFLOAT);
+    CHECK(!supported.pad_alpha);
+    CHECK(supported.ok);
+
+    // AMD hardware has no VERTEX_BUFFER_BIT for 3-component 8/16-bit vertex formats; amdvlk64.dll crashes on one (#80).
+    struct Case { VkFormat in, out; };
+    const Case cases[] = {
+        {VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16B16A16_SFLOAT},
+        {VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16B16A16_UNORM},
+        {VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16B16A16_SNORM},
+        {VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16B16A16_UINT},
+        {VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R16G16B16A16_SINT},
+        {VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8B8A8_UNORM},
+        {VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8B8A8_SNORM},
+        {VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8B8A8_UINT},
+        {VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R8G8B8A8_SINT},
+        {VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32B32A32_SFLOAT},
+    };
+    for (const Case& c : cases) {
+        const VertexFormatFix fix = vertex_format_fix(c.in, false);
+        CHECK_MSG(fix.fetch == c.out, std::to_string(static_cast<int>(c.in)));
+        CHECK(fix.pad_alpha);
+        CHECK(fix.ok);
+    }
+    // 1/2/4-component formats that are unsupported have no widening: report it instead of guessing.
+    const VertexFormatFix nofix = vertex_format_fix(VK_FORMAT_R16G16_SFLOAT, false);
+    CHECK(!nofix.ok);
+    CHECK(!nofix.pad_alpha);
+    CHECK_EQ(nofix.fetch, VK_FORMAT_R16G16_SFLOAT);
+    CHECK(!vertex_format_fix(VK_FORMAT_UNDEFINED, false).ok);
+    CHECK_EQ(std::string(nvn_name_for_vk(VK_FORMAT_R16G16B16_SFLOAT)), std::string("RGB16F"));
+    CHECK_EQ(std::string(nvn_name_for_vk(VK_FORMAT_R16G16B16A16_SFLOAT)), std::string("RGBA16F"));
+}

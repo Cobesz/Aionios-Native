@@ -29,6 +29,7 @@
 #endif
 
 #include "nxrt/config.h"
+#include "nxrt/diag.h"
 #include "nxrt/ftrace.h"
 #include "nxrt/gauge.h"
 #include "nxrt/log.h"
@@ -45,6 +46,33 @@ namespace nxrt::nvn::be::gpu {
 namespace {
 
 constexpr const char* kTag = "nvn.pipe";
+
+// Last graphics pipeline a thread started, and the last one any thread started, for a crash inside the driver's
+// vkCreateGraphicsPipelines (#80: amdvlk64.dll divides by zero while validating a pipeline). Fixed buffers: the crash
+// handler must be able to read them without allocating.
+thread_local char t_pipe_build_diag[896] = {};
+char g_pipe_build_diag[896] = {};
+std::mutex g_pipe_build_diag_mu;
+
+void set_pipe_build_diag(const char* text) {
+    std::snprintf(t_pipe_build_diag, sizeof t_pipe_build_diag, "%s", text);
+    std::lock_guard<std::mutex> lk(g_pipe_build_diag_mu);
+    std::snprintf(g_pipe_build_diag, sizeof g_pipe_build_diag, "%s", text);
+}
+
+std::string pipe_build_report() {
+    std::string out = "\n--- last graphics pipeline creation ---\n";
+    char local[sizeof t_pipe_build_diag];
+    std::snprintf(local, sizeof local, "%s", t_pipe_build_diag);
+    if (local[0]) { out += "  this thread: "; out += local; out += "\n"; }
+    std::lock_guard<std::mutex> lk(g_pipe_build_diag_mu);
+    char any[sizeof g_pipe_build_diag];
+    std::snprintf(any, sizeof any, "%s", g_pipe_build_diag);
+    if (any[0]) { out += "  any thread: "; out += any; out += "\n"; }
+    if (!local[0] && !any[0]) out += "  (none started)\n";
+    return out;
+}
+const bool pipe_build_report_registered = (nxrt::diag_add_report(pipe_build_report), true);
 
 struct LayoutKey {
     const ShaderInfo* s[6];
@@ -993,7 +1021,59 @@ uint32_t components32(VkFormat f) {
     return f >= VK_FORMAT_R32_UINT && f <= VK_FORMAT_R32G32B32A32_SFLOAT ? (static_cast<uint32_t>(f) - VK_FORMAT_R32_UINT) / 3 + 1 : 0;
 }
 
-void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d) {
+bool vertex_format_supported(VkFormat f) {
+    if (f == VK_FORMAT_UNDEFINED) return false;
+    static std::mutex mu;
+    static std::unordered_map<uint32_t, bool> cache;
+    std::lock_guard<std::mutex> lk(mu);
+    const auto key = static_cast<uint32_t>(f);
+    auto it = cache.find(key);
+    if (it != cache.end()) return it->second;
+    VkFormatProperties props{};
+    vkGetPhysicalDeviceFormatProperties(device().physical(), f, &props);
+    const bool ok = (props.bufferFeatures & VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT) != 0;
+    cache.emplace(key, ok);
+    return ok;
+}
+
+namespace {
+// Fetch format for a vertex attribute on this device. Logs the first time a format lacking VERTEX_BUFFER_BIT is met (#80).
+VertexFormatFix vertex_fetch(VkFormat f, VertexFormatSupportedFn supported) {
+    const bool ok = supported ? supported(f) : true;
+    const VertexFormatFix fix = vertex_format_fix(f, ok);
+    if (!ok) {
+        static std::mutex mu;
+        static std::unordered_set<uint32_t> seen;
+        bool first = false;
+        {
+            std::lock_guard<std::mutex> lk(mu);
+            first = seen.insert(static_cast<uint32_t>(f)).second;
+        }
+        if (first) {
+            const char* name = nvn_name_for_vk(f);
+            if (fix.ok && fix.pad_alpha) {
+                const char* wide = nvn_name_for_vk(fix.fetch);
+                NXLOG_W(kTag, "vertex attribute format %s (%u) has no VERTEX_BUFFER_BIT on this GPU: fetched as %s (%u), shader fourth component = 1",
+                        name[0] ? name : "?", static_cast<unsigned>(f), wide[0] ? wide : "?", static_cast<unsigned>(fix.fetch));
+            } else {
+                NXLOG_E(kTag, "vertex attribute format %s (%u) has no VERTEX_BUFFER_BIT on this GPU and no known 4-component replacement",
+                        name[0] ? name : "?", static_cast<unsigned>(f));
+            }
+        }
+    }
+    return fix;
+}
+
+std::string fmt_label(VkFormat f) {
+    const char* name = nvn_name_for_vk(f);
+    char b[32];
+    if (name && *name) std::snprintf(b, sizeof b, "%s", name);
+    else std::snprintf(b, sizeof b, "fmt%u", static_cast<unsigned>(f));
+    return b;
+}
+}  // namespace
+
+void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d, VertexFormatSupportedFn supported) {
     d.nvb = d.nva = 0;
     bool seen[16] = {};
     for (uint32_t i = 0; i < key.attr_count && i < 16; ++i) {
@@ -1001,7 +1081,8 @@ void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d) {
         const VkFormat f = static_cast<VkFormat>(a.format);
         const uint32_t loc = a.location & ~kAttrSplit, comps = (a.location & kAttrSplit) ? components32(f) : 0;
         auto halves = [](uint32_t n) { return n > 1 ? VK_FORMAT_R16G16B16A16_UINT : VK_FORMAT_R16G16_UINT; };
-        d.va[d.nva++] = {loc, a.binding, comps ? halves(comps) : f, a.offset};
+        const VkFormat fetch = comps ? f : vertex_fetch(f, supported).fetch;
+        d.va[d.nva++] = {loc, a.binding, comps ? halves(comps) : fetch, a.offset};
         if (comps > 2) d.va[d.nva++] = {loc + kSplitLocation, a.binding, halves(comps - 2), a.offset + 8u};
         if (!seen[a.binding]) {
             seen[a.binding] = true;
@@ -1010,8 +1091,9 @@ void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d) {
     }
 }
 
-std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key) {
-    // vertex inputs the shader declares as floats but the game feeds with integer attributes (key formats UINT / SINT)
+std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key, VertexFormatSupportedFn supported) {
+    // vertex inputs the shader declares as floats but the game feeds with integer attributes (key formats UINT / SINT),
+    // 32-bit attributes split into 16-bit halves, and 3-component formats widened to 4 components (#80).
     std::vector<SpvIntSlot> int_slots;
     // A vertex attribute with an integer format feeding a float shader input is legal on the console (the bits land in
     // the float register) but not in Vulkan: the module has to declare the input as uint (spirv_int_attributes).
@@ -1021,19 +1103,52 @@ std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key) {
             const VkFormat f = static_cast<VkFormat>(key.attr[k].format);
             const bool split = (key.attr[k].location & kAttrSplit) != 0;
             const uint32_t loc = key.attr[k].location & ~kAttrSplit;
-            if (!split && !vk_format_is_integer(f)) continue;
+            const bool integer = vk_format_is_integer(f);
+            const VertexFormatFix fix = split ? VertexFormatFix{f, false, true} : vertex_fetch(f, supported);
+            const bool pad_alpha = !split && fix.ok && fix.pad_alpha;
+            if (!split && !integer && !pad_alpha) continue;
             for (const ShaderIo& in : key.stage[0]->refl.inputs)
                 if (in.type == ScalarType::Float && loc >= in.location && loc < in.location + (in.array ? in.array : 1)) {
                     SpvIntSlot sl;
                     sl.location = loc;
-                    sl.is_signed = !split && vk_format_is_signed_int(f);
-                    sl.split = split ? components32(f) : 0;
-                    sl.int_fill = split && vk_format_is_integer(f);
+                    if (split) {
+                        sl.split = components32(f);
+                        sl.int_fill = integer;
+                    } else {
+                        sl.is_float = !integer;
+                        sl.is_signed = integer && vk_format_is_signed_int(f);
+                        sl.pad_alpha = pad_alpha;
+                    }
                     int_slots.push_back(sl);
                     break;
                 }
         }
     return int_slots;
+}
+
+void note_pipeline_build(const char* what, const GraphicsKey* key) {
+    std::string s = what ? what : "?";
+    if (key) {
+        const auto hash_or_dash = [](const ShaderInfo* sh) { return std::string(sh ? sh->hash : "-"); };
+        s += ": vs=" + hash_or_dash(key->stage[0]) + " fs=" + hash_or_dash(key->stage[1]) + " gs=" + hash_or_dash(key->stage[2]);
+        s += " topo=" + std::to_string(key->topology) + " attrs=" + std::to_string(key->attr_count) + "[";
+        for (uint32_t i = 0; i < key->attr_count && i < 16; ++i) {
+            if (i) s += ',';
+            const KeyAttr& a = key->attr[i];
+            const VkFormat f = static_cast<VkFormat>(a.format);
+            const bool split = (a.location & kAttrSplit) != 0;
+            s += std::to_string(a.location & ~kAttrSplit) + "@" + std::to_string(a.offset) + ":" + (split ? "split" : fmt_label(f));
+            if (!split) {
+                const VertexFormatFix fix = vertex_fetch(f, vertex_format_supported);
+                if (fix.ok && fix.pad_alpha) s += "->" + fmt_label(fix.fetch);
+            }
+        }
+        s += "] colors=" + std::to_string(key->color_count) + " depth=" + fmt_label(static_cast<VkFormat>(key->depth_format)) +
+             " stencil=" + fmt_label(static_cast<VkFormat>(key->stencil_format)) + " samples=" + std::to_string(key->samples ? key->samples : 1) +
+             " xfb=" + std::to_string(key->xfb) + " tess=" + std::to_string(key->tess[0] != nullptr || key->tess[1] != nullptr);
+    }
+    if (s.size() >= sizeof t_pipe_build_diag) s.resize(sizeof t_pipe_build_diag - 1);
+    set_pipe_build_diag(s.c_str());
 }
 
 static uint32_t active_color_mask(const GraphicsKey& key) {
@@ -1122,7 +1237,7 @@ bool resolve_stage_modules(const GraphicsKey& key, StageModules* out) {
     // the stage that feeds the fragment shader gets outputs for the varyings the fragment shader reads and it does not write
     // (geometry, else tessellation evaluation, else vertex)
     const int feeder = key.stage[2] ? 2 : key.tess[1] ? 4 : 0;
-    const std::vector<SpvIntSlot> int_slots = key_int_slots(key);
+    const std::vector<SpvIntSlot> int_slots = key_int_slots(key, vertex_format_supported);
     if (key.xfb) {
         if (key.stage[2]) {
             // VS -> GS -> XFB: keep the vertex stage feeding the geometry stage, and capture the geometry stage's outputs.
@@ -1297,7 +1412,8 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
 
     // vertex input
     VertexInputDesc in;
-    key_vertex_input(key, in);
+    note_pipeline_build("whole", &key);
+    key_vertex_input(key, in, vertex_format_supported);
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = in.nvb;
     vi.pVertexBindingDescriptions = in.vb;

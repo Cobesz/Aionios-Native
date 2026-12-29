@@ -411,4 +411,48 @@ bool vk_format_is_integer(VkFormat f) {
     }
 }
 
+VertexFormatFix vertex_format_fix(VkFormat f, bool vertex_buffer_supported) {
+    if (f == VK_FORMAT_UNDEFINED) return {f, false, false};
+    if (vertex_buffer_supported) return {f, false, true};
+    VkFormat wide = VK_FORMAT_UNDEFINED;
+    switch (f) {
+        case VK_FORMAT_R8G8B8_UNORM: wide = VK_FORMAT_R8G8B8A8_UNORM; break;
+        case VK_FORMAT_R8G8B8_SNORM: wide = VK_FORMAT_R8G8B8A8_SNORM; break;
+        case VK_FORMAT_R8G8B8_USCALED: wide = VK_FORMAT_R8G8B8A8_USCALED; break;
+        case VK_FORMAT_R8G8B8_SSCALED: wide = VK_FORMAT_R8G8B8A8_SSCALED; break;
+        case VK_FORMAT_R8G8B8_UINT: wide = VK_FORMAT_R8G8B8A8_UINT; break;
+        case VK_FORMAT_R8G8B8_SINT: wide = VK_FORMAT_R8G8B8A8_SINT; break;
+        case VK_FORMAT_R8G8B8_SRGB: wide = VK_FORMAT_R8G8B8A8_SRGB; break;
+        case VK_FORMAT_R16G16B16_UNORM: wide = VK_FORMAT_R16G16B16A16_UNORM; break;
+        case VK_FORMAT_R16G16B16_SNORM: wide = VK_FORMAT_R16G16B16A16_SNORM; break;
+        case VK_FORMAT_R16G16B16_USCALED: wide = VK_FORMAT_R16G16B16A16_USCALED; break;
+        case VK_FORMAT_R16G16B16_SSCALED: wide = VK_FORMAT_R16G16B16A16_SSCALED; break;
+        case VK_FORMAT_R16G16B16_UINT: wide = VK_FORMAT_R16G16B16A16_UINT; break;
+        case VK_FORMAT_R16G16B16_SINT: wide = VK_FORMAT_R16G16B16A16_SINT; break;
+        case VK_FORMAT_R16G16B16_SFLOAT: wide = VK_FORMAT_R16G16B16A16_SFLOAT; break;
+        case VK_FORMAT_R32G32B32_UINT: wide = VK_FORMAT_R32G32B32A32_UINT; break;
+        case VK_FORMAT_R32G32B32_SINT: wide = VK_FORMAT_R32G32B32A32_SINT; break;
+        case VK_FORMAT_R32G32B32_SFLOAT: wide = VK_FORMAT_R32G32B32A32_SFLOAT; break;
+        case VK_FORMAT_B8G8R8_UNORM: wide = VK_FORMAT_B8G8R8A8_UNORM; break;
+        case VK_FORMAT_B8G8R8_SNORM: wide = VK_FORMAT_B8G8R8A8_SNORM; break;
+        case VK_FORMAT_B8G8R8_USCALED: wide = VK_FORMAT_B8G8R8A8_USCALED; break;
+        case VK_FORMAT_B8G8R8_SSCALED: wide = VK_FORMAT_B8G8R8A8_SSCALED; break;
+        case VK_FORMAT_B8G8R8_UINT: wide = VK_FORMAT_B8G8R8A8_UINT; break;
+        case VK_FORMAT_B8G8R8_SINT: wide = VK_FORMAT_B8G8R8A8_SINT; break;
+        case VK_FORMAT_B8G8R8_SRGB: wide = VK_FORMAT_B8G8R8A8_SRGB; break;
+        default: break;
+    }
+    if (wide != VK_FORMAT_UNDEFINED) return {wide, true, true};
+    return {f, false, false};
+}
+
+const char* nvn_name_for_vk(VkFormat f) {
+    if (f == VK_FORMAT_UNDEFINED) return "";
+    for (int i = 0; i < format_count(); ++i) {
+        const FormatInfo* fi = format_at(i);
+        if (fi && fi->vk == f) return fi->name;
+    }
+    return "";
+}
+
 }  // namespace nxrt::nvn

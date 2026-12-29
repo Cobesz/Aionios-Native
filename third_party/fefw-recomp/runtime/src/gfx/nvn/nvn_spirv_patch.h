@@ -63,9 +63,11 @@ struct SpvIntSlot {
     bool is_signed = false;
     // 1 to 4: an attribute of that many 32-bit components fed as 16-bit halves, because its vertices lie on 2-byte boundaries
     // ([nvn] split_unaligned_attributes). Location `location` carries components 0 and 1 as uvec4 (low, high, low, high), Location
-    // `location` + kSplitLocation components 2 and 3; the entry point joins the halves. 0: an ordinary integer attribute.
+    // `location` + kSplitLocation components 2 and 3; the entry point joins the halves. 0: an ordinary attribute.
     uint32_t split = 0;
     bool int_fill = false;      // split: a missing fourth component is the integer 1, not 1.0
+    bool is_float = false;      // a float / normalised / scaled attribute: input stays vec4 float (no integer bitcast)
+    bool pad_alpha = false;     // fetched as 4 components from a 3-component console format: component 3 becomes 1 (0,0,0,1)
 };
 constexpr uint32_t kSplitLocation = 16;
 bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<SpvIntSlot>& slots, std::vector<uint32_t>& out);
