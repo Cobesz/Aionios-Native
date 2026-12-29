@@ -34,6 +34,32 @@ inline bool valid_list(uint64_t begin, uint64_t end, unsigned stride, unsigned l
     return begin && end > begin && stride && (end - begin) % stride == 0 && (end - begin) / stride <= limit;
 }
 
+// The main menu still dispatches button events while Quick Save is in progress.
+inline bool main_ready(bool saving, bool blocked, uint32_t dialog, uint32_t destination) {
+    return !saving && !blocked && !dialog && destination == UINT32_MAX;
+}
+
+// Match the Tips badge's expansion pass check before testing story flags.
+inline bool tip_available(unsigned id, unsigned content) {
+    if (id < 207 || id > 320) return true;
+    return content >= 4 || (content == 3 && id <= 237) || (content == 2 && id <= 219);
+}
+
+// Quest IDs start at bit 31 + ID. The next group of flags starts at bit 845.
+template<class Unread, class Mark>
+unsigned check_quest_rows(const uint8_t* entries, uint64_t count, Unread unread, Mark mark) {
+    if (count > 1000) return 0;
+    unsigned changed = 0;
+    for (unsigned i = 0; i < count; ++i) {
+        uint16_t id;
+        std::memcpy(&id, entries + 2 * i, sizeof id);
+        if (!id || id >= 814 || !unread(id)) continue;
+        mark(id);
+        ++changed;
+    }
+    return changed;
+}
+
 // The gem grid is grouped by role, so use the family's ID in each row, not its position.
 // Like moving the cursor, require a positive crafted item ID before acknowledging a gem.
 constexpr unsigned kGemCount = 20, kGemStride = 20;

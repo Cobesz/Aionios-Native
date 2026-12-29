@@ -36,6 +36,28 @@ int main() {
     assert(bind_button(items, action, target, 123, kR3));
     assert(target[kR3] == kMark && target[kZR] == 23);
 
+    assert(main_ready(false, false, 0, UINT32_MAX));
+    assert(!main_ready(true, false, 0, UINT32_MAX));
+    assert(!main_ready(false, true, 0, UINT32_MAX));
+    assert(!main_ready(false, false, 1, UINT32_MAX));
+    assert(!main_ready(false, false, 0, 0));
+
+    assert(tip_available(206, 0) && !tip_available(207, 1));
+    assert(tip_available(219, 2) && !tip_available(220, 2));
+    assert(tip_available(237, 3) && !tip_available(238, 3));
+    assert(tip_available(320, 4) && tip_available(321, 0));
+
+    const uint16_t ids[] = {0, 1, 2, 1, 813, 814, 65535};
+    std::array<bool, 814> unread{};
+    unread[1] = unread[3] = unread[813] = true;
+    auto quests = [&](unsigned count) {
+        return check_quest_rows(reinterpret_cast<const uint8_t*>(ids), count,
+            [&](unsigned id) { assert(id); return unread.at(id); },
+            [&](unsigned id) { assert(id == 1 || id == 813); unread.at(id) = false; });
+    };
+    assert(quests(1001) == 0 && quests(0) == 0);
+    assert(quests(7) == 2 && quests(7) == 0 && unread[3]);
+
     assert(matches_picker(12, 12, 1) && matches_picker(69, 69, 2));
     assert(!matches_picker(69, 12, 1) && !matches_picker(12, 69, 2));
     assert(!matches_picker(69, 69, 1) && !matches_picker(12, 12, 2));
