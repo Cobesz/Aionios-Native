@@ -117,25 +117,41 @@ impl Table {
         preset.values.get(config).and_then(|m| m.get(key)).map(String::as_str)
     }
 
-    fn read_ini(&self, data: &Path, config: &str) -> (Ini, Option<PathBuf>, bool) {
+    fn read_ini(&self, data: &Path, config: &str) -> (Ini, Option<PathBuf>, bool, Option<String>) {
         let Some(path) = self.file_of(data, config) else {
-            return (Ini::parse(""), None, false);
+            return (Ini::parse(""), None, false, None);
         };
-        match std::fs::read_to_string(&path) {
-            Ok(text) => (Ini::parse(&text), Some(path), true),
-            Err(_) => (Ini::parse(""), Some(path), false),
+        match std::fs::read(&path) {
+            Ok(bytes) => {
+                if bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]) || bytes.contains(&0) {
+                    return (Ini::parse(""), Some(path.clone()), true,
+                            Some(format!("{} is not UTF-8 text (UTF-16 or binary encoding); left unchanged", path.display())));
+                }
+                match String::from_utf8(bytes) {
+                    Ok(text) => (Ini::parse(&text), Some(path), true, None),
+                    Err(_) => (Ini::parse(""), Some(path.clone()), true,
+                               Some(format!("{} is not valid UTF-8; left unchanged", path.display()))),
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Ini::parse(""), Some(path), false, None),
+            Err(e) => (Ini::parse(""), Some(path.clone()), true,
+                       Some(format!("cannot read {}: {}; left unchanged", path.display(), e))),
         }
     }
 
-    fn load_inis(&self, data: &Path) -> (BTreeMap<String, Ini>, BTreeMap<String, bool>) {
+    fn load_inis(&self, data: &Path) -> (BTreeMap<String, Ini>, BTreeMap<String, bool>, Option<String>) {
         let mut inis = BTreeMap::new();
         let mut existed = BTreeMap::new();
+        let mut error: Option<String> = None;
         for c in &self.configs {
-            let (ini, _path, ex) = self.read_ini(data, &c.id);
+            let (ini, _path, ex, err) = self.read_ini(data, &c.id);
             inis.insert(c.id.clone(), ini);
             existed.insert(c.id.clone(), ex);
+            if error.is_none() {
+                error = err;
+            }
         }
-        (inis, existed)
+        (inis, existed, error)
     }
 
     fn config_value(&self, inis: &BTreeMap<String, Ini>, config: &str, key: &str, default: &str) -> String {
@@ -230,7 +246,7 @@ impl Table {
     /// Every setting's value: what its file says, else its default. An active graphics preset overlays its values, and
     /// a preset whose concrete value was changed by hand reads as Custom until the runtime/launcher normalizes it.
     pub fn values(&self, data: &Path) -> BTreeMap<String, String> {
-        let (inis, _) = self.load_inis(data);
+        let (inis, _, _) = self.load_inis(data);
         let (raw_marker, applied) = self.marker_words(&inis);
         let active = self.preset(&raw_marker).filter(|p| !self.preset_diverged(p, &inis, &applied));
         let mut out = BTreeMap::new();
@@ -271,7 +287,10 @@ impl Table {
             return Err(format!("{id}: a value cannot span lines"));
         }
 
-        let (mut inis, existed) = self.load_inis(data);
+        let (mut inis, existed, load_error) = self.load_inis(data);
+        if let Some(err) = load_error {
+            return Err(err);
+        }
         let mut touched: BTreeSet<String> = BTreeSet::new();
         let (raw_marker, applied) = self.marker_words(&inis);
         let raw_preset = self.preset(&raw_marker);
@@ -507,6 +526,25 @@ mod tests {
         assert!(controls.contains("anisotropy = 8"), "{controls}");
         assert!(controls.contains("fps_limit = 120"), "{controls}");
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn unreadable_existing_ini_is_preserved() {
+        for (name, bytes) in [
+            ("invalid_utf8", b"[display]\nfps_limit = 30\n\xff\xfe\x80\n".to_vec()),
+            ("utf16le", b"\xff\xfe[\x00d\x00i\x00s\x00p\x00l\x00a\x00y\x00]\x00\n\x00".to_vec()),
+        ] {
+            let data = temp_data(name);
+            let controls = data.join("controls.ini");
+            std::fs::write(&controls, &bytes).unwrap();
+            let before_main = std::fs::read(data.join("nxrt.ini")).unwrap();
+            let t = table();
+            let err = t.set(&data, "graphics_preset", "low").unwrap_err();
+            assert!(err.contains("controls.ini"), "{err}");
+            assert_eq!(std::fs::read(&controls).unwrap(), bytes, "{name}");
+            assert_eq!(std::fs::read(data.join("nxrt.ini")).unwrap(), before_main, "{name}");
+            let _ = std::fs::remove_dir_all(&data);
+        }
     }
 
     #[test]
