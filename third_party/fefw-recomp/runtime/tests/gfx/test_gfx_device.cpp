@@ -39,6 +39,12 @@ struct EnvOverride {
 
 }  // namespace
 
+NXTEST(submit_errors_distinguish_device_loss_from_memory_exhaustion) {
+    CHECK(std::strcmp(vk_result_text(VK_ERROR_DEVICE_LOST), "VK_ERROR_DEVICE_LOST") == 0);
+    CHECK(std::strcmp(vk_result_text(VK_ERROR_OUT_OF_DEVICE_MEMORY), "VK_ERROR_OUT_OF_DEVICE_MEMORY") == 0);
+    CHECK(std::strcmp(vk_result_text(VK_ERROR_OUT_OF_HOST_MEMORY), "VK_ERROR_OUT_OF_HOST_MEMORY") == 0);
+}
+
 NXTEST(gpu_rule_on_fake_lists) {
     const GpuCandidate igpu{"Intel(R) UHD Graphics 770", 1, 32ull << 30};
     const GpuCandidate dgpu{"NVIDIA GeForce RTX 3080", 2, 10ull << 30};

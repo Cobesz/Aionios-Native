@@ -60,6 +60,7 @@ VkPhysicalDeviceMemoryProperties amd_types() {
     auto p = two_types();
     p.memoryTypeCount = 32;
     p.memoryTypes[2].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    p.memoryTypes[7].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT;
     p.memoryTypes[31].propertyFlags = p.memoryTypes[2].propertyFlags | VK_MEMORY_PROPERTY_DEVICE_UNCACHED_BIT_AMD;
     return p;
 }
@@ -68,7 +69,7 @@ template<class Arg, class Out>
 void check_query(const char* name) {
     using Fn = void (VKAPI_PTR *)(VkDevice, Arg, Out*);
     const Fn driver = [](VkDevice, Arg, Out* out) {
-        VkMemoryRequirements req{4096, 256, 0x80000007u};
+        VkMemoryRequirements req{4096, 256, 0x80000087u};
         if constexpr (std::is_same_v<Out, VkMemoryRequirements>) *out = req;
         else out->memoryRequirements = req;
     };
@@ -114,27 +115,49 @@ NXTEST(upscaler_filters_all_memory_queries_and_preserves_extension_chain) {
     CHECK(!m.upscale_proc("vkGetImageMemoryRequirements", reinterpret_cast<PFN_vkVoidFunction>(&two_types)));
 }
 
+NXTEST(upscaler_excludes_protected_memory_without_amd_coherent_types) {
+    // Radeon 780M on RADV: the last two non-host-visible device-local choices are protected.
+    auto& m = FfxMemory::get();
+    VkPhysicalDeviceMemoryProperties p{};
+    p.memoryTypeCount = 12;
+    p.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    p.memoryTypes[2].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    p.memoryTypes[3].propertyFlags = p.memoryTypes[2].propertyFlags | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    p.memoryTypes[5].propertyFlags = p.memoryTypes[2].propertyFlags | VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    p.memoryTypes[7].propertyFlags = p.memoryTypes[9].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    p.memoryTypes[11].propertyFlags = VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    m.set_up(p, false);
+    const PFN_vkGetImageMemoryRequirements driver = [](VkDevice, VkImage, VkMemoryRequirements* out) { out->memoryTypeBits = 0xaad; };
+    auto query = reinterpret_cast<PFN_vkGetImageMemoryRequirements>(
+        m.upscale_proc("vkGetImageMemoryRequirements", reinterpret_cast<PFN_vkVoidFunction>(driver)));
+    REQUIRE(query);
+    VkMemoryRequirements req{};
+    query(nullptr, nullptr, &req);
+    CHECK(req.memoryTypeBits == 0x2d);
+    m.set_up(two_types(), false);
+}
+
 NXTEST(no_legal_type_does_not_invent_one_or_forward_an_invalid_allocation) {
     auto& m = FfxMemory::get();
     m.set_up(amd_types(), false);
-    const PFN_vkGetBufferMemoryRequirements driver = [](VkDevice, VkBuffer, VkMemoryRequirements* out) { out->memoryTypeBits = 4; };
+    const PFN_vkGetBufferMemoryRequirements driver = [](VkDevice, VkBuffer, VkMemoryRequirements* out) { out->memoryTypeBits = 0x84; };
     auto query = reinterpret_cast<PFN_vkGetBufferMemoryRequirements>(
         m.upscale_proc("vkGetBufferMemoryRequirements", reinterpret_cast<PFN_vkVoidFunction>(driver)));
     REQUIRE(query);
     VkMemoryRequirements req{};
     query(nullptr, nullptr, &req);
-    CHECK(req.memoryTypeBits == 4);
+    CHECK(req.memoryTypeBits == 0x84);
     auto alloc = reinterpret_cast<PFN_vkAllocateMemory>(m.upscale_proc("vkAllocateMemory", reinterpret_cast<PFN_vkVoidFunction>(&allocate_test)));
     REQUIRE(alloc);
     calls = 0;
     auto before = m.failures();
-    for (uint32_t type : {2u, 31u, 32u}) {
+    for (uint32_t type : {2u, 7u, 31u, 32u}) {
         VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO, nullptr, 256, type};
         VkDeviceMemory mem{};
         CHECK(alloc(nullptr, &ai, nullptr, &mem) != VK_SUCCESS);
         CHECK(!mem);
     }
-    CHECK(calls == 0 && m.failures() == before + 3);
+    CHECK(calls == 0 && m.failures() == before + 4);
     m.set_up(two_types(), false);
 }
 

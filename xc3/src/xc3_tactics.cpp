@@ -138,6 +138,9 @@ bool follow_visit(Ctx* c, uint64_t leader) {
         return true;
     case Visit::RestoreHero:
         return !xc3_change_leader(c, b, leader, g_visit.hero, false);
+    case Visit::ReturnField:
+        g_visit.field_pilot = id;
+        return true;
     }
     return false;
 }
@@ -199,6 +202,15 @@ int direction(Ctx* c, uint64_t, void*) {
     return 0;
 }
 }  // namespace
+
+xc3::tactics::FieldReturn xc3_field_return(uint64_t battle) {
+    if (!g_visit.field_pilot || !battle || battle != g_visit.battle ||
+        !g_show_pairs || (field(battle, 0x53c) & 1) || (field(battle, 0x56b) & 1) ||
+        (read<uint64_t>(battle + 0x478) & 0x1800)) return {};
+    return {g_visit.field_pilot, g_visit.hero};
+}
+
+void xc3_cancel_visit() { g_visit = {}; }
 
 bool xc3_hero_tactics() { return g_hero.load(std::memory_order_relaxed); }
 uint32_t xc3_hero_pairs() { return g_pairs.load(std::memory_order_relaxed); }

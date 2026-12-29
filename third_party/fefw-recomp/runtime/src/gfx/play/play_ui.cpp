@@ -2004,8 +2004,8 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
                         "Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place.",
                         "xc3", "remember_tactics", "off", kTactics, kTacticsZh, kTacticsEn, 3, false);
         card_ini_choice(p, "hero_leader", "操控英雄", "Play as heroes",
-                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯和开启空投补给的动作。可在“英雄战斗面板”中选择战斗时左侧显示的内容。",
-                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add ladder and supply drop animations. The Hero battle panel setting controls the left side in combat.",
+                        "开启后，可以在原野和战斗中操控同行的英雄：按住 ZL，再按 L 或 R 切换到该英雄。游戏本身只能操控六名主角。在 Future Redeemed 中也有效。把存档带到主机或旧版本之前，请先切换回六名主角之一。切换角色立即生效。开启后请重启游戏，以添加爬梯、攀爬藤蔓和开启空投补给的动作。可在“英雄战斗面板”中选择战斗时左侧显示的内容。",
+                        "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add animations for ladders, climbable vines and supply drops. The Hero battle panel setting controls the left side in combat.",
                         "xc3", "hero_leader", "false", kHero, kHeroZh, kHeroEn, 2, false);
         static constexpr const char* kPanel[] = {"tactics", "interlink"};
         static constexpr const char* kPanelZh[] = {"战术", "灵衔连结组合"};
@@ -2021,9 +2021,9 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
         static constexpr const char* kChain[] = {"off", "2x", "4x", "skip"};
         static constexpr const char* kChainZh[] = {"正常", "按住 X 时 2 倍速", "按住 X 时 4 倍速", "始终以最快速度"};
         static constexpr const char* kChainEn[] = {"Normal", "2x while X is held", "4x while X is held", "Always as fast as possible"};
-        card_ini_choice(p, "chain_attack_speed", "连锁攻击动画", "Chain Attack animations",
-                        "连锁攻击中选择的每个战技都会播放约六秒的动画，终结技更长。此选项让它们加速：按住 X（游戏中显示为 X 的按键）时以 2 倍或 4 倍速播放，或始终以电脑能达到的最快速度播放（200 FPS 时每个战技约 1 秒）。不会省略任何内容，命中和伤害不变。选择指令和战技时保持正常速度。超过 2 倍速需要电脑有高于 60 FPS 的余力。实时生效。",
-                        "Every Art you pick in a Chain Attack plays about six seconds of animation, the finisher more. This runs them faster: at 2x or 4x speed while you hold X (the button the game shows as X), or always as fast as your PC can, about 1 second an Art at 200 FPS. Nothing is left out, so hits and damage stay the same. Choosing orders and Arts stays at normal speed. Above 2x your PC needs more than 60 FPS to spare. Applies live.",
+        card_ini_choice(p, "chain_attack_speed", "连锁攻击与英雄宝库动画", "Chain Attack and Vault animations",
+                        "按住 X（游戏中显示为 X 的按键）时，连锁攻击的战技和终结技以及英雄宝库中的战技会以 2 倍或 4 倍速播放。选择最快速度时会自动加速，最高为 8 倍速。不会跳过任何内容。菜单和普通攻击保持正常速度。超过 2 倍速需要电脑能达到 60 FPS 以上。实时生效。",
+                        "At 2x or 4x, hold X (the button shown as X in the game) to speed up Chain Attack Arts, finishers and Heroes' Vault Arts. The fastest option works automatically, up to 8x. Nothing is cut. Menus and regular attacks stay at normal speed. Speeds above 2x require more than 60 FPS. Applies live.",
                         "xc3", "chain_attack_speed", "off", kChain, kChainZh, kChainEn, 4, false);
         static constexpr const char* kSequence[] = {"off", "chapter", "all"};
         static constexpr const char* kSequenceZh[] = {"关", "播放到本章结束", "播放全部"};

@@ -131,7 +131,7 @@ for more details.
 - Play as the hero travelling with your party, in the field and in battle, also in Future Redeemed (**Play as heroes**, off by
   default).
 - Play the Event Theater's scenes one after the other, to the end of a chapter or of the whole list (**Event Theater in sequence**).
-- Play the Arts of a Chain Attack at 2x or 4x speed while you hold X, or always as fast as your PC can (**Chain Attack animations**, off by default).
+- Speed up Chain Attack Arts, finishers and Heroes' Vault Arts at 2x or 4x while holding X, or automatically at up to 8x (**Chain Attack and Vault animations**, off by default).
 - Keep walking at full speed while your character attacks in Heroes' Vault (**Steady walking in Heroes' Vault**, off by default).
 - Use dumps (`.bin`) of your own amiibo figures: put them into `recompdata\amiibo`, choose one under **amiibo file** and open the main menu,
   System, amiibo.
@@ -219,9 +219,10 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 
 | Project or contributor | Contribution |
 |---|---|
+| [Cobesz](https://github.com/Cobesz) | Created the [native Linux x86-64 port and portable AppImage](https://github.com/Puddz/Aionios-Native/pull/65) |
 | [weile10000/xc2-ns2-recomp](https://github.com/weile10000/xc2-ns2-recomp) | This port began as a fork of the XC2 project (GPL-3.0-or-later) and uses its boot code and build tools |
 | [drakolordx7/nxrecomp](https://github.com/drakolordx7/nxrecomp) | Static ARM64 to C++ recompiler |
-| [Zig](https://ziglang.org/) | Compiles and links the game locally, including cross-compilation for Windows under Proton. Thanks to [Cobesz](https://github.com/Puddz/Aionios-Native/pull/65) for the Linux work that made testing shared builds possible. |
+| [Zig](https://ziglang.org/) | Compiles and links the game locally, including cross-compilation for Windows under Proton. |
 | `Goldoire/fefw-recomp` | Switch runtime and NVN/NVN2 to Vulkan renderer, preserved through the XC2 fork after the upstream repository was removed |
 | [oakosb/xc3-ns2-recomp](https://github.com/oakosb/xc3-ns2-recomp) | Reference and adapted work on transform feedback, shader extraction and translation, volume rendering, controller icons and display support |
 | [Revivedx/SavageWindRecomp](https://github.com/Revivedx/SavageWindRecomp/blob/b92ec42e128806cbddae84459f1bd4f99ddbd2df/runtime/nvn/vulkan/fsr_api.cpp#L225) and [valentderah/totk-pc-recomp](https://github.com/valentderah/totk-pc-recomp/commit/06f29fe7f541821c29063063aa0ed93f92ebade5) | Their Vulkan implementations informed our AMD FSR safeguards for filtering unsupported memory types and rejecting incomplete upscaler contexts. [MrDeez50](https://github.com/Puddz/Aionios-Native/issues/52#issuecomment-8132787408) pointed us to the TotK discussion. |

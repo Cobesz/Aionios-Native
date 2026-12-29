@@ -61,6 +61,27 @@ int main() {
         assert(v.next(false, true, false, true, false, 7, false) == Visit::RestoreHero);
     }
     Visit refused{81, 0, Visit::Starting};
+    // The form is still busy at battle end. The battle lock stays on after the pilot takes over.
+    Visit busy{81, 1, Visit::Returning, 0, 123, 2, 3};
+    assert(busy.next(true, true, true, true, false, 9, false) == Visit::Wait);
+    assert(busy.next(false, true, true, true, false, 9, true) == Visit::Wait);
+    assert(busy.next(false, false, true, false, false, 2, true) == Visit::Wait);
+    assert(busy.next(false, false, false, false, false, 2, true) == Visit::ReturnField);
+    busy.field_pilot = 56;
+    assert(busy.next(false, false, false, false, false, 3, true) == Visit::ReturnField);
+    assert(!busy.field_pilot);
+    busy.field_pilot = 62;
+    assert(busy.next(false, false, false, false, false, 4, true) == Visit::Cancel);
+    assert(!busy.field_pilot);
+    busy.waiting = 90;
+    assert(busy.next(false, false, false, false, false, 3, true) == Visit::Cancel);
+    Visit art{81, 1, Visit::Returning, 66, 123, 2, 3};
+    for (int tick = 0; tick < 90; ++tick) {
+        assert(art.next(false, false, false, false, false, 2, true) == Visit::ReturnField);
+        assert(art.waiting == unsigned(tick + 1));
+    }
+    assert(art.next(false, false, false, false, false, 2, true) == Visit::Cancel);
+    assert(art.next(true, false, false, false, false, 2, false) == Visit::Cancel);
     assert(refused.next(true, false, false, false, true, 6, false) == Visit::Cancel);
     Visit blocked{81, 0, Visit::Starting};
     for (int i = 0; i < 120; ++i)
