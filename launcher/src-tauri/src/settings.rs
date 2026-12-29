@@ -86,6 +86,32 @@ fn low_word(v: &str) -> String {
     norm(v).trim_matches('\u{feff}').to_string()
 }
 
+fn dmi_product_family() -> (String, String) {
+    for root in ["/sys/class/dmi/id", "Z:/sys/class/dmi/id"] {
+        let read = |name: &str| {
+            std::fs::read_to_string(Path::new(root).join(name))
+                .map(|v| low_word(&v))
+                .unwrap_or_default()
+        };
+        let product = read("product_name");
+        let family = read("product_family");
+        if !product.is_empty() || !family.is_empty() {
+            return (product, family);
+        }
+    }
+    #[cfg(windows)]
+    {
+        use winreg::enums::HKEY_LOCAL_MACHINE;
+        use winreg::RegKey;
+        if let Ok(bios) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey("HARDWARE\\DESCRIPTION\\System\\BIOS") {
+            let product: String = bios.get_value("SystemProductName").unwrap_or_default();
+            let family: String = bios.get_value("SystemFamily").unwrap_or_default();
+            return (low_word(&product), low_word(&family));
+        }
+    }
+    (String::new(), String::new())
+}
+
 pub fn table() -> Table {
     serde_json::from_str(TABLE_JSON).expect("launcher/settings.json does not parse")
 }
@@ -117,6 +143,67 @@ impl Table {
 
     fn preset_value<'a>(&self, preset: &'a PresetChoice, config: &str, key: &str) -> Option<&'a str> {
         preset.values.get(config).and_then(|m| m.get(key)).map(String::as_str)
+    }
+
+    fn host_is_handheld(&self, inis: &BTreeMap<String, Ini>) -> bool {
+        let forced = low_word(&self.config_value(inis, "main", "host/handheld", "auto"));
+        if matches!(forced.as_str(), "1" | "on" | "true" | "yes") {
+            return true;
+        }
+        if matches!(forced.as_str(), "0" | "off" | "false" | "no") {
+            return false;
+        }
+        if std::env::var("SteamDeck").map(|v| low_word(&v) == "1").unwrap_or(false) {
+            return true;
+        }
+        let (product, family) = dmi_product_family();
+        product == "jupiter" || product == "galileo" || family.starts_with("legion go s")
+    }
+
+    /// Only the Steam Deck preset on a handheld host may select handheld console mode; every other preset and every
+    /// desktop host gets docked. Mirrors nxrt::graphics_preset_value_for_host().
+    fn preset_effective_value<'a>(&self, preset: &PresetChoice, config: &str, key: &str, value: &'a str, handheld_host: bool) -> &'a str {
+        if config == "main" && key == "am/operation_mode" && low_word(value) == "handheld" {
+            if preset.id.eq_ignore_ascii_case("steam_deck") && handheld_host {
+                return value;
+            }
+            return "docked";
+        }
+        value
+    }
+
+    /// One-time migration of values written by earlier builds when they still hold the old preset defaults.
+    fn migrate_old_preset_defaults(
+        &self,
+        preset: &PresetChoice,
+        inis: &mut BTreeMap<String, Ini>,
+        handheld_host: bool,
+    ) -> BTreeSet<String> {
+        let mut touched = BTreeSet::new();
+        for (cfg, values) in &preset.values {
+            let Some(ini) = inis.get_mut(cfg) else { continue };
+            for (key, raw) in values {
+                let (sec, name) = split_key(key);
+                let want = if cfg == "main" {
+                    self.preset_effective_value(preset, cfg, key, raw, handheld_host)
+                } else {
+                    raw.as_str()
+                };
+                let Some(cur) = ini.get(sec, name) else { continue };
+                let old = match (cfg.as_str(), key.as_str()) {
+                    ("main", "am/operation_mode") => low_word(&cur) == "handheld" && low_word(want) != "handheld",
+                    ("main", "gfx/present_mode") => low_word(&cur) == "fifo" && low_word(want) == "mailbox",
+                    ("controls", "latency/mode") => low_word(&cur) == "off" && low_word(want) == "auto",
+                    ("controls", "display/fps_limit") => low_word(&cur) == "auto" && low_word(want) == "60",
+                    _ => false,
+                };
+                if old {
+                    ini.set(sec, name, want);
+                    touched.insert(cfg.clone());
+                }
+            }
+        }
+        touched
     }
 
     fn setting_default(&self, config: &str, key: &str) -> String {
@@ -238,6 +325,7 @@ impl Table {
         preset: &PresetChoice,
         previous: Option<&PresetChoice>,
         inis: &mut BTreeMap<String, Ini>,
+        handheld_host: bool,
     ) -> Result<BTreeSet<String>, String> {
         let saved = self.saved_entries(inis);
         let mut next_saved: BTreeMap<String, Option<String>> = BTreeMap::new();
@@ -280,7 +368,12 @@ impl Table {
                 .ok_or_else(|| format!("preset {} names unknown config {cfg}", preset.id))?;
             for (key, val) in values {
                 let (sec, name) = split_key(key);
-                ini.set(sec, name, val);
+                let value = if cfg == "main" {
+                    self.preset_effective_value(preset, cfg, key, val, handheld_host)
+                } else {
+                    val.as_str()
+                };
+                ini.set(sec, name, value);
             }
             touched.insert(cfg.clone());
         }
@@ -349,13 +442,18 @@ impl Table {
 
     /// Whether the raw active preset agrees with every concrete value in the files. `applied != marker` means the
     /// preset was only selected (RecompLauncher writes just the marker) and still has to be materialized.
-    fn preset_diverged(&self, preset: &PresetChoice, inis: &BTreeMap<String, Ini>, applied: &str) -> bool {
+    fn preset_diverged(&self, preset: &PresetChoice, inis: &BTreeMap<String, Ini>, applied: &str, handheld_host: bool) -> bool {
         if applied != norm(&preset.id) {
             return false;
         }
         for (cfg, keys) in &preset.values {
             let ini = inis.get(cfg);
-            for (key, want) in keys {
+            for (key, raw) in keys {
+                let want = if cfg == "main" {
+                    self.preset_effective_value(preset, cfg, key, raw, handheld_host)
+                } else {
+                    raw.as_str()
+                };
                 let got = ini
                     .and_then(|i| {
                         let (sec, name) = split_key(key);
@@ -405,9 +503,15 @@ impl Table {
     /// Every setting's value: what its file says, else its default. An active graphics preset overlays its values, and
     /// a preset whose concrete value was changed by hand reads as Custom until the runtime/launcher normalizes it.
     pub fn values(&self, data: &Path) -> BTreeMap<String, String> {
-        let (inis, _, _) = self.load_inis(data);
+        let (mut inis, _, _) = self.load_inis(data);
+        let handheld = self.host_is_handheld(&inis);
         let (raw_marker, applied) = self.marker_words(&inis);
-        let active = self.preset(&raw_marker).filter(|p| !self.preset_diverged(p, &inis, &applied));
+        if let Some(p) = self.preset(&raw_marker) {
+            if applied == norm(&p.id) {
+                self.migrate_old_preset_defaults(p, &mut inis, handheld);
+            }
+        }
+        let active = self.preset(&raw_marker).filter(|p| !self.preset_diverged(p, &inis, &applied, handheld));
         let mut out = BTreeMap::new();
         for s in &self.settings {
             let (sec, key) = split_key(&s.key);
@@ -418,7 +522,7 @@ impl Table {
                 .unwrap_or_else(|| s.default.clone());
             if let Some(p) = active {
                 if let Some(pv) = self.preset_value(p, &s.config, &s.key) {
-                    v = pv.to_string();
+                    v = self.preset_effective_value(p, &s.config, &s.key, pv, handheld).to_string();
                 }
             }
             if self.is_marker(&s.id) {
@@ -451,9 +555,16 @@ impl Table {
             return Err(err);
         }
         let mut touched: BTreeSet<String> = BTreeSet::new();
+        let handheld = self.host_is_handheld(&inis);
+        let (raw_marker, applied) = self.marker_words(&inis);
+        if let Some(p) = self.preset(&raw_marker) {
+            if applied == norm(&p.id) {
+                touched.extend(self.migrate_old_preset_defaults(p, &mut inis, handheld));
+            }
+        }
         let (raw_marker, applied) = self.marker_words(&inis);
         let raw_preset = self.preset(&raw_marker);
-        let diverged = raw_preset.map_or(false, |p| self.preset_diverged(p, &inis, &applied));
+        let diverged = raw_preset.map_or(false, |p| self.preset_diverged(p, &inis, &applied, handheld));
         let consistent = raw_preset.filter(|_| !diverged);
 
         let saved_empty = self.saved_entries(&inis).is_empty();
@@ -473,7 +584,7 @@ impl Table {
                     let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
                     touched.extend(cleaned);
                 }
-                let applied_keys = self.apply_preset_values_with_restore(preset, previous, &mut inis)?;
+                let applied_keys = self.apply_preset_values_with_restore(preset, previous, &mut inis, handheld)?;
                 touched.extend(applied_keys);
                 self.set_markers(&mut inis, &preset.id, &preset.id)?;
                 touched.insert(m.config.clone());
@@ -487,7 +598,9 @@ impl Table {
         let (sec, key) = split_key(&s.key);
         let mut markers_to_custom = false;
         if let Some(preset) = consistent {
-            let owned = self.preset_value(preset, &s.config, &s.key).map(str::to_string);
+            let owned = self
+                .preset_value(preset, &s.config, &s.key)
+                .map(|v| self.preset_effective_value(preset, &s.config, &s.key, v, handheld).to_string());
             let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
             if owned.is_some() || applied != norm(&preset.id) {
                 // Materialize the active preset before changing one of its keys or before setting something else
@@ -496,7 +609,8 @@ impl Table {
                     let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
                     touched.extend(cleaned);
                 }
-                let applied_keys = self.apply_preset_values_with_restore(preset, self.preset(&applied), &mut inis)?;
+                let applied_keys =
+                    self.apply_preset_values_with_restore(preset, self.preset(&applied), &mut inis, handheld)?;
                 touched.extend(applied_keys);
                 touched.insert(m.config.clone());
                 if let Some(want) = owned {
@@ -611,9 +725,14 @@ mod tests {
         std::fs::read_to_string(data.join(file)).unwrap_or_default()
     }
 
+    fn host_main(extra: &str) -> String {
+        format!("[host]\nhandheld = {extra}\n[am]\nresolution = 1920x1080\n")
+    }
+
     #[test]
     fn selecting_a_preset_materializes_both_files() {
         let data = temp_data("select");
+        std::fs::write(data.join("nxrt.ini"), host_main("on")).unwrap();
         let t = table();
         t.set(&data, "graphics_preset", "steam_deck").unwrap();
         let main = read(&data, "nxrt.ini");
@@ -622,19 +741,38 @@ mod tests {
         assert!(main.contains("graphics_preset_applied = steam_deck"), "{main}");
         assert!(main.contains("resolution = 1280x720"), "{main}");
         assert!(main.contains("operation_mode = handheld"), "{main}");
+        assert!(main.contains("present_mode = mailbox"), "{main}");
         assert!(controls.contains("fps_limit = 30"), "{controls}");
         assert!(controls.contains("anisotropy = 4"), "{controls}");
-        assert!(controls.contains("mode = off"), "{controls}");
+        assert!(controls.contains("[latency]\nmode = auto"), "{controls}");
         let vals = t.values(&data);
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_deck"));
         assert_eq!(vals.get("resolution").map(String::as_str), Some("1280x720"));
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("handheld"));
         assert_eq!(vals.get("fps_limit").map(String::as_str), Some("30"));
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
         let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn steam_deck_preset_selects_handheld_only_on_a_handheld_host() {
+        let t = table();
+        for (host, expected) in [("off", "docked"), ("auto", "docked"), ("on", "handheld")] {
+            let data = temp_data("hostguard");
+            std::fs::write(data.join("nxrt.ini"), host_main(host)).unwrap();
+            t.set(&data, "graphics_preset", "steam_deck").unwrap();
+            let main = read(&data, "nxrt.ini");
+            assert!(main.contains(&format!("operation_mode = {expected}")), "host={host}: {main}");
+            assert_eq!(t.values(&data).get("operation_mode").map(String::as_str), Some(expected));
+            let _ = std::fs::remove_dir_all(&data);
+        }
     }
 
     #[test]
     fn changing_a_preset_owned_setting_switches_to_custom_and_keeps_other_values() {
         let data = temp_data("custom");
+        std::fs::write(data.join("nxrt.ini"), host_main("on")).unwrap();
         let t = table();
         t.set(&data, "graphics_preset", "steam_deck").unwrap();
         t.set(&data, "anisotropy", "16").unwrap();
@@ -651,17 +789,96 @@ mod tests {
     }
 
     #[test]
-    fn steam_machine_never_changes_resolution() {
+    fn steam_machine_keeps_pc_display_and_uses_frame_friendly_pacing() {
         let data = temp_data("machine");
-        std::fs::write(data.join("nxrt.ini"), "[am]\nresolution = 3440x1440\n").unwrap();
+        std::fs::write(data.join("nxrt.ini"), "[am]\nresolution = 3440x1440\n[xc3]\naspect = 21:9\nhud = stretch\n").unwrap();
         let t = table();
         t.set(&data, "graphics_preset", "steam_machine").unwrap();
         let main = read(&data, "nxrt.ini");
         assert!(main.contains("resolution = 3440x1440"), "{main}");
         assert!(!main.contains("1280x720"), "{main}");
+        assert!(main.contains("aspect = 21:9"), "{main}");
+        assert!(main.contains("hud = stretch"), "{main}");
+        let controls = read(&data, "controls.ini");
+        assert!(controls.contains("fps_limit = 60"), "{controls}");
+        assert!(controls.contains("[latency]\nmode = auto"), "{controls}");
         let vals = t.values(&data);
         assert_eq!(vals.get("resolution").map(String::as_str), Some("3440x1440"));
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("21:9"));
+        assert_eq!(vals.get("hud").map(String::as_str), Some("stretch"));
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("60"));
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn quality_presets_set_mailbox_and_auto_latency_and_dock() {
+        let t = table();
+        for id in ["low", "medium", "high", "ultra"] {
+            let data = temp_data(id);
+            let r = t.set(&data, "graphics_preset", id).unwrap();
+            assert_eq!(r, ());
+            let main = read(&data, "nxrt.ini");
+            let controls = read(&data, "controls.ini");
+            assert!(main.contains("present_mode = mailbox"), "{id}: {main}");
+            assert!(main.contains("operation_mode = docked"), "{id}: {main}");
+            assert!(controls.contains("[latency]\nmode = auto"), "{id}: {controls}");
+            assert!(!controls.contains("fps_limit ="), "{id}: {controls}");
+            let vals = t.values(&data);
+            assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
+            assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
+            assert_eq!(vals.get("graphics_preset").map(String::as_str), Some(id));
+            let _ = std::fs::remove_dir_all(&data);
+        }
+    }
+
+    #[test]
+    fn frame_generation_changes_never_switch_the_preset_to_custom() {
+        let data = temp_data("framegen");
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        t.set(&data, "frame_gen", "fsr4").unwrap();
+        t.set(&data, "upscaler", "fsr4").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("frame_gen = fsr4"), "{main}");
+        assert!(main.contains("upscaler = fsr4"), "{main}");
+        assert!(main.contains("graphics_preset = ultra"), "{main}");
+        assert!(main.contains("graphics_preset_applied = ultra"), "{main}");
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
+        assert_eq!(vals.get("frame_gen").map(String::as_str), Some("fsr4"));
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr4"));
+        assert_eq!(t.setting_default("main", "dlss/frame_gen"), "0");
+        let saved = main.lines().find(|l| l.trim_start().starts_with("graphics_preset_saved")).unwrap_or("");
+        assert!(!saved.contains("dlss"), "{saved}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn old_preset_defaults_migrate_without_becoming_custom() {
+        let data = temp_data("migrate");
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let main = read(&data, "nxrt.ini")
+            .replace("present_mode = mailbox", "present_mode = fifo")
+            .replace("operation_mode = docked", "operation_mode = handheld");
+        std::fs::write(data.join("nxrt.ini"), main).unwrap();
+        let controls = read(&data, "controls.ini").replace("[latency]\nmode = auto", "[latency]\nmode = off");
+        std::fs::write(data.join("controls.ini"), controls).unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"), "{vals:?}");
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
+        t.set(&data, "fps_limit", "120").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("present_mode = mailbox"), "{main}");
+        assert!(main.contains("operation_mode = docked"), "{main}");
+        assert!(!main.contains("handheld"), "{main}");
+        assert!(main.contains("graphics_preset = ultra"), "{main}");
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -753,7 +970,7 @@ mod tests {
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
         assert_eq!(vals.get("resolution").map(String::as_str), Some("2560x1440"), "{vals:?}");
         assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
-        assert_eq!(vals.get("present_mode").map(String::as_str), Some("immediate"));
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
         assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"));
         assert_eq!(vals.get("fps_limit").map(String::as_str), Some("240"));
         assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
@@ -761,10 +978,10 @@ mod tests {
         let main = read(&data, "nxrt.ini");
         assert!(main.contains("resolution = 2560x1440"), "{main}");
         assert!(main.contains("operation_mode = docked"), "{main}");
-        assert!(main.contains("present_mode = immediate"), "{main}");
+        assert!(main.contains("present_mode = mailbox"), "{main}");
         let controls = read(&data, "controls.ini");
         assert!(controls.contains("fps_limit = 240"), "{controls}");
-        assert!(controls.contains("mode = auto"), "{controls}");
+        assert!(controls.contains("[latency]\nmode = auto"), "{controls}");
         let _ = std::fs::remove_dir_all(&data);
     }
 
@@ -789,9 +1006,11 @@ mod tests {
         assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
         assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"));
         assert_eq!(vals.get("fps_limit").map(String::as_str), Some("auto"));
-        assert_eq!(vals.get("low_latency").map(String::as_str), Some("off"));
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
         let main = read(&data, "nxrt.ini");
+        assert!(main.contains("present_mode = mailbox"), "{main}");
         assert!(!main.contains("handheld"), "{main}");
         assert!(!main.contains("16:10"), "{main}");
         let _ = std::fs::remove_dir_all(&data);
@@ -817,7 +1036,7 @@ mod tests {
         let main = read(&data, "nxrt.ini");
         assert!(main.contains("operation_mode = docked"), "{main}");
         assert!(main.contains("resolution = 2560x1440"), "{main}");
-        assert!(!main.contains("handheld"), "{main}");
+        assert!(!main.lines().any(|l| l.trim() == "operation_mode = handheld"), "{main}");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

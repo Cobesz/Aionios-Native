@@ -4,6 +4,7 @@
 // play mode (src/gfx/play/play_presets.cpp); this header is the part both halves share.
 #pragma once
 #include <cstddef>
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -43,6 +44,18 @@ size_t graphics_preset_key_count();
 const GraphicsPresetValue* graphics_preset_key(size_t index);
 const GraphicsPresetValue* graphics_preset_default(const char* config, const char* section, const char* key);
 bool graphics_preset_owns_in(const GraphicsPreset& preset, const char* config, const char* section, const char* key);
+
+// The value a preset really writes for one of its keys on this host: only the Steam Deck preset on a handheld host may
+// select handheld console mode; every other preset and every desktop host gets docked mode.
+inline std::string graphics_preset_value_for_host(const GraphicsPreset& preset, const char* config, const char* section, const char* key,
+                                                  const char* value, bool handheld_host) {
+    if (config && section && key && value && std::strcmp(config, "main") == 0 && std::strcmp(section, "am") == 0 &&
+        std::strcmp(key, "operation_mode") == 0 && std::strcmp(value, "handheld") == 0) {
+        const bool deck = preset.id && std::strcmp(preset.id, "steam_deck") == 0;
+        if (!deck || !handheld_host) return "docked";
+    }
+    return value ? value : "";
+}
 
 // [xc3] graphics_preset, lower-cased; "custom" when unset or unknown.
 std::string graphics_preset_current();

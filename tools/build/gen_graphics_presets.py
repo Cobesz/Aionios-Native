@@ -97,15 +97,49 @@ def validate(table):
         marker_ids = [c["value"] for c in marker.get("choices", [])]
         if ids != marker_ids:
             problems.append("preset ids %r do not match %s choices %r" % (ids, setting_id, marker_ids))
-    deck = next((c for c in presets.get("choices", []) if c.get("id") == "steam_deck"), None)
+    choices = {c.get("id"): c for c in presets.get("choices", [])}
+    deck = choices.get("steam_deck")
     if deck:
         vals = deck.get("values") or {}
         want = {("main", "am/resolution"): "1280x720", ("main", "am/operation_mode"): "handheld",
-                ("main", "xc3/aspect"): "16:10", ("controls", "display/fps_limit"): "30"}
+                ("main", "xc3/aspect"): "16:10", ("main", "gfx/present_mode"): "mailbox",
+                ("controls", "display/fps_limit"): "30", ("controls", "latency/mode"): "auto"}
         for (cfg, key), expected in want.items():
             got = (vals.get(cfg) or {}).get(key)
             if got != expected:
                 problems.append("steam_deck: %s/%s must be %r (got %r)" % (cfg, key, expected, got))
+    machine = choices.get("steam_machine")
+    if machine:
+        vals = machine.get("values") or {}
+        want = {("main", "am/operation_mode"): "docked", ("main", "gfx/present_mode"): "mailbox",
+                ("controls", "display/fps_limit"): "60", ("controls", "latency/mode"): "auto"}
+        for (cfg, key), expected in want.items():
+            got = (vals.get(cfg) or {}).get(key)
+            if got != expected:
+                problems.append("steam_machine: %s/%s must be %r (got %r)" % (cfg, key, expected, got))
+        for cfg, key in (("main", "xc3/aspect"), ("main", "xc3/hud"), ("main", "am/resolution")):
+            if key in (vals.get(cfg) or {}):
+                problems.append("steam_machine: must not set %s/%s (leave the display to the TV/PC)" % (cfg, key))
+    for c in choices_or_problem(table):
+        cid = c.get("id")
+        vals = c.get("values") or {}
+        # Every preset is frame-generation-friendly: Fast (mailbox) presenting and Auto low latency.
+        if (vals.get("main") or {}).get("gfx/present_mode") != "mailbox":
+            problems.append("%s: gfx/present_mode must be 'mailbox'" % cid)
+        if (vals.get("controls") or {}).get("latency/mode") != "auto":
+            problems.append("%s: latency/mode must be 'auto'" % cid)
+        # Console mode: only Steam Deck may set handheld; every other preset explicitly docks.
+        mode = (vals.get("main") or {}).get("am/operation_mode")
+        expected_mode = "handheld" if cid == "steam_deck" else "docked"
+        if mode != expected_mode:
+            problems.append("%s: am/operation_mode must be %r" % (cid, expected_mode))
+        # Output shape and fps belong to the device presets only.
+        if cid != "steam_deck":
+            for key in ("xc3/aspect", "xc3/hud"):
+                if key in (vals.get("main") or {}):
+                    problems.append("%s: must not set %s" % (cid, key))
+        if cid not in ("steam_deck", "steam_machine") and "display/fps_limit" in (vals.get("controls") or {}):
+            problems.append("%s: must not set display/fps_limit" % cid)
     problems.extend(preset_key_defaults(table)[1])
     return problems
 

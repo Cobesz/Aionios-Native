@@ -41,7 +41,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Keep aspect ratio | `controls.ini` | `[display] keep_aspect` | `1` |
 | Resolution | `nxrt.ini` | `[am] resolution` | `1920x1080` |
 | Graphics preset | `nxrt.ini` | `[xc3] graphics_preset` | `custom`; `low`, `medium`, `high`, `ultra`, `steam_deck`, `steam_machine` (see below) |
-| Frame rate | `controls.ini` | `[display] fps_limit` | `auto` (60 fps); `30`, `120`, `144`, `165`, `180`, `200`, `240`, `0` = unlocked (up to 240) |
+| Frame rate | `controls.ini` | `[display] fps_limit` | `auto` (display refresh; the game keeps its own 60 fps lock unless a rate above 60 is chosen); `30`, `60`, `120`, `144`, `165`, `180`, `200`, `240`, `0` = unlocked (up to 240) |
 | FPS counter; corner and detail (advanced) | `controls.ini` | `[fps] show`, `corner`, `detail` | `0` (F10 shows it), `top_left`, `1` |
 | Iris combat analytics | `nxrt.ini` | `[xc3] iris` | `false` (off). Requires the separate trusted plug-in at `recompdata/mods/Iris.zip`. Restart after changing it. F2 opens Iris and F3 toggles the meter. |
 | Iris controller shortcut | `nxrt.ini` | `[xc3] iris_pad` | `0`. Choose the controller buttons that open Iris. Takes effect on the next start. |
@@ -73,18 +73,18 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Combat UI size | `nxrt.ini` | `[xc3] combat_ui_scale` | `1` (the game's own size); down to `0.1`. The Arts, the panel on the left, the party's HP bars and the enemy's HP bar, each towards its own corner or edge of the HUD |
 | Combat UI, left side and right side | `nxrt.ini` | `[xc3] combat_ui_left`, `combat_ui_right` | `0` (the normal place); `-0.5` to `0.5` of the HUD's width, above 0 towards the middle, below 0 towards the edge of the screen and never past it |
 | Field UI, left side and right side | `nxrt.ini` | `[xc3] field_ui_left`, `field_ui_right` | `0` (the normal place); `-0.5` to `0.5` of the HUD's width, as above. Left: the party's HP bars, also in battle. Right: the minimap, the place and time, the gauge beside it, the enemy counter and the objective |
-| V-sync | `nxrt.ini` | `[gfx] present_mode` | `fifo` |
+| V-sync | `nxrt.ini` | `[gfx] present_mode` | `mailbox` (Fast); `fifo` (On), `immediate` (Off) |
 | Render quality, upscaler | `nxrt.ini` | `[upscale] render_quality`, `[dlss] upscaler` | `native` (100 % of the output's height), `ultra_quality` (77 %), `quality` (67 %), `balanced` (58 %), `performance` (50 %), `ultra_performance` (33 %), `console` (the game's own size); `taau` (built in); `dlss`, `fsr3` (AMD FSR 3.1, any card), `fsr4` (AMD FSR 4, Radeon RX 6000 and newer; FSR 3.1 on other cards), `bilinear` |
 | 3D scene scaling | `nxrt.ini` | `[xc3] scene_scaling` | `true` (as on the console: while the graphics card needs more than about 15 ms a frame, the game draws its 3D scene at 88 or 75 % of the size). `false` keeps the full size, with fewer frames a second where the card is the limit. Applies live |
 | FSR sharpness | `nxrt.ini` | `[dlss] sharpness` | `0` (off) to `1`; only for the two FSR choices |
 | Hardware video decoding (optional 78 MiB download on next launch) | `nxrt.ini` | `[media] hwdec` | `off` |
-| Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` (off), `1` (NVIDIA DLSS, Windows + RTX 40 and newer), `dynamic` (DLSS only when needed), `fsr3` (AMD FSR 3, Windows and Linux), `fsr4` (AMD FSR 4, Radeon RX 9000; FSR 3 on other cards). Keep vsync and low latency off; applies at the next start |
+| Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` (off), `1` (NVIDIA DLSS, Windows + RTX 40 and newer), `dynamic` (DLSS only when needed), `fsr3` (AMD FSR 3, Windows and Linux), `fsr4` (AMD FSR 4, Radeon RX 9000; FSR 3 on other cards). Works with the default Fast (mailbox) V-sync and Auto low latency; changing it never switches the preset to Custom. Applies at the next start |
 | DLSS model (advanced) | `nxrt.ini` | `[dlss] preset` | `default` |
 | Frame pipelining (mirror capture) (advanced) | `nxrt.ini` | `[nvn] mirror_capture` | `auto` |
 | Texture filtering | `controls.ini` | `[display] anisotropy` | `16` |
 | HDR (`auto`, `on`, `off`); peak and paper white (advanced) | `controls.ini` | `[hdr] mode`, `peak_nits`, `paper_white_nits` | `auto`, `0`, `0` (from the monitor) |
 | HDR style, format, debanding (advanced) | `controls.ini` | `[hdr] style`, `format`, `deband` | `accurate`, `auto`, `1` |
-| Low latency (`off`, `auto`, `on`, `boost`); frames ahead (advanced) | `controls.ini` | `[latency] mode`, `frames_ahead` | `off`, `1` |
+| Low latency (`off`, `auto`, `on`, `boost`); frames ahead (advanced) | `controls.ini` | `[latency] mode`, `frames_ahead` | `auto`, `1` |
 | Shader warm-up (advanced) | `controls.ini` | `[display] shader_prewarm` | `1` |
 | Contrast, saturation, black level, gamma (advanced) | `controls.ini` | `[picture] contrast`, `saturation`, `black`, `gamma` | `1`, `1`, `0`, `1` |
 | Console mode, language | `nxrt.ini` | `[am] operation_mode`, `[system] language` | `docked`, `auto` |
@@ -124,9 +124,9 @@ seed table; CI runs its `--check`.
 
 | preset | what it changes |
 |---|---|
-| Low / Medium / High / Ultra | Quality only: render quality (`performance`, `quality`, `native`, `native`), texture filtering (2x, 8x, 16x, 16x), scene scaling and the XC3 draw distances/shadow quality. They never change the output resolution, upscaler or frame generation. Ultra turns scene scaling off and raises the distances and shadow quality. |
-| Steam Deck | `1280x720` output, `handheld` mode, `16:10`, HUD fit, `console` render quality, 4x filtering, `30` fps cap, FIFO present mode, low latency off. It leaves the upscaler and frame generation alone (a fresh install starts on built-in temporal). |
-| Steam Machine | Leaves `[am] resolution` untouched, so the TV's/PC's resolution stays as it is. Docked mode, `16:9`, `quality` render quality (67%), raised XC3 distances and shadow quality, 16x filtering, automatic fps cap, FIFO, low latency off. It leaves the upscaler and frame generation alone. |
+| Low / Medium / High / Ultra | Quality: render quality (`performance`, `quality`, `native`, `native`), texture filtering (2x, 8x, 16x, 16x), scene scaling and the XC3 draw distances/shadow quality, plus frame-generation-friendly `mailbox` present mode, Auto low latency and docked console mode. They never change the output resolution, fps limit, upscaler or frame generation. Ultra turns scene scaling off and raises the distances and shadow quality. |
+| Steam Deck | On a handheld host: `1280x720` output, `handheld` mode, `16:10`, HUD fit, `console` render quality, 4x filtering, `30` fps cap, `mailbox` present mode, Auto low latency. On a desktop host the preset stays docked instead of selecting handheld. It leaves the upscaler and frame generation alone (a fresh install starts on built-in temporal). |
+| Steam Machine | Leaves `[am] resolution`, `[xc3] aspect` and `[xc3] hud` untouched, so the TV's/PC's display setup stays as it is. Docked mode, `quality` render quality (67%), raised XC3 distances and shadow quality, 16x filtering, `60` fps cap, `mailbox` present mode, Auto low latency. It leaves the upscaler and frame generation alone. |
 
 Selecting a preset materializes its concrete values into `nxrt.ini` and `controls.ini`. `[xc3] graphics_preset` is
 the user's marker; the runtime also keeps `[xc3] graphics_preset_applied` internally so a marker written by
@@ -139,12 +139,16 @@ Switching presets does not leave a previous preset's settings behind. `[xc3] gra
 shown in the launcher or F1) records the values the keys owned by the active preset had beforehand, encoded as
 `config/section/key=value` entries separated by `;` (`~` means the key was absent). When the new preset does not own a
 key the previous preset changed, that saved value is put back (or the key removed again): for example Steam Deck's
-`1280x720`, handheld mode, 16:10, 30 fps cap, FIFO and low-latency off return to the resolution, docked mode, 16:9,
-frame cap, present mode and latency setting that were in use before, while Ultra still applies its quality values.
+`1280x720`, handedness, 16:10, 30 fps cap and HUD fit return to the resolution, aspect, frame cap and HUD setting that
+were in use before, while Ultra still applies its quality and frame-friendly pacing values (`mailbox`, Auto low latency,
+docked). All presets own `am/operation_mode`, `gfx/present_mode` and `latency/mode`: only Steam Deck on a handheld host
+can materialize `handheld`; every other preset and desktop host writes `docked`. `[dlss] upscaler` and
+`[dlss] frame_gen` are never preset-owned, so changing them never turns the preset into Custom.
 Keys with no saved baseline (fresh Steam Deck seeds and files written by older builds) return to the default from
-`launcher/settings.json`; a one-time cleanup also drops non-default leftovers that match another preset (such as
-handheld mode left on a quality preset) while keeping values no preset defines. Switching to `custom` or editing a
-preset-owned option clears the saved baseline and keeps the concrete values as the player's own.
+`launcher/settings.json`; a one-time cleanup drops leftovers that match another preset (such as handheld mode left on a
+quality preset) while keeping values no preset defines, and old defaults (`fifo`, low-latency `off`, old Steam Machine
+fps `auto`, stale handheld) migrate once without switching to Custom. Switching to `custom` or editing a preset-owned
+option clears the saved baseline and keeps the concrete values as the player's own.
 
 On a fresh install (no `build.json`, `nxrt.ini` or `controls.ini`), the setup engine detects a Steam Deck
 (`SteamDeck=1` or DMI product `Jupiter`/`Galileo`) or Steam Machine (DMI product containing `Fremont`) and writes that

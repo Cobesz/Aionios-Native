@@ -29,7 +29,7 @@ resolution = 1920x1080
 ; overrides it, and the player's choice then never survives a restart (issue #73). Uncomment only to pin a size.
 ; window_width = 1920
 ; window_height = 1080
-present_mode = fifo
+present_mode = mailbox
 
 [dlss]
 upscaler = taau

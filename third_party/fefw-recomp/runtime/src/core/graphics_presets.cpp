@@ -9,6 +9,7 @@
 #include <string>
 
 #include "nxrt/config.h"
+#include "nxrt/host_device.h"
 #include "nxrt/log.h"
 
 namespace nxrt {
@@ -105,8 +106,12 @@ bool graphics_preset_owns(const char* config, const char* section, const char* k
 const char* graphics_preset_active_value(const char* config, const char* section, const char* key) {
     const GraphicsPreset* p = graphics_preset_active();
     if (!p) return nullptr;
-    for (size_t i = 0; i < p->count; ++i)
-        if (matches(p->values[i], config, section, key)) return p->values[i].value;
+    for (size_t i = 0; i < p->count; ++i) {
+        if (!matches(p->values[i], config, section, key)) continue;
+        const std::string v = graphics_preset_value_for_host(*p, p->values[i].config, p->values[i].section, p->values[i].key, p->values[i].value,
+                                                             host_is_handheld());
+        return v == p->values[i].value ? p->values[i].value : "docked";
+    }
     return nullptr;
 }
 
@@ -194,12 +199,16 @@ bool graphics_preset_mark_custom(const char* why) {
 
 bool graphics_preset_apply_main_values(const GraphicsPreset& preset) {
     int applied = 0;
+    const bool handheld = host_is_handheld();
     for (size_t i = 0; i < preset.count; ++i) {
         const GraphicsPresetValue& v = preset.values[i];
         if (std::strcmp(v.config, "main") != 0) continue;
+        const std::string want = graphics_preset_value_for_host(preset, v.config, v.section, v.key, v.value, handheld);
         std::string cur = config_get_str(v.section, v.key, "");
-        if (lower_trim(cur) == lower_trim(v.value)) continue;
-        write_config(v);
+        if (lower_trim(cur) == lower_trim(want)) continue;
+        GraphicsPresetValue eff = v;
+        eff.value = want.c_str();
+        write_config(eff);
         ++applied;
     }
     if (applied > 0) NXLOG_I(kTag, "preset %s applied (%d nxrt.ini value(s))", preset.id, applied);

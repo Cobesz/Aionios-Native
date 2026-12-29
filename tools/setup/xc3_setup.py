@@ -55,9 +55,12 @@ GRAPHICS_PRESETS = {
             'label': 'Low',
             'values': {
                 'controls': {
-                    'display/anisotropy': '2'
+                    'display/anisotropy': '2',
+                    'latency/mode': 'auto'
                 },
                 'main': {
+                    'am/operation_mode': 'docked',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'performance',
                     'xc3/field_model_distance': '1',
@@ -76,9 +79,12 @@ GRAPHICS_PRESETS = {
             'label': 'Medium',
             'values': {
                 'controls': {
-                    'display/anisotropy': '8'
+                    'display/anisotropy': '8',
+                    'latency/mode': 'auto'
                 },
                 'main': {
+                    'am/operation_mode': 'docked',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'quality',
                     'xc3/field_model_distance': '1',
@@ -97,9 +103,12 @@ GRAPHICS_PRESETS = {
             'label': 'High',
             'values': {
                 'controls': {
-                    'display/anisotropy': '16'
+                    'display/anisotropy': '16',
+                    'latency/mode': 'auto'
                 },
                 'main': {
+                    'am/operation_mode': 'docked',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'native',
                     'xc3/field_model_distance': '1',
@@ -118,9 +127,12 @@ GRAPHICS_PRESETS = {
             'label': 'Ultra',
             'values': {
                 'controls': {
-                    'display/anisotropy': '16'
+                    'display/anisotropy': '16',
+                    'latency/mode': 'auto'
                 },
                 'main': {
+                    'am/operation_mode': 'docked',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'native',
                     'xc3/field_model_distance': '2',
@@ -141,12 +153,12 @@ GRAPHICS_PRESETS = {
                 'controls': {
                     'display/anisotropy': '4',
                     'display/fps_limit': '30',
-                    'latency/mode': 'off'
+                    'latency/mode': 'auto'
                 },
                 'main': {
                     'am/operation_mode': 'handheld',
                     'am/resolution': '1280x720',
-                    'gfx/present_mode': 'fifo',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'console',
                     'xc3/aspect': '16:10',
@@ -168,19 +180,17 @@ GRAPHICS_PRESETS = {
             'values': {
                 'controls': {
                     'display/anisotropy': '16',
-                    'display/fps_limit': 'auto',
-                    'latency/mode': 'off'
+                    'display/fps_limit': '60',
+                    'latency/mode': 'auto'
                 },
                 'main': {
                     'am/operation_mode': 'docked',
-                    'gfx/present_mode': 'fifo',
+                    'gfx/present_mode': 'mailbox',
                     'nvn/mirror_capture': 'auto',
                     'upscale/render_quality': 'quality',
-                    'xc3/aspect': '16:9',
                     'xc3/field_model_distance': '1.25',
                     'xc3/grass_dense_distance': '1.25',
                     'xc3/grass_distance': '1.5',
-                    'xc3/hud': 'fit',
                     'xc3/pickup_distance': '2',
                     'xc3/scene_scaling': 'true',
                     'xc3/scenery_distance': '1.5',
@@ -1439,7 +1449,7 @@ dump_missing = {missing}
 operation_mode = docked
 resolution = 1920x1080
 [gfx]
-present_mode = fifo
+present_mode = mailbox
 [dlss]
 upscaler = taau
 frame_gen = 0

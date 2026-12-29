@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "nxrt/config.h"
+#include "nxrt/host_device.h"
 #include "nxrt/log.h"
 #include "play_types.h"
 
@@ -107,6 +108,41 @@ const GraphicsPresetSavedEntry* find_saved(const std::vector<GraphicsPresetSaved
     return nullptr;
 }
 
+std::string effective_value(const GraphicsPreset& preset, const GraphicsPresetValue& v) {
+    return graphics_preset_value_for_host(preset, v.config, v.section, v.key, v.value, host_is_handheld());
+}
+
+// One-time migration of concrete values written by earlier builds: key additions to the preset table (console mode,
+// mailbox present mode, Auto low latency) and the old Steam Machine fps cap. Only the old default value is moved; any
+// other divergence still goes through the normal divergence -> Custom path.
+bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* settings) {
+    bool controls_changed = false;
+    int migrated = 0;
+    for (size_t i = 0; i < preset.count; ++i) {
+        const GraphicsPresetValue& v = preset.values[i];
+        const std::string want = effective_value(preset, v);
+        if (std::strcmp(v.config, "main") == 0) {
+            const std::string cur = config_get_str(v.section, v.key, "");
+            const bool old = (std::strcmp(v.section, "am") == 0 && std::strcmp(v.key, "operation_mode") == 0 && same_text(cur, "handheld") && !same_text(want, "handheld")) ||
+                             (std::strcmp(v.section, "gfx") == 0 && std::strcmp(v.key, "present_mode") == 0 && same_text(cur, "fifo") && same_text(want, "mailbox"));
+            if (!old || same_text(cur, want)) continue;
+            if (set_main_value(v.section, v.key, want)) ++migrated;
+        } else if (std::strcmp(v.config, "controls") == 0) {
+            const std::string cur = settings_value_for(*settings, v.section, v.key);
+            const bool old = (std::strcmp(v.section, "latency") == 0 && std::strcmp(v.key, "mode") == 0 && same_text(cur, "off") && same_text(want, "auto")) ||
+                             (std::strcmp(v.section, "display") == 0 && std::strcmp(v.key, "fps_limit") == 0 && same_text(cur, "auto") && same_text(want, "60"));
+            if (!old || same_text(cur, want)) continue;
+            std::string err;
+            if (apply_settings_value(settings, v.section, v.key, want, &err)) {
+                ++migrated;
+                controls_changed = true;
+            }
+        }
+    }
+    if (migrated > 0) NXLOG_I(kTag, "preset %s: migrated %d setting(s) to the current defaults", preset.id, migrated);
+    return controls_changed;
+}
+
 // Older builds did not save baselines. If a preset still carries non-default values that belong to another preset's
 // device settings (Steam Deck leaves 30 fps, handheld mode and 16:10), clear those leftovers to their defaults once.
 // A value that matches no other preset (for example a hand-picked resolution) is left alone.
@@ -200,15 +236,16 @@ bool preset_apply(const GraphicsPreset& preset, const std::string& previous_id, 
     int applied_main = 0;
     for (size_t i = 0; i < preset.count; ++i) {
         const GraphicsPresetValue& v = preset.values[i];
+        const std::string want = effective_value(preset, v);
         if (std::strcmp(v.config, "main") == 0) {
-            if (same_text(config_get_str(v.section, v.key, ""), v.value)) continue;
-            if (set_main_value(v.section, v.key, v.value)) ++applied_main;
+            if (same_text(config_get_str(v.section, v.key, ""), want)) continue;
+            if (set_main_value(v.section, v.key, want)) ++applied_main;
         } else {
             const std::string before = settings_value_for(*settings, v.section, v.key);
             std::string err;
-            if (!apply_settings_value(settings, v.section, v.key, v.value, &err)) {
-                NXLOG_W(kTag, "preset %s: cannot apply controls.ini [%s] %s = %s: %s", preset.id, v.section, v.key, v.value, err.c_str());
-            } else if (!same_text(before, v.value)) {
+            if (!apply_settings_value(settings, v.section, v.key, want, &err)) {
+                NXLOG_W(kTag, "preset %s: cannot apply controls.ini [%s] %s = %s: %s", preset.id, v.section, v.key, want.c_str(), err.c_str());
+            } else if (!same_text(before, want)) {
                 controls_changed = true;
             }
         }
@@ -232,25 +269,27 @@ bool preset_load_reconcile(Settings* settings, const std::string& controls_path)
         NXLOG_I(kTag, "preset %s materialized (applied marker was '%s')", preset->id, applied.c_str());
         return changed;
     }
-    // Already applied once. Only a marker left by a materialized preset stays active; a concrete value changed afterwards
-    // (in either ini file) turns the preset into Custom and keeps the player's value.
+    // Already applied once. Migrate defaults added to the preset table since the file was written, then keep the active
+    // marker only when every concrete value still matches; a manual change turns the preset into Custom.
+    bool migrated_controls = migrate_old_preset_defaults(*preset, settings);
     for (size_t i = 0; i < preset->count; ++i) {
         const GraphicsPresetValue& v = preset->values[i];
+        const std::string want = effective_value(*preset, v);
         std::string cur;
         if (std::string(v.config) == "main") {
             cur = config_get_str(v.section, v.key, "");
-            if (!same_text(cur, v.value)) {
-                const std::string why = std::string(preset->id) + ": [" + v.section + "] " + v.key + " = " + cur + " (preset " + v.value + ")";
+            if (!same_text(cur, want)) {
+                const std::string why = std::string(preset->id) + ": [" + v.section + "] " + v.key + " = " + cur + " (preset " + want + ")";
                 graphics_preset_mark_custom(why.c_str());
-                return false;
+                return migrated_controls;
             }
         } else if (std::string(v.config) == "controls") {
             cur = settings_value_for(*settings, v.section, v.key);
-            if (!same_text(cur, v.value)) {
+            if (!same_text(cur, want)) {
                 const std::string why = std::string(preset->id) + ": controls [display/latency] " + v.section + "/" + v.key + " = " + cur +
-                                        " (preset " + v.value + ")";
+                                        " (preset " + want + ")";
                 graphics_preset_mark_custom(why.c_str());
-                return false;
+                return migrated_controls;
             }
         }
     }
@@ -272,9 +311,9 @@ bool preset_load_reconcile(Settings* settings, const std::string& controls_path)
         }
         graphics_preset_saved_write(baseline);
         NXLOG_I(kTag, "preset %s: saved defaults as the restore baseline", preset->id);
-        return changed;
+        return changed || migrated_controls;
     }
-    return false;
+    return migrated_controls;
 }
 
 bool preset_note_controls_settings(const Settings& settings) {

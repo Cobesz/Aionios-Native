@@ -41,6 +41,8 @@
 #include "nxrt/kernel.h"
 #include "nxrt/svc.h"
 #include "nxrt/config.h"
+#include "nxrt/host_device.h"
+#include "nxrt/render_quality.h"
 #include "nxrt/jc2_mouse.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hd_rumble.h"
@@ -396,12 +398,12 @@ void publish_live_mouse_config(const MouseSettings& m) {
 // The F1 render quality: the upscaler's input as a share of the output height (table in nxrt/render_quality.h).
 }  // namespace
 
-// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size), else 1080.
+// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size),
+// else the operation mode's own default (docked 1080p, handheld 720p).
 int render_output_height() {
     const std::string am = config_get_str("am", "resolution", "");
-    const size_t x = am.find_first_of("xX");
-    const int h = x == std::string::npos ? 0 : std::atoi(am.c_str() + x + 1);
-    return h >= 720 && h <= 4320 ? h : 1080;
+    const std::string mode = config_get_str("am", "operation_mode", "docked");
+    return render_quality_output_height(am.c_str(), mode.c_str());
 }
 
 namespace {
@@ -1542,6 +1544,20 @@ bool load() {
     G& st = g();
     if (st.loaded) return st.load_ok;
     st.loaded = true;
+    // Handheld console mode is only meaningful on a real handheld; a stale or accidental handheld setting on a desktop
+    // makes the game's handheld output path disagree with the desktop output resolution (zoomed/cropped picture).
+    if (!host_is_handheld()) {
+        std::string mode = config_get_str("am", "operation_mode", "docked");
+        for (char& c : mode) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        while (!mode.empty() && (mode.back() == ' ' || mode.back() == '\t' || mode.back() == '\r' || mode.back() == '\n')) mode.pop_back();
+        if (mode == "handheld") {
+            std::string err;
+            if (config_write("am", "operation_mode", "docked", &err))
+                NXLOG_W(kTag, "[am] operation_mode = handheld on a non-handheld host: changed to docked");
+            else
+                config_set("am", "operation_mode", "docked");
+        }
+    }
     st.path = config_get_str("play", "controls", "controls.ini");
     std::string err;
     const bool existed = GetFileAttributesA(st.path.c_str()) != INVALID_FILE_ATTRIBUTES;
