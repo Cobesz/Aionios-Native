@@ -2194,7 +2194,12 @@ def ensure_fsr(L, r):
     d = fsr_dir(L)
     names = _fsr_needed_names(L)
     if not names:
-        r.log("fsr: custom FSR library paths are set; preparing none")
+        if _fsr_dll_override(L):
+            r.log("fsr: [upscale] fsr_dll is set; using the configured FSR DLL and preparing none")
+        elif _fsr_framegen_override(L):
+            r.log("fsr: [dlss] frame_gen_dll is set; using the configured FSR frame-generation provider and preparing none")
+        else:
+            r.log("fsr: no files are needed")
         return True
     todo = [n for n in names if not (d / n).is_file() or sha256_file(d / n) != FSR_FILES[n][2]]
     if not todo:

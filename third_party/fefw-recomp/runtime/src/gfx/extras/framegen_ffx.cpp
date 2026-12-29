@@ -8,6 +8,7 @@
 // kept as the configure router (the three-context topology documented for FSR 4 on Linux). Frame generation is paced by the
 // FidelityFX replacement swapchain; the renderer's swapchain calls are redirected to it after device creation.
 #include "extras/framegen_ffx.h"
+#include "extras/framegen_swapchain_info.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -781,8 +782,7 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateIn
             f.failed = true;
             // The old FFX proxy handle was just destroyed; ci->oldSwapchain may still name it. Never hand a dead handle
             // to the driver: recreate the plain swapchain with oldSwapchain cleared.
-            VkSwapchainCreateInfoKHR fallback = *ci;
-            fallback.oldSwapchain = VK_NULL_HANDLE;
+            const VkSwapchainCreateInfoKHR fallback = framegen_plain_swapchain_info(*ci);
             return f.orig_create(d, &fallback, a, out);
         }
         f.sc = same;

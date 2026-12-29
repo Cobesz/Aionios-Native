@@ -141,7 +141,7 @@ class FsrLinuxTests(unittest.TestCase):
         self.L.ini.write_text("[dlss]\nupscaler = fsr3\n", encoding="utf-8")
         self.assertTrue(setup.ensure_fsr(self.L, self.r))
         self.assertEqual(self.server.asked, [])
-        self.assertFalse(setup.fsr_ready(self.L))
+        self.assertTrue(setup.fsr_ready(self.L))
         self.assertIn("built into the Linux runtime", self.lines[-1])
 
     def test_fsr4_downloads_amd_files_and_builds_the_linux_library(self):
@@ -157,7 +157,7 @@ class FsrLinuxTests(unittest.TestCase):
             return True
 
         with mock.patch.object(setup, "_fsr4up_source", return_value=src), \
-             mock.patch.object(setup, "_run_fsr4", side_effect=fake_run):
+             mock.patch.object(setup, "_run_fsr_build", side_effect=fake_run):
             self.assertFalse(setup.fsr_ready(self.L))
             self.assertTrue(setup.ensure_fsr(self.L, self.r))
             self.assertTrue(setup.fsr_ready(self.L))
@@ -183,15 +183,12 @@ class FsrLinuxTests(unittest.TestCase):
 
     def test_custom_fsr_dll_skips_linux_build_even_when_missing(self):
         self.L.ini.write_text("[dlss]\nupscaler = fsr4\n[upscale]\nfsr_dll = /missing/custom.so\n", encoding="utf-8")
-        with mock.patch.object(setup, "_run_fsr4", side_effect=AssertionError("must not build")):
+        with mock.patch.object(setup, "_run_fsr_build", side_effect=AssertionError("must not build")):
             self.assertTrue(setup.fsr_ready(self.L))
             self.assertTrue(setup.ensure_fsr(self.L, self.r))
         self.assertEqual(self.server.asked, [])
         self.assertEqual(self.lines[-1], "fsr: [upscale] fsr_dll is set; using the configured FSR library and preparing none")
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class FsrSelectionTests(unittest.TestCase):
@@ -307,3 +304,177 @@ class FsrSelectionTests(unittest.TestCase):
         for word, want in (("fsr3", True), ("fsr4", True), ("FSR3", True), ("0", False), ("1", False), ("dynamic", False)):
             self.L.ini.write_text("[dlss]\nframe_gen = %s\n" % word, encoding="utf-8")
             self.assertEqual(setup.wants_fsr_framegen(self.L), want, word)
+class UnifiedFsrSelectionTests(unittest.TestCase):
+    """Upscaling and frame generation prepare independently, including both FSR 4 options together."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        self.tmp = root
+        self.L = types.SimpleNamespace(bin=root / "data" / "bin", data=root / "data", ini=root / "nxrt.ini",
+                                       zig=root / "zig")
+        self.L.data.mkdir()
+        self.L.zig.write_text("zig", encoding="utf-8")
+        self.lines = []
+        self.r = types.SimpleNamespace(log=self.lines.append, raw_progress=lambda *a: None)
+        self.table = {
+            "amd_fidelityfx_loader_vk.dll": ("signedbin/loader.dll", 6, "a" * 64),
+            "amd_fidelityfx_upscaler_vk.dll": ("signedbin/upscaler.dll", 8, "b" * 64),
+            "amd_fidelityfx_framegeneration_vk.dll": ("signedbin/framegen.dll", 9, "c" * 64),
+            "amd_fidelityfx.license.md": ("docs/license.md", 7, "d" * 64),
+        }
+        for name, value in (("FSR_FILES", self.table), ("IS_WIN", True)):
+            patch = mock.patch.object(setup, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def local_source(self, name, file_name):
+        src = self.tmp / name
+        (src / "src").mkdir(parents=True)
+        (src / "tools").mkdir()
+        (src / "third_party" / "amd-fidelityfx-api").mkdir(parents=True)
+        (src / "third_party" / "vulkan-headers" / "include").mkdir(parents=True)
+        (src / "src" / file_name).write_text("int main() { return 0; }\n", encoding="utf-8")
+        (src / "src" / "assets.S").write_text("", encoding="utf-8")
+        (src / "tools" / "setup.py").write_text("", encoding="utf-8")
+        (src / "THIRD_PARTY_NOTICES.md").write_text("notices", encoding="utf-8")
+        return src
+
+    def test_windows_both_fsr4_options_download_both_dlls(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n", encoding="utf-8")
+        got = []
+        def fake_fetch(name, dest, r, done0, total):
+            got.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x")
+            return True
+        with mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch):
+            self.assertFalse(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+            self.assertTrue(setup.fsr_ready(self.L))
+        self.assertEqual(set(got), {"amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll",
+                                    "amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx.license.md"})
+
+    def test_windows_custom_upscaler_dll_does_not_suppress_framegen(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n"
+                              "[upscale]\nfsr_dll = C:/missing/up.dll\n", encoding="utf-8")
+        got = []
+        def fake_fetch(name, dest, r, done0, total):
+            got.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x")
+            return True
+        with mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch):
+            self.assertTrue(setup._fsr_upscale_available(self.L))
+            self.assertFalse(setup._fsr_framegen_available(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(set(got), {"amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx.license.md"})
+        self.assertTrue(setup.fsr_ready(self.L))
+
+    def test_linux_both_fsr4_options_build_both_libraries(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n", encoding="utf-8")
+        up = self.local_source("fsr4up-vk", "fsr4up.cpp")
+        fg = self.local_source("fsr4fg-vk", "fsr4fg.cpp")
+        cmds = []
+        def fake_fetch(name, dest, r, done0, total):
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"dll" if name.endswith(".dll") else b"license")
+            return True
+        def fake_run(cmd, r, what, timeout=1800):
+            cmds.append([str(c) for c in cmd])
+            if "--out" in cmd:
+                out = Path(cmd[cmd.index("--out") + 1])
+                out.mkdir(parents=True, exist_ok=True)
+            elif "-shared" in [str(c) for c in cmd]:
+                out = Path(cmd[cmd.index("-o") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b"\x7fELF fake")
+            return True
+        with mock.patch.object(setup, "IS_WIN", False), \
+             mock.patch.object(setup, "_fsr4up_source", return_value=up), \
+             mock.patch.object(setup, "_fsr4fg_source", return_value=fg), \
+             mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch), \
+             mock.patch.object(setup, "_run_fsr_build", side_effect=fake_run):
+            self.assertFalse(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+            self.assertTrue(setup.fsr_ready(self.L))
+            self.assertTrue(setup._fsr_upscale_available(self.L))
+            self.assertTrue(setup._fsr_framegen_available(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertTrue((setup.fsr_dir(self.L) / setup.FSR_LINUX_SO).is_file())
+        self.assertTrue((setup.fsr_dir(self.L) / setup.FSR_FRAMEGEN_LINUX_SO).is_file())
+        source = (setup.fsr_dir(self.L) / "SOURCE.txt").read_text(encoding="utf-8")
+        self.assertIn("fsr4up-vk", source)
+        self.assertIn("fsr4fg-vk", source)
+        dlls = [Path(c[c.index("--dll") + 1]).name for c in cmds if "--dll" in c]
+        self.assertEqual(sorted(dlls), ["amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx_upscaler_vk.dll"])
+
+    def test_linux_custom_paths_skip_only_their_own_feature(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n"
+                              "[upscale]\nfsr_dll = /missing/up.so\n", encoding="utf-8")
+        fg = self.local_source("fsr4fg-vk", "fsr4fg.cpp")
+        built = []
+        def fake_fetch(name, dest, r, done0, total):
+            built.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"dll" if name.endswith(".dll") else b"license")
+            return True
+        def fake_run(cmd, r, what, timeout=1800):
+            if "--out" in cmd:
+                out = Path(cmd[cmd.index("--out") + 1])
+                out.mkdir(parents=True, exist_ok=True)
+            elif "-shared" in [str(c) for c in cmd]:
+                out = Path(cmd[cmd.index("-o") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b"\x7fELF fake")
+            return True
+        with mock.patch.object(setup, "IS_WIN", False), \
+             mock.patch.object(setup, "_fsr4up_source", side_effect=AssertionError("custom upscaler must not build")), \
+             mock.patch.object(setup, "_fsr4fg_source", return_value=fg), \
+             mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch), \
+             mock.patch.object(setup, "_run_fsr_build", side_effect=fake_run):
+            self.assertTrue(setup._fsr_upscale_available(self.L))
+            self.assertFalse(setup._fsr_framegen_available(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(built, ["amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx.license.md"])
+        self.assertFalse((setup.fsr_dir(self.L) / setup.FSR_LINUX_SO).is_file())
+        self.assertTrue((setup.fsr_dir(self.L) / setup.FSR_FRAMEGEN_LINUX_SO).is_file())
+
+    def test_linux_custom_framegen_path_does_not_suppress_upscaler(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n"
+                              "[dlss]\nframe_gen_dll = /missing/fg.so\n", encoding="utf-8")
+        # keep a single [dlss] section with both keys
+        self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\nframe_gen_dll = /missing/fg.so\n", encoding="utf-8")
+        up = self.local_source("fsr4up-vk", "fsr4up.cpp")
+        built = []
+        def fake_fetch(name, dest, r, done0, total):
+            built.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"dll" if name.endswith(".dll") else b"license")
+            return True
+        def fake_run(cmd, r, what, timeout=1800):
+            if "--out" in cmd:
+                out = Path(cmd[cmd.index("--out") + 1])
+                out.mkdir(parents=True, exist_ok=True)
+            elif "-shared" in [str(c) for c in cmd]:
+                out = Path(cmd[cmd.index("-o") + 1])
+                out.parent.mkdir(parents=True, exist_ok=True)
+                out.write_bytes(b"\x7fELF fake")
+            return True
+        with mock.patch.object(setup, "IS_WIN", False), \
+             mock.patch.object(setup, "_fsr4up_source", return_value=up), \
+             mock.patch.object(setup, "_fsr4fg_source", side_effect=AssertionError("custom framegen must not build")), \
+             mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch), \
+             mock.patch.object(setup, "_run_fsr_build", side_effect=fake_run):
+            self.assertTrue(setup._fsr_framegen_available(self.L))
+            self.assertFalse(setup._fsr_upscale_available(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+        self.assertEqual(built, ["amd_fidelityfx_upscaler_vk.dll", "amd_fidelityfx.license.md"])
+        self.assertTrue((setup.fsr_dir(self.L) / setup.FSR_LINUX_SO).is_file())
+        self.assertFalse((setup.fsr_dir(self.L) / setup.FSR_FRAMEGEN_LINUX_SO).is_file())
+
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -310,7 +310,7 @@ async function saveSetting(s, value) {
     if (s.id === 'frame_gen' && (value === 'fsr3' || value === 'fsr4')) {
       // AMD FSR frame generation: FSR 3 is built into Linux; FSR 4 builds its Linux provider on first use and Windows needs AMD's DLL.
       const files = frameGenFiles(value, status && status.engine);
-      if (files && !(status && status.engine && status.engine[files])) {
+      if (files) {
         lastError = '';
         dlssFor = 'frame_gen_fsr';
         frameGenTarget = value;

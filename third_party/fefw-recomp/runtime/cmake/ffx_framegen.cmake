@@ -43,7 +43,8 @@ target_include_directories(nxrt_ffx_framegen SYSTEM PRIVATE
     "${_ffxfg_kits}/upscalers/include"
     "${_ffxfg_kits}/upscalers/fsr3/include" "${_ffxfg_kits}/upscalers/fsr3/include/gpu"
     "${_ffxfg_kits}/upscalers/fsr3/internal")
-target_compile_definitions(nxrt_ffx_framegen PRIVATE FFX_VK=1 FFX_BACKEND_VK=1 FFX_FRAMEGENERATION=1 FFX_UPSCALER=1)
+target_compile_definitions(nxrt_ffx_framegen PRIVATE FFX_VK=1 FFX_BACKEND_VK=1 FFX_FRAMEGENERATION=1 FFX_UPSCALER=1
+    "FFX_FSR3UPSCALER_CONTEXT_SIZE=(1024*256)")
 target_compile_options(nxrt_ffx_framegen PRIVATE -w
     "SHELL:-include ${_ffxfg_linux}/fg_compat.h" "SHELL:-include volk.h")
 target_link_libraries(nxrt_ffx_framegen PRIVATE nxrt_volk ZLIB::ZLIB)

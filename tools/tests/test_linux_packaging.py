@@ -78,7 +78,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
             self.assertIn('= "3.22.1"', wf, name)
             self.assertIn("libxtst-dev", wf, name)
-            self.assertIn("glslang-tools", wf, name)
+            self.assertNotIn("glslang-tools", wf, name)
 
     def test_linux_package_ships_the_fsr4_source(self):
         src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
