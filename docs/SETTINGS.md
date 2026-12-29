@@ -135,6 +135,17 @@ preset-owned value edited afterwards (also from RecompLauncher) is detected at t
 switched to `custom`. Changing any preset-owned option in the launcher or F1 menu after selecting a preset also
 switches it to `custom`; choosing `custom` itself leaves the current concrete values alone.
 
+Switching presets does not leave a previous preset's settings behind. `[xc3] graphics_preset_saved` (internal, not
+shown in the launcher or F1) records the values the keys owned by the active preset had beforehand, encoded as
+`config/section/key=value` entries separated by `;` (`~` means the key was absent). When the new preset does not own a
+key the previous preset changed, that saved value is put back (or the key removed again): for example Steam Deck's
+`1280x720`, handheld mode, 16:10, 30 fps cap, FIFO and low-latency off return to the resolution, docked mode, 16:9,
+frame cap, present mode and latency setting that were in use before, while Ultra still applies its quality values.
+Keys with no saved baseline (fresh Steam Deck seeds and files written by older builds) return to the default from
+`launcher/settings.json`; a one-time cleanup also drops non-default leftovers that match another preset (such as
+handheld mode left on a quality preset) while keeping values no preset defines. Switching to `custom` or editing a
+preset-owned option clears the saved baseline and keeps the concrete values as the player's own.
+
 On a fresh install (no `build.json`, `nxrt.ini` or `controls.ini`), the setup engine detects a Steam Deck
 (`SteamDeck=1` or DMI product `Jupiter`/`Galileo`) or Steam Machine (DMI product containing `Fremont`) and writes that
 preset's marker and values before the first start. Existing installs, and installs where a launcher already wrote

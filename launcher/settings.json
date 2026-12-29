@@ -543,7 +543,7 @@
     },
     {
       "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics", "in": "main", "key": "xc3/graphics_preset", "default": "custom",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode and a 30 fps cap. Steam Machine leaves the output resolution to your TV and renders at 67%. Switching to a preset that does not set an option restores the value it had before the previous preset changed it. Changing a graphics option afterwards switches the preset to Custom. Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
       "choices": [
         { "value": "custom", "label": "Custom" },
         { "value": "low", "label": "Low" },

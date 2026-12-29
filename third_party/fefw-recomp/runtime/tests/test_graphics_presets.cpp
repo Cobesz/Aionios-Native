@@ -152,7 +152,8 @@ NXTEST(preset_note_controls_switches_to_custom_only_when_value_differs) {
     play::Settings s;
     const nxrt::GraphicsPreset* high = graphics_preset_find("high");
     REQUIRE(high != nullptr);
-    CHECK(play::preset_apply_controls_to_settings(*high, &s));
+    CHECK(play::preset_apply(*high, "custom", &s));
+    CHECK(!graphics_preset_saved_read().empty());
     CHECK(!play::preset_note_controls_settings(s));
     CHECK(graphics_preset_current() == "high");
     s.display.fps_cap = 60;   // high sets no fps limit, so this is not preset-owned
@@ -161,6 +162,158 @@ NXTEST(preset_note_controls_switches_to_custom_only_when_value_differs) {
     s.display.anisotropy = 2;   // high owns anisotropy = 16
     CHECK(play::preset_note_controls_settings(s));
     CHECK(graphics_preset_current() == "custom");
+    CHECK(graphics_preset_saved_read().empty());
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_switch_restores_baseline_for_keys_the_new_preset_does_not_own) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("restore");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = docked\nresolution = 2560x1440\n"
+               "[gfx]\npresent_mode = immediate\n"
+               "[upscale]\nrender_quality = performance\n"
+               "[xc3]\naspect = 16:9\ngraphics_preset = low\ngraphics_preset_applied = low\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    s.display.fps_cap = 240;
+    s.display.anisotropy = 2;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Auto;
+    const nxrt::GraphicsPreset* deck = graphics_preset_find("steam_deck");
+    const nxrt::GraphicsPreset* ultra = graphics_preset_find("ultra");
+    REQUIRE(deck != nullptr);
+    REQUIRE(ultra != nullptr);
+    CHECK(play::preset_apply(*deck, "custom", &s));
+    CHECK(config_get_str("am", "resolution", "") == "1280x720");
+    CHECK(config_get_str("am", "operation_mode", "") == "handheld");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:10");
+    CHECK(config_get_str("xc3", "hud", "fit") == "fit");
+    CHECK(s.display.fps_cap == 30);
+    CHECK(s.display.anisotropy == 4);
+    CHECK(s.extras.latency.mode == nxrt::extras::LatencyMode::Off);
+    CHECK(!graphics_preset_saved_read().empty());
+    // Ultra owns only the quality keys: every Steam Deck-only display/game setting comes back to the player's value.
+    CHECK(play::preset_apply(*ultra, "steam_deck", &s));
+    CHECK(config_get_str("am", "resolution", "") == "2560x1440");
+    CHECK(config_get_str("am", "operation_mode", "") == "docked");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(!config_has("xc3", "hud"));   // absent before the Deck preset, so it is removed again
+    CHECK(config_get_str("gfx", "present_mode", "") == "immediate");
+    CHECK(config_get_str("upscale", "render_quality", "") == "native");
+    CHECK(s.display.fps_cap == 240);
+    CHECK(s.display.anisotropy == 16);
+    CHECK(s.extras.latency.mode == nxrt::extras::LatencyMode::Auto);
+    for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read()) {
+        CHECK(e.key != "resolution");
+        CHECK(e.key != "fps_limit");
+        CHECK(e.key != "present_mode");
+    }
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_switch_without_saved_baseline_restores_defaults) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("defaults");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = handheld\nresolution = 1280x720\n"
+               "[gfx]\npresent_mode = fifo\n"
+               "[xc3]\naspect = 16:10\nhud = fit\ngraphics_preset = ultra\ngraphics_preset_applied = steam_deck\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    s.display.fps_cap = 30;
+    s.display.anisotropy = 4;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Off;
+    CHECK(play::preset_load_reconcile(&s, temp_ini("unused").string()));
+    CHECK(config_get_str("am", "resolution", "") == "1920x1080");
+    CHECK(config_get_str("am", "operation_mode", "") == "docked");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(config_get_str("gfx", "present_mode", "") == "fifo");
+    CHECK(s.display.fps_cap == -1);
+    CHECK(s.display.anisotropy == 16);
+    CHECK(graphics_preset_current() == "ultra");
+    CHECK(graphics_preset_applied() == "ultra");
+    CHECK(!graphics_preset_saved_read().empty());
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_legacy_leftovers_are_cleared_once_and_baseline_recorded) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("legacy");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = docked\nresolution = 2560x1440\n"
+               "[gfx]\npresent_mode = fifo\n"
+               "[xc3]\naspect = 16:9\ngraphics_preset = ultra\ngraphics_preset_applied = ultra\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    const nxrt::GraphicsPreset* ultra = graphics_preset_find("ultra");
+    REQUIRE(ultra != nullptr);
+    play::preset_apply(*ultra, "custom", &s);
+    CHECK(config_remove("xc3", "graphics_preset_saved"));
+    // Simulate the old preset code leaving Steam Deck's display settings behind while the marker says Ultra.
+    CHECK(config_write("am", "operation_mode", "handheld"));
+    CHECK(config_write("xc3", "aspect", "16:10"));
+    CHECK(config_write("xc3", "hud", "fit"));
+    s.display.fps_cap = 30;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Off;
+    CHECK(play::preset_load_reconcile(&s, temp_ini("unused2").string()));
+    CHECK(config_get_str("am", "operation_mode", "") == "docked");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(config_get_str("am", "resolution", "") == "2560x1440");   // no other preset sets this resolution, so it is kept
+    CHECK(s.display.fps_cap == -1);
+    CHECK(graphics_preset_current() == "ultra");
+    CHECK(!graphics_preset_saved_read().empty());
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_single_handheld_leftover_is_cleared_on_first_apply) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("handheld_leftover");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = handheld\nresolution = 2560x1440\n"
+               "[xc3]\naspect = 16:9\ngraphics_preset = ultra\ngraphics_preset_applied = custom\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    const nxrt::GraphicsPreset* ultra = graphics_preset_find("ultra");
+    REQUIRE(ultra != nullptr);
+    CHECK(play::preset_apply(*ultra, "custom", &s));
+    CHECK(config_get_str("am", "operation_mode", "") == "docked");
+    CHECK(config_get_str("am", "resolution", "") == "2560x1440");
+    CHECK(config_get_str("xc3", "aspect", "") == "16:9");
+    CHECK(s.display.anisotropy == 16);
+    CHECK(!graphics_preset_saved_read().empty());
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_mark_custom_clears_saved_baseline) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("markcustom");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[xc3]\ngraphics_preset = high\ngraphics_preset_applied = high\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    const nxrt::GraphicsPreset* high = graphics_preset_find("high");
+    REQUIRE(high != nullptr);
+    CHECK(play::preset_apply(*high, "custom", &s));
+    CHECK(!graphics_preset_saved_read().empty());
+    CHECK(graphics_preset_mark_custom(""));
+    CHECK(graphics_preset_saved_read().empty());
+    CHECK(graphics_preset_current() == "custom");
+    CHECK(graphics_preset_applied() == "custom");
     std::error_code ec;
     std::filesystem::remove(main_path, ec);
 }

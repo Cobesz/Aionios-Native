@@ -79,6 +79,8 @@ def validate(table):
                     problems.append("preset %s must not change %s (upscaler and frame generation are the player's choice)" % (cid, key))
                 if key == "am/resolution" and cid != "steam_deck":
                     problems.append("preset %s must not change [am] resolution" % cid)
+                if not isinstance(val, str) or not val or any(ch in val for ch in ";=~"):
+                    problems.append("preset %s: %s/%s value %r must be non-empty text without ; = ~" % (cid, cfg, key, val))
                 if "choices" in s:
                     if not any(ch["value"] == val for ch in s["choices"]):
                         problems.append("preset %s: %s/%s = %r is not one of its choices" % (cid, cfg, key, val))
@@ -104,12 +106,39 @@ def validate(table):
             got = (vals.get(cfg) or {}).get(key)
             if got != expected:
                 problems.append("steam_deck: %s/%s must be %r (got %r)" % (cfg, key, expected, got))
+    problems.extend(preset_key_defaults(table)[1])
     return problems
 
 
 def choices_or_problem(table):
     p = table["presets"]
     return [c for c in p.get("choices", []) if c.get("id") != "custom"]
+
+
+def preset_key_defaults(table):
+    """Every key any preset owns, with the built-in default from launcher/settings.json.
+
+    The runtime saves the values these keys had before a preset changed them, so switching to a preset that does not
+    own a key can restore it. A key with no saved value falls back to this default (fresh installs, older files).
+    """
+    by_setting = {(s["in"], s["key"]): s for s in table["settings"]}
+    keys = set()
+    for c in choices_or_problem(table):
+        for cfg, values in (c.get("values") or {}).items():
+            for key in values:
+                keys.add((cfg, key))
+    defaults, problems = [], []
+    for cfg, key in sorted(keys):
+        s = by_setting.get((cfg, key))
+        if not s or "default" not in s:
+            problems.append("preset key %s/%s has no setting default" % (cfg, key))
+            continue
+        val = s["default"]
+        if not isinstance(val, str) or any(ch in val for ch in ";=~"):
+            problems.append("preset key %s/%s default %r must be text without ; = ~" % (cfg, key, val))
+            continue
+        defaults.append((cfg, key, val))
+    return defaults, problems
 
 
 def render_cpp(table):
@@ -128,6 +157,15 @@ def render_cpp(table):
         out.extend(rows)
         out.append("};")
         arrays.append((c["id"], c["label"], arr, len(rows)))
+    defaults, problems = preset_key_defaults(table)
+    if problems:
+        raise SystemExit("\n".join(problems))
+    out.append("static const GraphicsPresetValue kGraphicsPresetDefaults[] = {")
+    for cfg, key, val in defaults:
+        section, name = key.split("/", 1)
+        val = val.replace("\\", "\\\\").replace('"', '\\"')
+        out.append('    {"%s", "%s", "%s", "%s"},' % (cfg, section, name, val))
+    out.append("};")
     out.append("static const GraphicsPreset kGraphicsPresetTable[] = {")
     for cid, label, arr, count in arrays:
         out.append('    {"%s", "%s", %s, %d},' % (cid, label, arr, count))

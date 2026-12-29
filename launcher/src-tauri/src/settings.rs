@@ -12,6 +12,8 @@ use crate::ini::Ini;
 
 pub const TABLE_JSON: &str = include_str!("../../settings.json");
 
+const PRESET_SAVED_KEY: &str = "graphics_preset_saved";
+
 fn custom_word() -> String {
     "custom".into()
 }
@@ -117,6 +119,176 @@ impl Table {
         preset.values.get(config).and_then(|m| m.get(key)).map(String::as_str)
     }
 
+    fn setting_default(&self, config: &str, key: &str) -> String {
+        self.settings
+            .iter()
+            .find(|s| s.config == config && s.key == key)
+            .map(|s| s.default.clone())
+            .unwrap_or_default()
+    }
+
+    fn preset_union_keys(&self) -> Vec<(String, String)> {
+        let mut keys: BTreeSet<(String, String)> = BTreeSet::new();
+        if let Some(p) = &self.presets {
+            for c in &p.choices {
+                for (cfg, vals) in &c.values {
+                    for key in vals.keys() {
+                        keys.insert((cfg.clone(), key.clone()));
+                    }
+                }
+            }
+        }
+        keys.into_iter().collect()
+    }
+
+    fn saved_entries(&self, inis: &BTreeMap<String, Ini>) -> BTreeMap<String, Option<String>> {
+        let mut out = BTreeMap::new();
+        let raw = inis
+            .get("main")
+            .and_then(|i| i.get("xc3", PRESET_SAVED_KEY))
+            .unwrap_or_default();
+        for item in raw.split(';').filter(|s| !s.is_empty()) {
+            let Some((id, val)) = item.split_once('=') else { continue };
+            let parts: Vec<&str> = id.split('/').collect();
+            if parts.len() != 3 || parts.iter().any(|p| p.is_empty()) {
+                continue;
+            }
+            out.insert(id.to_string(), if val == "~" { None } else { Some(val.to_string()) });
+        }
+        out
+    }
+
+    fn write_saved_entries(&self, inis: &mut BTreeMap<String, Ini>, saved: &BTreeMap<String, Option<String>>) {
+        let mut raw = String::new();
+        for (id, v) in saved {
+            if !raw.is_empty() {
+                raw.push(';');
+            }
+            raw.push_str(id);
+            raw.push('=');
+            match v {
+                Some(val) => raw.push_str(val),
+                None => raw.push('~'),
+            }
+        }
+        if let Some(ini) = inis.get_mut("main") {
+            ini.set("xc3", PRESET_SAVED_KEY, &raw);
+        }
+    }
+
+    fn clear_saved_entries(&self, inis: &mut BTreeMap<String, Ini>) {
+        if let Some(ini) = inis.get_mut("main") {
+            ini.set("xc3", PRESET_SAVED_KEY, "");
+        }
+    }
+
+    /// Older files did not keep restore baselines. Clear obvious leftovers of another preset (non-default values that
+    /// match another preset's setting) before a preset is applied or changed. A value matching no preset is kept.
+    fn cleanup_legacy_leftovers(
+        &self,
+        active: &PresetChoice,
+        inis: &mut BTreeMap<String, Ini>,
+    ) -> Result<BTreeSet<String>, String> {
+        let mut matches: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
+        let choices = self.presets.as_ref().map(|p| p.choices.as_slice()).unwrap_or(&[]);
+        for (cfg, key) in self.preset_union_keys() {
+            if self.preset_value(active, &cfg, &key).is_some() {
+                continue;
+            }
+            let (sec, name) = split_key(&key);
+            let default = self.setting_default(&cfg, &key);
+            let cur = inis
+                .get(&cfg)
+                .and_then(|i| i.get(sec, name))
+                .unwrap_or_else(|| default.clone());
+            if low_word(&cur) == low_word(&default) {
+                continue;
+            }
+            for other in choices {
+                if other.id == active.id {
+                    continue;
+                }
+                if let Some(ov) = self.preset_value(other, &cfg, &key) {
+                    if low_word(ov) == low_word(&cur) {
+                        matches.entry(other.id.clone()).or_default().push((cfg.clone(), key.clone()));
+                    }
+                }
+            }
+        }
+        let mut done: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut touched = BTreeSet::new();
+        for (_, keys) in matches {
+            for (cfg, key) in keys {
+                if !done.insert((cfg.clone(), key.clone())) {
+                    continue;
+                }
+                let (sec, name) = split_key(&key);
+                let def = self.setting_default(&cfg, &key);
+                if let Some(ini) = inis.get_mut(&cfg) {
+                    ini.set(sec, name, &def);
+                    touched.insert(cfg);
+                }
+            }
+        }
+        Ok(touched)
+    }
+
+    fn apply_preset_values_with_restore(
+        &self,
+        preset: &PresetChoice,
+        previous: Option<&PresetChoice>,
+        inis: &mut BTreeMap<String, Ini>,
+    ) -> Result<BTreeSet<String>, String> {
+        let saved = self.saved_entries(inis);
+        let mut next_saved: BTreeMap<String, Option<String>> = BTreeMap::new();
+        let mut touched = BTreeSet::new();
+        for (cfg, key) in self.preset_union_keys() {
+            let joined = format!("{cfg}/{key}");
+            let owned_new = self.preset_value(preset, &cfg, &key).is_some();
+            let owned_prev = previous.and_then(|p| self.preset_value(p, &cfg, &key)).is_some();
+            let (sec, name) = split_key(&key);
+            if owned_new {
+                let baseline = if let Some(v) = saved.get(&joined) {
+                    v.clone()
+                } else if owned_prev {
+                    Some(self.setting_default(&cfg, &key))
+                } else {
+                    inis.get(&cfg).and_then(|i| i.get(sec, name))
+                };
+                next_saved.insert(joined, baseline);
+            } else if let Some(v) = saved.get(&joined) {
+                let ini = inis
+                    .get_mut(&cfg)
+                    .ok_or_else(|| format!("preset {key} names unknown config {cfg}"))?;
+                match v {
+                    Some(val) => ini.set(sec, name, val),
+                    None => ini.remove(sec, name),
+                }
+                touched.insert(cfg);
+            } else if owned_prev {
+                let def = self.setting_default(&cfg, &key);
+                let ini = inis
+                    .get_mut(&cfg)
+                    .ok_or_else(|| format!("preset {key} names unknown config {cfg}"))?;
+                ini.set(sec, name, &def);
+                touched.insert(cfg);
+            }
+        }
+        for (cfg, values) in &preset.values {
+            let ini = inis
+                .get_mut(cfg)
+                .ok_or_else(|| format!("preset {} names unknown config {cfg}", preset.id))?;
+            for (key, val) in values {
+                let (sec, name) = split_key(key);
+                ini.set(sec, name, val);
+            }
+            touched.insert(cfg.clone());
+        }
+        self.write_saved_entries(inis, &next_saved);
+        touched.insert("main".to_string());
+        Ok(touched)
+    }
+
     fn read_ini(&self, data: &Path, config: &str) -> (Ini, Option<PathBuf>, bool, Option<String>) {
         let Some(path) = self.file_of(data, config) else {
             return (Ini::parse(""), None, false, None);
@@ -196,19 +368,6 @@ impl Table {
             }
         }
         false
-    }
-
-    fn apply_preset_values(&self, preset: &PresetChoice, inis: &mut BTreeMap<String, Ini>) -> Result<(), String> {
-        for (cfg, keys) in &preset.values {
-            let ini = inis
-                .get_mut(cfg)
-                .ok_or_else(|| format!("preset {} names unknown config {cfg}", preset.id))?;
-            for (key, val) in keys {
-                let (sec, name) = split_key(key);
-                ini.set(sec, name, val);
-            }
-        }
-        Ok(())
     }
 
     fn set_markers(&self, inis: &mut BTreeMap<String, Ini>, marker: &str, applied: &str) -> Result<(), String> {
@@ -297,20 +456,25 @@ impl Table {
         let diverged = raw_preset.map_or(false, |p| self.preset_diverged(p, &inis, &applied));
         let consistent = raw_preset.filter(|_| !diverged);
 
+        let saved_empty = self.saved_entries(&inis).is_empty();
         if self.is_marker(id) {
             let presets = self.presets.as_ref().ok_or("settings.json has no presets block")?;
             let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
             if norm(value) == norm(&presets.custom) {
                 self.set_markers(&mut inis, &presets.custom, &presets.custom)?;
+                self.clear_saved_entries(&mut inis);
                 touched.insert(m.config.clone());
             } else {
                 let preset = self
                     .preset(value)
                     .ok_or_else(|| format!("{id}: {value} is not one of its presets"))?;
-                self.apply_preset_values(preset, &mut inis)?;
-                for cfg in preset.values.keys() {
-                    touched.insert(cfg.clone());
+                let previous = self.preset(&applied);
+                if saved_empty {
+                    let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
+                    touched.extend(cleaned);
                 }
+                let applied_keys = self.apply_preset_values_with_restore(preset, previous, &mut inis)?;
+                touched.extend(applied_keys);
                 self.set_markers(&mut inis, &preset.id, &preset.id)?;
                 touched.insert(m.config.clone());
             }
@@ -328,10 +492,12 @@ impl Table {
             if owned.is_some() || applied != norm(&preset.id) {
                 // Materialize the active preset before changing one of its keys or before setting something else
                 // while a just-selected preset has not been materialized yet.
-                self.apply_preset_values(preset, &mut inis)?;
-                for cfg in preset.values.keys() {
-                    touched.insert(cfg.clone());
+                if saved_empty {
+                    let cleaned = self.cleanup_legacy_leftovers(preset, &mut inis)?;
+                    touched.extend(cleaned);
                 }
+                let applied_keys = self.apply_preset_values_with_restore(preset, self.preset(&applied), &mut inis)?;
+                touched.extend(applied_keys);
                 touched.insert(m.config.clone());
                 if let Some(want) = owned {
                     if low_word(value) != low_word(&want) {
@@ -351,6 +517,7 @@ impl Table {
             let presets = self.presets.as_ref().ok_or("settings.json has no presets block")?;
             let m = self.marker_setting().ok_or("settings.json has no preset marker setting")?;
             self.set_markers(&mut inis, &presets.custom, &presets.custom)?;
+            self.clear_saved_entries(&mut inis);
             touched.insert(m.config.clone());
         }
         let ini = inis.get_mut(&s.config).ok_or("unknown settings file")?;
@@ -558,6 +725,99 @@ mod tests {
         assert!(main.contains("render_quality = performance"), "{main}");
         let vals = t.values(&data);
         assert_eq!(vals.get("render_quality").map(String::as_str), Some("performance"));
+        let main_ini = Ini::parse(&main);
+        assert_eq!(main_ini.get("xc3", "graphics_preset_saved").as_deref(), Some(""));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn switching_from_steam_deck_to_ultra_restores_the_players_previous_values() {
+        let data = temp_data("restore");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\noperation_mode = docked\nresolution = 2560x1440\n[gfx]\npresent_mode = immediate\n\
+             [xc3]\naspect = 16:9\ngraphics_preset = custom\ngraphics_preset_applied = custom\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("controls.ini"),
+            "[display]\nfps_limit = 240\nanisotropy = 2\n[latency]\nmode = auto\n",
+        )
+        .unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "steam_deck").unwrap();
+        assert_eq!(t.values(&data).get("resolution").map(String::as_str), Some("1280x720"));
+        assert_eq!(t.values(&data).get("fps_limit").map(String::as_str), Some("30"));
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("2560x1440"), "{vals:?}");
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
+        assert_eq!(vals.get("present_mode").map(String::as_str), Some("immediate"));
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"));
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("240"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
+        assert_eq!(vals.get("anisotropy").map(String::as_str), Some("16"));   // Ultra owns texture filtering
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("resolution = 2560x1440"), "{main}");
+        assert!(main.contains("operation_mode = docked"), "{main}");
+        assert!(main.contains("present_mode = immediate"), "{main}");
+        let controls = read(&data, "controls.ini");
+        assert!(controls.contains("fps_limit = 240"), "{controls}");
+        assert!(controls.contains("mode = auto"), "{controls}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn fresh_steam_deck_without_baseline_restores_defaults_on_ultra() {
+        let data = temp_data("freshdeck");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\noperation_mode = handheld\nresolution = 1280x720\n[gfx]\npresent_mode = fifo\n\
+             [xc3]\naspect = 16:10\nhud = fit\ngraphics_preset = steam_deck\ngraphics_preset_applied = steam_deck\n",
+        )
+        .unwrap();
+        std::fs::write(
+            data.join("controls.ini"),
+            "[display]\nfps_limit = 30\nanisotropy = 4\n[latency]\nmode = off\n",
+        )
+        .unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("1920x1080"));
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"));
+        assert_eq!(vals.get("fps_limit").map(String::as_str), Some("auto"));
+        assert_eq!(vals.get("low_latency").map(String::as_str), Some("off"));
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
+        let main = read(&data, "nxrt.ini");
+        assert!(!main.contains("handheld"), "{main}");
+        assert!(!main.contains("16:10"), "{main}");
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
+    fn single_handheld_leftover_is_cleared_on_quality_preset() {
+        let data = temp_data("singleleftover");
+        std::fs::write(
+            data.join("nxrt.ini"),
+            "[am]\noperation_mode = handheld\nresolution = 2560x1440\n\
+             [xc3]\naspect = 16:9\ngraphics_preset = custom\ngraphics_preset_applied = custom\n",
+        )
+        .unwrap();
+        std::fs::write(data.join("controls.ini"), "[display]\nfps_limit = auto\nanisotropy = 16\n").unwrap();
+        let t = table();
+        t.set(&data, "graphics_preset", "ultra").unwrap();
+        let vals = t.values(&data);
+        assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"), "{vals:?}");
+        assert_eq!(vals.get("resolution").map(String::as_str), Some("2560x1440"), "{vals:?}");
+        assert_eq!(vals.get("aspect").map(String::as_str), Some("16:9"), "{vals:?}");
+        assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"), "{vals:?}");
+        let main = read(&data, "nxrt.ini");
+        assert!(main.contains("operation_mode = docked"), "{main}");
+        assert!(main.contains("resolution = 2560x1440"), "{main}");
+        assert!(!main.contains("handheld"), "{main}");
         let _ = std::fs::remove_dir_all(&data);
     }
 }

@@ -1231,22 +1231,22 @@ bool card_graphics_preset(UiHost& host, Page& p) {
         if (ids[i] == cur) idx = static_cast<int>(i);
     if (!card_choice_vec("graphics_preset", "图形预设", "Graphics preset",
                          "一次性应用一组推荐设置。低/中/高/极高只调整画质，不改分辨率、超分器和帧生成；Steam Deck 设置 1280x720、16:10、掌机模式和 30 fps；"
-                         "Steam Machine 不修改输出分辨率，按 67% 渲染再放大。之后单独修改任何预设内的选项会自动变为「自定义」。",
+                         "Steam Machine 不修改输出分辨率，按 67% 渲染再放大。切换到不设置某项的预设时，会恢复上一个预设修改前的值。之后单独修改任何预设内的选项会自动变为「自定义」。",
                          "Applies a recommended set of options. Low/Medium/High/Ultra change only rendering quality and leave your resolution, upscaler and frame generation alone. "
                          "Steam Deck sets 1280x720, 16:10, handheld mode and 30 fps. Steam Machine leaves the output resolution to your TV and renders at 67%. "
+                         "Switching to a preset that does not set an option restores the value it had before the previous preset changed it. "
                          "Changing any preset-owned option afterwards switches this to Custom.",
                          &idx, labels))
         return true;
     if (idx <= 0) {
-        graphics_preset_write_marker("custom");
-        graphics_preset_write_applied("custom");
+        graphics_preset_mark_custom("");
         set_notice(p, tr("图形预设：自定义（当前数值保持不变）", "Graphics preset: Custom (current values kept)"), false);
         return true;
     }
     const GraphicsPreset* preset = graphics_preset_find(ids[static_cast<size_t>(idx)].c_str());
     if (!preset) return false;
-    graphics_preset_apply_main_values(*preset);
-    preset_apply_controls_to_settings(*preset, &p.edit);
+    const std::string previous = graphics_preset_current();
+    preset_apply(*preset, previous, &p.edit);
     p.edit.game3d = hydrate_game3d_from_config();
     graphics_preset_write_marker(preset->id);
     graphics_preset_write_applied(preset->id);

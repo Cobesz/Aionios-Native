@@ -1449,6 +1449,7 @@ lock_render_size = 1
 [xc3]
 graphics_preset = custom
 graphics_preset_applied = custom
+graphics_preset_saved =
 [system]
 language = auto
 [media]

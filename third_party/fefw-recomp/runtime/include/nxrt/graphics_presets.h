@@ -5,6 +5,7 @@
 #pragma once
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace nxrt {
 
@@ -22,10 +23,26 @@ struct GraphicsPreset {
     size_t count;
 };
 
+// One saved baseline value for a preset-owned key. present=false means the key was absent before a preset set it, so
+// restoring it removes the key again.
+struct GraphicsPresetSavedEntry {
+    std::string config;    // "main" (nxrt.ini) or "controls" (controls.ini)
+    std::string section;
+    std::string key;
+    std::string value;
+    bool present = true;
+};
+
 size_t graphics_preset_count();
 const GraphicsPreset* graphics_preset_at(size_t index);
 const GraphicsPreset* graphics_preset_find(const char* id);       // null for custom/unknown
 bool graphics_preset_valid(const char* id);                       // includes "custom"
+
+// Every key any preset owns (the union), sorted; .value carries the built-in default from launcher/settings.json.
+size_t graphics_preset_key_count();
+const GraphicsPresetValue* graphics_preset_key(size_t index);
+const GraphicsPresetValue* graphics_preset_default(const char* config, const char* section, const char* key);
+bool graphics_preset_owns_in(const GraphicsPreset& preset, const char* config, const char* section, const char* key);
 
 // [xc3] graphics_preset, lower-cased; "custom" when unset or unknown.
 std::string graphics_preset_current();
@@ -41,7 +58,15 @@ const char* graphics_preset_active_value(const char* config, const char* section
 bool graphics_preset_write_marker(const char* id);                // writes [xc3] graphics_preset = id (custom or a preset)
 bool graphics_preset_write_applied(const char* id);               // writes [xc3] graphics_preset_applied = id
 
-// Writes graphics_preset = custom and graphics_preset_applied = custom. `why` is logged only when non-empty.
+// [xc3] graphics_preset_saved: baseline values of the keys owned by the last applied preset, so switching to a preset
+// that does not own a key restores what it was before presets changed it. Encoded as config/section/key=value entries
+// separated by ';'; "~" as the value means the key was absent.
+std::vector<GraphicsPresetSavedEntry> graphics_preset_saved_read();
+bool graphics_preset_saved_write(const std::vector<GraphicsPresetSavedEntry>& entries);
+bool graphics_preset_saved_clear();
+
+// Writes graphics_preset = custom and graphics_preset_applied = custom and drops the saved baselines. `why` is logged
+// only when non-empty.
 bool graphics_preset_mark_custom(const char* why);
 // Materializes a preset's main/nxrt.ini values (only writing what differs).
 bool graphics_preset_apply_main_values(const GraphicsPreset& preset);

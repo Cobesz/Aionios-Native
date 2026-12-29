@@ -18,6 +18,7 @@ constexpr const char* kTag = "graphics";
 constexpr const char* kMarkerSection = "xc3";
 constexpr const char* kMarkerKey = "graphics_preset";
 constexpr const char* kAppliedKey = "graphics_preset_applied";
+constexpr const char* kSavedKey = "graphics_preset_saved";
 
 #include "graphics_presets.inc"
 
@@ -47,6 +48,24 @@ void write_config(const GraphicsPresetValue& v) {
 }  // namespace
 
 size_t graphics_preset_count() { return sizeof kGraphicsPresetTable / sizeof kGraphicsPresetTable[0]; }
+
+size_t graphics_preset_key_count() { return sizeof kGraphicsPresetDefaults / sizeof kGraphicsPresetDefaults[0]; }
+
+const GraphicsPresetValue* graphics_preset_key(size_t index) {
+    return index < graphics_preset_key_count() ? &kGraphicsPresetDefaults[index] : nullptr;
+}
+
+const GraphicsPresetValue* graphics_preset_default(const char* config, const char* section, const char* key) {
+    for (size_t i = 0; i < graphics_preset_key_count(); ++i)
+        if (matches(kGraphicsPresetDefaults[i], config, section, key)) return &kGraphicsPresetDefaults[i];
+    return nullptr;
+}
+
+bool graphics_preset_owns_in(const GraphicsPreset& preset, const char* config, const char* section, const char* key) {
+    for (size_t i = 0; i < preset.count; ++i)
+        if (matches(preset.values[i], config, section, key)) return true;
+    return false;
+}
 
 const GraphicsPreset* graphics_preset_at(size_t index) {
     return index < graphics_preset_count() ? &kGraphicsPresetTable[index] : nullptr;
@@ -78,11 +97,8 @@ const GraphicsPreset* graphics_preset_active() {
 }
 
 bool graphics_preset_owns(const char* config, const char* section, const char* key) {
-    for (size_t p = 0; p < graphics_preset_count(); ++p) {
-        const GraphicsPreset& preset = kGraphicsPresetTable[p];
-        for (size_t i = 0; i < preset.count; ++i)
-            if (matches(preset.values[i], config, section, key)) return true;
-    }
+    for (size_t p = 0; p < graphics_preset_count(); ++p)
+        if (graphics_preset_owns_in(kGraphicsPresetTable[p], config, section, key)) return true;
     return false;
 }
 
@@ -118,9 +134,60 @@ bool graphics_preset_write_applied(const char* id) {
     return true;
 }
 
+std::vector<GraphicsPresetSavedEntry> graphics_preset_saved_read() {
+    std::vector<GraphicsPresetSavedEntry> out;
+    const std::string raw = config_get_str(kMarkerSection, kSavedKey, "");
+    size_t start = 0;
+    while (start < raw.size()) {
+        size_t end = raw.find(';', start);
+        if (end == std::string::npos) end = raw.size();
+        const std::string item = raw.substr(start, end - start);
+        start = end + 1;
+        const size_t eq = item.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string id = item.substr(0, eq), val = item.substr(eq + 1);
+        const size_t a = id.find('/'), b = a == std::string::npos ? std::string::npos : id.find('/', a + 1);
+        if (a == std::string::npos || b == std::string::npos || id.find('/', b + 1) != std::string::npos) continue;
+        GraphicsPresetSavedEntry e;
+        e.config = id.substr(0, a);
+        e.section = id.substr(a + 1, b - a - 1);
+        e.key = id.substr(b + 1);
+        e.present = val != "~";
+        e.value = e.present ? val : std::string();
+        if (!e.config.empty() && !e.section.empty() && !e.key.empty()) out.push_back(std::move(e));
+    }
+    return out;
+}
+
+bool graphics_preset_saved_write(const std::vector<GraphicsPresetSavedEntry>& entries) {
+    std::string raw;
+    for (const GraphicsPresetSavedEntry& e : entries) {
+        if (!raw.empty()) raw += ';';
+        raw += e.config + "/" + e.section + "/" + e.key + "=" + (e.present ? e.value : std::string("~"));
+    }
+    std::string err;
+    if (!config_write(kMarkerSection, kSavedKey, raw, &err)) {
+        config_set(kMarkerSection, kSavedKey, raw.c_str());
+        NXLOG_W(kTag, "preset: cannot write [%s] %s: %s", kMarkerSection, kSavedKey, err.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool graphics_preset_saved_clear() {
+    std::string err;
+    if (!config_write(kMarkerSection, kSavedKey, "", &err)) {
+        config_set(kMarkerSection, kSavedKey, "");
+        NXLOG_W(kTag, "preset: cannot clear [%s] %s: %s", kMarkerSection, kSavedKey, err.c_str());
+        return false;
+    }
+    return true;
+}
+
 bool graphics_preset_mark_custom(const char* why) {
     graphics_preset_write_marker("custom");
     graphics_preset_write_applied("custom");
+    graphics_preset_saved_clear();
     if (why && *why) NXLOG_I(kTag, "preset -> custom (%s)", why);
     return true;
 }

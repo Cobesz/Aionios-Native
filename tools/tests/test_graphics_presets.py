@@ -26,6 +26,19 @@ class PresetTableTests(unittest.TestCase):
         engine = gen.ENGINE.read_text(encoding="utf-8")
         self.assertEqual(engine, gen.render_engine(engine, self.table))
 
+    def test_every_preset_key_has_a_default_and_snapshot_values_are_encodable(self):
+        defaults, problems = gen.preset_key_defaults(self.table)
+        self.assertEqual(problems, [])
+        by_key = {(cfg, key): val for cfg, key, val in defaults}
+        self.assertEqual(by_key[("main", "am/resolution")], "1920x1080")
+        self.assertEqual(by_key[("main", "am/operation_mode")], "docked")
+        self.assertEqual(by_key[("controls", "display/fps_limit")], "auto")
+        self.assertEqual(by_key[("controls", "latency/mode")], "off")
+        bad = copy.deepcopy(self.table)
+        low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
+        low["values"]["main"]["xc3/grass_distance"] = "1;dropped"
+        self.assertTrue(any("without ; = ~" in p for p in gen.validate(bad)))
+
     def test_steam_machine_never_touches_resolution_and_upscaler_is_left_alone(self):
         bad = copy.deepcopy(self.table)
         machine = next(c for c in bad["presets"]["choices"] if c["id"] == "steam_machine")

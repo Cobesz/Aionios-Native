@@ -48,6 +48,8 @@ lock_render_size = 1
 graphics_preset = custom
 ; Internal: the preset whose values were last materialized (see docs/CONFIG.md).
 graphics_preset_applied = custom
+; Internal: saved baselines of preset-owned keys so switching presets restores what the new preset does not own.
+graphics_preset_saved =
 
 [system]
 language = auto
