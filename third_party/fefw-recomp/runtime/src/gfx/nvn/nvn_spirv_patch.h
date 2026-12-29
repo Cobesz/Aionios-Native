@@ -63,11 +63,17 @@ struct SpvIntSlot {
     bool is_signed = false;
     // 1 to 4: an attribute of that many 32-bit components fed as 16-bit halves, because its vertices lie on 2-byte boundaries
     // ([nvn] split_unaligned_attributes). Location `location` carries components 0 and 1 as uvec4 (low, high, low, high), Location
-    // `location` + kSplitLocation components 2 and 3; the entry point joins the halves. 0: an ordinary integer attribute.
+    // `location` + kSplitLocation components 2 and 3; the entry point joins the halves. 0: an ordinary attribute.
     uint32_t split = 0;
     bool int_fill = false;      // split: a missing fourth component is the integer 1, not 1.0
+    bool is_float = false;      // a float / normalised / scaled attribute: input stays vec4 float (no integer bitcast)
+    bool pad_alpha = false;     // 3-component console format: component 3 becomes 1 (0,0,0,1)
+    bool split3 = false;        // pad_alpha: fetched as 2 + 1 exact-width components at `location` and `location + kSplitLocation`
+    bool swap_rb = false;       // split3: low input is (B,G), high input is R (BGR formats)
 };
 constexpr uint32_t kSplitLocation = 16;
+// Identity of a variant slot for the shader-module caches: every field that changes the patched module.
+uint32_t spv_int_slot_key(const SpvIntSlot& slot);
 bool spirv_int_attributes(const std::vector<uint32_t>& in, const std::vector<SpvIntSlot>& slots, std::vector<uint32_t>& out);
 // The vertex input locations (is_signed = false) a game would have to feed with integer attributes: the vector inputs whose every use, in any
 // component, is a bitcast to a 32-bit integer (the translator reads raw integer attribute bits that way). A guess from the code alone, made
