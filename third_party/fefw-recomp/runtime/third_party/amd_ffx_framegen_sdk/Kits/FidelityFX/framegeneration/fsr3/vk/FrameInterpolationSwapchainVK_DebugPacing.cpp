@@ -22,6 +22,7 @@
 
 #include <vulkan/vulkan.h>
 #include "FrameInterpolationSwapchainVK_DebugPacing.h"
+#include "../../../../../linux/ffx_memory_policy.h"
 #include "FrameInterpolationSwapchainVK_Helpers.h"
 #include "FrameInterpolationSwapchainVK.h"
 
@@ -386,16 +387,9 @@ uint32_t findMemoryType(VkPhysicalDevice physicalDevice, uint32_t memoryTypeBits
     // need physical device
     VkPhysicalDeviceMemoryProperties memProperties;
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProperties);
-
-    for (uint32_t i = 0; i < memProperties.memoryTypeCount; ++i)
-    {
-        if ((memoryTypeBits & (1 << i)) != 0 && (memProperties.memoryTypes[i].propertyFlags & properties) == properties)
-        {
-            return i;
-        }
-    }
-
-    return 0;
+    VkMemoryPropertyFlags out = 0;
+    return nxrt::ffx::select_memory_type(memProperties.memoryTypes, memProperties.memoryTypeCount,
+                                         memoryTypeBits, properties, out);
 }
 
 FfxErrorCodes verifyDebugPacingGpuResources(VkPhysicalDevice physicalDevice, VkDevice device, VkFormat fmt, const VkAllocationCallbacks* pAllocator)
@@ -459,6 +453,7 @@ FfxErrorCodes verifyDebugPacingGpuResources(VkPhysicalDevice physicalDevice, VkD
 
         VkMemoryPropertyFlags memProperties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         allocInfo.memoryTypeIndex = findMemoryType(physicalDevice, memRequirements.memoryTypeBits, memProperties);
+        if (allocInfo.memoryTypeIndex == UINT32_MAX) return FFX_ERROR_BACKEND_API_ERROR;
 
         res = vkAllocateMemory(device, &allocInfo, pAllocator, &s_debugPacingUniformBufferMemory);
         FFX_BACKEND_API_ERROR_ON_VK_ERROR(res);

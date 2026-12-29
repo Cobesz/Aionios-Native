@@ -36,6 +36,7 @@ struct TemporalFrame {
     float mv_scale[2] = {};          // motion vectors are in UV units: times the render size gives pixels
     bool reset = false;              // no usable history (first frame, camera cut, size change)
     bool depth_inverted = true;      // near is 1 and far 0 (Pokopia); XC3 draws the other way round
+    bool motion_vectors_jittered = false;  // the vectors include the jitter difference of the previous frame
     float frame_ms = 16.7f;
     float near_z = 0.1f, far_z = 1000.0f, fov_y = 1.0f, aspect = 1.0f;
     float sharpness = 0.0f;          // 0..1, FSR's RCAS

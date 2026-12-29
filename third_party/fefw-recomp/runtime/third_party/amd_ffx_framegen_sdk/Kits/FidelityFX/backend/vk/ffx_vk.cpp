@@ -2716,20 +2716,12 @@ static uint32_t FindAnyMemoryTypeIndex(
     VkMemoryPropertyFlags requiredFlags,
     VkMemoryPropertyFlags preferredFlags = 0)
 {
-    uint32_t best = UINT32_MAX;
-
-    for (uint32_t i = 0; i < memProps.memoryTypeCount; ++i) 
-    {
-        VkMemoryPropertyFlags flags = memProps.memoryTypes[i].propertyFlags;
-        if ((flags & requiredFlags) == requiredFlags) 
-        {
-            // first acceptable
-            if (best == UINT32_MAX) best = i;
-            // prefer extra flags if available
-            if ((flags & preferredFlags) == preferredFlags) return i;
-        }
-    }
-    return best;
+    // No memoryTypeBits restriction: any type the driver advertises is eligible, subject to the shared policy
+    // (all required flags, no protected/device-coherent types, unified-memory fallback).
+    const uint32_t bits = memProps.memoryTypeCount >= 32 ? 0xffffffffu : ((1u << memProps.memoryTypeCount) - 1u);
+    VkMemoryPropertyFlags out = 0;
+    return nxrt::ffx::select_memory_type(memProps.memoryTypes, memProps.memoryTypeCount, bits,
+                                         requiredFlags, preferredFlags, out);
 }
 
 FfxErrorCode CreateHeapVK(FfxInterface* backendInterface, const FfxCreateHeapDescription* createHeapDescription, FfxUInt32 effectContextId, FfxResourceHeap* outHeap) 

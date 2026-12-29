@@ -59,3 +59,45 @@ NXTEST(ffx_memory_prefers_host_coherent_when_host_visible_requested) {
     VkMemoryPropertyFlags out = 0;
     CHECK(nxrt::ffx::select_memory_type(types, 3, 0x7u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT, out) == 1);
 }
+
+NXTEST(ffx_memory_swapchain_and_heap_selectors_share_safeguards) {
+    // Swapchain-like layout: protected/device-coherent types appear before the valid one.
+    VkMemoryType swapTypes[4] = {};
+    swapTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    swapTypes[1].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    swapTypes[2].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    swapTypes[3].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    VkMemoryPropertyFlags out = 0;
+    CHECK(nxrt::ffx::select_memory_type(swapTypes, 4, 0xfu, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out) == 2);
+    // No suitable type must return UINT32_MAX, never the old implicit index 0.
+    CHECK(nxrt::ffx::select_memory_type(swapTypes, 4, 0xbu, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out) == UINT32_MAX);
+    CHECK(nxrt::ffx::select_memory_type(swapTypes, 4, 0x3u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out) == UINT32_MAX);
+
+    // Heap-like layout: host-visible coherent preference for upload, cached+coherent for readback.
+    VkMemoryType heapTypes[4] = {};
+    heapTypes[0].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
+    heapTypes[1].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    heapTypes[2].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    heapTypes[3].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+                                  VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    CHECK(nxrt::ffx::select_memory_type(heapTypes, 4, 0xfu, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, out) == 2);
+    CHECK(nxrt::ffx::select_memory_type(heapTypes, 4, 0xfu, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                        VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, out) == 3);
+    CHECK(nxrt::ffx::select_memory_type(heapTypes, 4, 0xfu, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out) == 0);
+}
+
+NXTEST(ffx_memory_unified_fallback_for_device_local_and_heap) {
+    // A unified-memory GPU (Mali/Adreno): every device-local type is also host-visible.
+    VkMemoryType unified[2] = {};
+    unified[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    unified[1].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                               VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkMemoryPropertyFlags out = 0;
+    CHECK(nxrt::ffx::select_memory_type(unified, 2, 0x3u, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, out) == 1);
+    CHECK(out == (VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT | VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT));
+    // A preferred coherent host-visible request still works.
+    CHECK(nxrt::ffx::select_memory_type(unified, 2, 0x3u, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
+                                        VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, out) == 1);
+}

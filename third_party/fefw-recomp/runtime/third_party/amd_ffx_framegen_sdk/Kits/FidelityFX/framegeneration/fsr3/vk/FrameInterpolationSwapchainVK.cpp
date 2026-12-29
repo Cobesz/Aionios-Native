@@ -25,6 +25,7 @@
 #include "FrameInterpolationSwapchainVK.h"
 #include "FrameInterpolationSwapchainVK_UiComposition.h"
 #include "FrameInterpolationSwapchainVK_DebugPacing.h"
+#include "../../../../../linux/ffx_memory_policy.h"
 
 #include "../../../api/internal/ffx_assert.h"
 #include "../../../api/internal/ffx_backends.h"
@@ -241,14 +242,9 @@ void addPresentInfoSemaphores(const VkPresentInfoKHR* pPresentInfo, SubmissionSe
 
 uint32_t findMemoryType(const VkPhysicalDeviceMemoryProperties& memProperties, uint32_t memoryTypeBits, VkMemoryPropertyFlags properties)
 {
-    for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++)
-    {
-        if ((memoryTypeBits & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & properties) == properties)
-        {
-            return i;
-        }
-    }
-    return 0u;
+    VkMemoryPropertyFlags out = 0;
+    return nxrt::ffx::select_memory_type(memProperties.memoryTypes, memProperties.memoryTypeCount,
+                                         memoryTypeBits, properties, out);
 };
 
 bool waitForSemaphoreValue(VkDevice device, VkSemaphore semaphore, uint64_t value, uint64_t nanoseconds = UINT64_MAX, FfxWaitCallbackFunc waitCallback = nullptr)
@@ -333,12 +329,19 @@ VkResult FrameInterpolationSwapChainVK::createImage(ReplacementResource&        
         allocateInfo.pNext                = nullptr;
         allocateInfo.allocationSize       = memRequirements.size;
         allocateInfo.memoryTypeIndex      = findMemoryType(memProperties, memRequirements.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
-        res                               = vkAllocateMemory(presentInfo.device, &allocateInfo, pAllocator, &resource.memory);
-
-        if (res == VK_SUCCESS)
+        if (allocateInfo.memoryTypeIndex == UINT32_MAX)
         {
-            resource.allocationSize = allocateInfo.allocationSize;
-            totalUsageInBytes += resource.allocationSize;
+            res = VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        }
+        else
+        {
+            res = vkAllocateMemory(presentInfo.device, &allocateInfo, pAllocator, &resource.memory);
+
+            if (res == VK_SUCCESS)
+            {
+                resource.allocationSize = allocateInfo.allocationSize;
+                totalUsageInBytes += resource.allocationSize;
+            }
         }
     }
 

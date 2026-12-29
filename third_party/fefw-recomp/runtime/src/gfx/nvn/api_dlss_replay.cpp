@@ -410,11 +410,11 @@ const char* fmt_name(Texture* t) { return t && t->fmt ? t->fmt->name : "?"; }
 
 void log_first(const DlssEval& e, const Region& c, const Region& o, Upscaler u) {
     NXLOG_I(kTag, "network %u: first evaluation, %s: colour %s %ux%u region %d,%d %dx%d -> output %s %ux%u region %d,%d %dx%d; depth %s, motion %s "
-                  "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g",
+                  "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g, flags 0x%x",
             e.net->id, upscaler_name(u), fmt_name(e.color.get()), e.color->b.width, e.color->b.height, c.x, c.y, c.w, c.h, fmt_name(e.output.get()),
             e.output->b.width, e.output->b.height, o.x, o.y, o.w, o.h, e.depth ? fmt_name(e.depth.get()) : "none", e.motion ? fmt_name(e.motion.get()) : "none",
             static_cast<double>(e.p.mv_scale[0]), static_cast<double>(e.p.mv_scale[1]), e.mask ? fmt_name(e.mask.get()) : "none",
-            static_cast<double>(e.p.jitter[0]), static_cast<double>(e.p.jitter[1]), e.p.reset, e.p.eval_index, static_cast<double>(e.p.pre_exposure));
+            static_cast<double>(e.p.jitter[0]), static_cast<double>(e.p.jitter[1]), e.p.reset, e.p.eval_index, static_cast<double>(e.p.pre_exposure), e.net->flags);
 }
 
 // The result (GENERAL layout) into the output texture's region.
@@ -668,6 +668,7 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
     tf.mv_scale[1] = static_cast<float>(use.height);
     tf.reset = reset;
     tf.depth_inverted = (e.net->flags & kDlssFlagDepthInverted) != 0;   // the upscaler looks for the nearest thing around a pixel
+    tf.motion_vectors_jittered = (e.net->flags & kDlssFlagMvJittered) != 0;
     tf.frame_ms = frame_ms;
     tf.sharpness = settings().sharpness;
     if (u == Upscaler::Fsr3) {   // FSR tells what was uncovered by distances in metres; DLSS does without
