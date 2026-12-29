@@ -40,15 +40,29 @@ VkFormat vertex_format(int nvn_format);
 bool vk_format_is_integer(VkFormat f);
 bool vk_format_is_signed_int(VkFormat f);
 
+using VertexFormatSupportedFn = bool (*)(VkFormat);
+
+// One exact-width vertex fetch (VkVertexInputAttributeDescription) for an attribute.
+struct VertexFetchPart {
+    VkFormat format = VK_FORMAT_UNDEFINED;
+    uint8_t offset = 0;                     // byte offset from the start of the attribute
+};
+
 // How a vertex attribute of `f` is fetched when the device's bufferFeatures has (or lacks) VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT.
 // 3-component 8/16-bit formats (and 32-bit RGB where that is unsupported) cannot be fetched by AMD's hardware and amdvlk64.dll
-// crashes on them (#80); a supported 4-component sibling is used and the shader supplies the missing fourth component as 1.
+// crashes on them (#80). Such an attribute is fetched as two exact-width parts (two components + one component), so a tightly
+// packed vertex is never read past its end; the shader combines the parts and supplies the missing fourth component as 1.
+// Every format consulted, including the replacement parts, must have VERTEX_BUFFER_BIT.
 struct VertexFormatFix {
-    VkFormat fetch = VK_FORMAT_UNDEFINED;   // format for VkVertexInputAttributeDescription
-    bool pad_alpha = false;                 // fetch has a fourth component; the shader sets it to 1 (Console: (0,0,0,1))
-    bool ok = true;                         // false: no VERTEX_BUFFER_BIT and no known 4-component replacement
+    VkFormat source = VK_FORMAT_UNDEFINED;
+    VertexFetchPart parts[2];
+    uint8_t part_count = 0;                 // 1 for a normal fetch, 2 for an exact-width 3-component split
+    bool pad_alpha = false;                 // the shader sets component 3 to 1 (Console: (0,0,0,1))
+    bool swap_rb = false;                   // BGR8 split: low = (B,G), high = R
+    bool ok = false;                        // false: no VERTEX_BUFFER_BIT and no supported exact-width plan
 };
-VertexFormatFix vertex_format_fix(VkFormat f, bool vertex_buffer_supported);
+// `supported`: VERTEX_BUFFER_BIT predicate; null treats every format as supported (pure helpers/tests).
+VertexFormatFix vertex_format_fix(VkFormat f, VertexFormatSupportedFn supported);
 // NVN format name whose Vulkan format is f (for diagnostics), or "" when none maps to it.
 const char* nvn_name_for_vk(VkFormat f);
 

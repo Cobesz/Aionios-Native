@@ -514,9 +514,6 @@ VkShaderModule shader_module(const ShaderInfo* s) {
     return m;
 }
 
-// What a split attribute adds to the identity of a patched module (0 for an ordinary integer attribute).
-static uint32_t split_bits(const SpvIntSlot& n) { return (n.split << 8) | (n.split && n.int_fill ? 1u << 11 : 0u); }
-
 // The transform feedback variant for the last pre-rasterization stage (GS if bound, else VS).
 // For geometry shaders, patches input topology first so Vulkan matches the draw's primitive topology (e.g. POINT_LIST).
 // For vertex shaders, patches integer vertex attributes on top when the draw feeds any (VUID-VkGraphicsPipelineCreateInfo-Input-08733).
@@ -525,7 +522,7 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
     XfbModKey key;
     key.shader = stage;
     key.gs_topo = (stage->stage == ShaderStage::Geometry) ? gs_topo : 0xffu;
-    for (const SpvIntSlot& n : ints) key.ints.push_back((n.location << 1) | (n.is_signed ? 1u : 0u) | split_bits(n));
+    for (const SpvIntSlot& n : ints) key.ints.push_back(spv_int_slot_key(n));
     auto it = g_xfb_mod.find(key);
     if (it != g_xfb_mod.end()) return it->second;
     const std::vector<uint32_t>* src = &stage->spirv;
@@ -547,8 +544,10 @@ static const std::pair<VkShaderModule, uint32_t>& xfb_variant(const ShaderInfo* 
             if (spirv_int_attributes(patched, ints, with_int)) {
                 patched.swap(with_int);
             } else {
-                NXLOG_W(kTag, "%s: the integer vertex attributes could not be patched into the transform feedback variant",
+                // Fail closed: an unpatched module would fetch the wrong components (or a format the GPU cannot fetch).
+                NXLOG_E(kTag, "%s: the vertex attributes could not be patched into the transform feedback variant; no pipeline",
                         stage->hash.c_str());
+                return g_xfb_mod.emplace(std::move(key), std::make_pair(VK_NULL_HANDLE, 0u)).first->second;
             }
         }
         m = create_module(patched, stage->hash.c_str(), stage->stage == ShaderStage::Geometry);
@@ -687,7 +686,7 @@ static VkShaderModule producer_module(const ShaderInfo* producer, const ShaderIn
     if (missing.empty() && ints.empty() && !check_gs) return shader_module(producer);
     std::vector<uint32_t> id;
     for (const SpvOutputSlot& m : missing) id.push_back(m.location * 4 + static_cast<uint32_t>(m.type));
-    for (const SpvIntSlot& n : ints) id.push_back(0x80000000u | (n.location * 2 + (n.is_signed ? 1u : 0u)) | split_bits(n));
+    for (const SpvIntSlot& n : ints) id.push_back(0x80000000u | spv_int_slot_key(n));
     if (check_gs) id.push_back(0x40000000u | gs_topo);
     std::lock_guard<std::recursive_mutex> lk(g_module_mu);
     auto it = g_variants.find({producer, id});
@@ -1037,11 +1036,10 @@ bool vertex_format_supported(VkFormat f) {
 }
 
 namespace {
-// Fetch format for a vertex attribute on this device. Logs the first time a format lacking VERTEX_BUFFER_BIT is met (#80).
+// Fetch plan for a vertex attribute on this device. Logs the first time a format lacking VERTEX_BUFFER_BIT is met (#80).
 VertexFormatFix vertex_fetch(VkFormat f, VertexFormatSupportedFn supported) {
-    const bool ok = supported ? supported(f) : true;
-    const VertexFormatFix fix = vertex_format_fix(f, ok);
-    if (!ok) {
+    const VertexFormatFix fix = vertex_format_fix(f, supported);
+    if (!fix.ok || fix.part_count == 2) {
         static std::mutex mu;
         static std::unordered_set<uint32_t> seen;
         bool first = false;
@@ -1051,12 +1049,16 @@ VertexFormatFix vertex_fetch(VkFormat f, VertexFormatSupportedFn supported) {
         }
         if (first) {
             const char* name = nvn_name_for_vk(f);
-            if (fix.ok && fix.pad_alpha) {
-                const char* wide = nvn_name_for_vk(fix.fetch);
-                NXLOG_W(kTag, "vertex attribute format %s (%u) has no VERTEX_BUFFER_BIT on this GPU: fetched as %s (%u), shader fourth component = 1",
-                        name[0] ? name : "?", static_cast<unsigned>(f), wide[0] ? wide : "?", static_cast<unsigned>(fix.fetch));
+            if (fix.ok && fix.part_count == 2) {
+                const char* low = nvn_name_for_vk(fix.parts[0].format);
+                const char* high = nvn_name_for_vk(fix.parts[1].format);
+                NXLOG_W(kTag,
+                        "vertex attribute format %s (%u) has no VERTEX_BUFFER_BIT on this GPU: fetched as exact-width %s (%u) at +%u and %s (%u) at +%u, shader fourth component = 1",
+                        name[0] ? name : "?", static_cast<unsigned>(f), low[0] ? low : "?", static_cast<unsigned>(fix.parts[0].format),
+                        static_cast<unsigned>(fix.parts[0].offset), high[0] ? high : "?", static_cast<unsigned>(fix.parts[1].format),
+                        static_cast<unsigned>(fix.parts[1].offset));
             } else {
-                NXLOG_E(kTag, "vertex attribute format %s (%u) has no VERTEX_BUFFER_BIT on this GPU and no known 4-component replacement",
+                NXLOG_E(kTag, "vertex attribute format %s (%u) cannot be fetched on this GPU and has no supported exact-width replacement",
                         name[0] ? name : "?", static_cast<unsigned>(f));
             }
         }
@@ -1073,27 +1075,49 @@ std::string fmt_label(VkFormat f) {
 }
 }  // namespace
 
-void key_vertex_input(const GraphicsKey& key, VertexInputDesc& d, VertexFormatSupportedFn supported) {
+bool key_vertex_input(const GraphicsKey& key, VertexInputDesc& d, VertexFormatSupportedFn supported) {
     d.nvb = d.nva = 0;
     bool seen[16] = {};
+    auto add = [&](uint32_t location, uint32_t binding, VkFormat format, uint32_t offset) -> bool {
+        if (format == VK_FORMAT_UNDEFINED || (supported && !supported(format))) {
+            NXLOG_E(kTag, "vertex attribute location %u needs unsupported vertex format %u (%s)", location, static_cast<unsigned>(format),
+                    fmt_label(format).c_str());
+            return false;
+        }
+        if (d.nva >= 32) {
+            NXLOG_E(kTag, "vertex input has more than 32 attributes; cannot build the pipeline");
+            return false;
+        }
+        d.va[d.nva++] = {location, binding, format, offset};
+        return true;
+    };
     for (uint32_t i = 0; i < key.attr_count && i < 16; ++i) {
         const KeyAttr& a = key.attr[i];
         const VkFormat f = static_cast<VkFormat>(a.format);
         const uint32_t loc = a.location & ~kAttrSplit, comps = (a.location & kAttrSplit) ? components32(f) : 0;
         auto halves = [](uint32_t n) { return n > 1 ? VK_FORMAT_R16G16B16A16_UINT : VK_FORMAT_R16G16_UINT; };
-        const VkFormat fetch = comps ? f : vertex_fetch(f, supported).fetch;
-        d.va[d.nva++] = {loc, a.binding, comps ? halves(comps) : fetch, a.offset};
-        if (comps > 2) d.va[d.nva++] = {loc + kSplitLocation, a.binding, halves(comps - 2), a.offset + 8u};
+        if (comps) {
+            if (!add(loc, a.binding, halves(comps), a.offset)) return false;
+            if (comps > 2 && !add(loc + kSplitLocation, a.binding, halves(comps - 2), a.offset + 8u)) return false;
+        } else {
+            const VertexFormatFix fix = vertex_fetch(f, supported);
+            if (!fix.ok || fix.part_count == 0) return false;
+            if (!add(loc, a.binding, fix.parts[0].format, a.offset + fix.parts[0].offset)) return false;
+            if (fix.part_count == 2 &&
+                !add(loc + kSplitLocation, a.binding, fix.parts[1].format, a.offset + fix.parts[1].offset))
+                return false;
+        }
         if (!seen[a.binding]) {
             seen[a.binding] = true;
             d.vb[d.nvb++] = {a.binding, 0, key.binding_instance[a.binding] ? VK_VERTEX_INPUT_RATE_INSTANCE : VK_VERTEX_INPUT_RATE_VERTEX};
         }
     }
+    return true;
 }
 
 std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key, VertexFormatSupportedFn supported) {
     // vertex inputs the shader declares as floats but the game feeds with integer attributes (key formats UINT / SINT),
-    // 32-bit attributes split into 16-bit halves, and 3-component formats widened to 4 components (#80).
+    // 32-bit attributes split into 16-bit halves, and 3-component formats fetched as exact-width 2 + 1 parts (#80).
     std::vector<SpvIntSlot> int_slots;
     // A vertex attribute with an integer format feeding a float shader input is legal on the console (the bits land in
     // the float register) but not in Vulkan: the module has to declare the input as uint (spirv_int_attributes).
@@ -1104,21 +1128,31 @@ std::vector<SpvIntSlot> key_int_slots(const GraphicsKey& key, VertexFormatSuppor
             const bool split = (key.attr[k].location & kAttrSplit) != 0;
             const uint32_t loc = key.attr[k].location & ~kAttrSplit;
             const bool integer = vk_format_is_integer(f);
-            const VertexFormatFix fix = split ? VertexFormatFix{f, false, true} : vertex_fetch(f, supported);
-            const bool pad_alpha = !split && fix.ok && fix.pad_alpha;
-            if (!split && !integer && !pad_alpha) continue;
+            if (split) {
+                for (const ShaderIo& in : key.stage[0]->refl.inputs)
+                    if (in.type == ScalarType::Float && loc >= in.location && loc < in.location + (in.array ? in.array : 1)) {
+                        SpvIntSlot sl;
+                        sl.location = loc;
+                        sl.split = components32(f);
+                        sl.int_fill = integer;
+                        int_slots.push_back(sl);
+                        break;
+                    }
+                continue;
+            }
+            const VertexFormatFix fix = vertex_fetch(f, supported);
+            if (!fix.ok) continue;
+            const bool pad_alpha = fix.pad_alpha;
+            if (!integer && !pad_alpha) continue;
             for (const ShaderIo& in : key.stage[0]->refl.inputs)
                 if (in.type == ScalarType::Float && loc >= in.location && loc < in.location + (in.array ? in.array : 1)) {
                     SpvIntSlot sl;
                     sl.location = loc;
-                    if (split) {
-                        sl.split = components32(f);
-                        sl.int_fill = integer;
-                    } else {
-                        sl.is_float = !integer;
-                        sl.is_signed = integer && vk_format_is_signed_int(f);
-                        sl.pad_alpha = pad_alpha;
-                    }
+                    sl.is_float = !integer;
+                    sl.is_signed = integer && vk_format_is_signed_int(f);
+                    sl.pad_alpha = pad_alpha;
+                    sl.split3 = fix.part_count == 2;
+                    sl.swap_rb = sl.split3 && fix.swap_rb;
                     int_slots.push_back(sl);
                     break;
                 }
@@ -1140,7 +1174,10 @@ void note_pipeline_build(const char* what, const GraphicsKey* key) {
             s += std::to_string(a.location & ~kAttrSplit) + "@" + std::to_string(a.offset) + ":" + (split ? "split" : fmt_label(f));
             if (!split) {
                 const VertexFormatFix fix = vertex_fetch(f, vertex_format_supported);
-                if (fix.ok && fix.pad_alpha) s += "->" + fmt_label(fix.fetch);
+                if (fix.ok && fix.part_count == 2)
+                    s += "->" + fmt_label(fix.parts[0].format) + "+" + fmt_label(fix.parts[1].format);
+                else if (!fix.ok)
+                    s += "->unsupported";
             }
         }
         s += "] colors=" + std::to_string(key->color_count) + " depth=" + fmt_label(static_cast<VkFormat>(key->depth_format)) +
@@ -1234,8 +1271,10 @@ static VkShaderModule fragment_module(const GraphicsKey& key) {
 
 bool resolve_stage_modules(const GraphicsKey& key, StageModules* out) {
     *out = StageModules{};
-    // the stage that feeds the fragment shader gets outputs for the varyings the fragment shader reads and it does not write
-    // (geometry, else tessellation evaluation, else vertex)
+    // The stage that feeds the fragment shader gets outputs for the varyings the fragment shader reads and it does not write
+    // (geometry, else tessellation evaluation, else vertex). Reject unsupported vertex fetch plans before building modules.
+    VertexInputDesc validated;
+    if (!key_vertex_input(key, validated, vertex_format_supported)) return false;
     const int feeder = key.stage[2] ? 2 : key.tess[1] ? 4 : 0;
     const std::vector<SpvIntSlot> int_slots = key_int_slots(key, vertex_format_supported);
     if (key.xfb) {
@@ -1399,6 +1438,11 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
     uint32_t ns = 0;
     const VkShaderStageFlagBits bits[5] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_GEOMETRY_BIT,
                                            VK_SHADER_STAGE_TESSELLATION_CONTROL_BIT, VK_SHADER_STAGE_TESSELLATION_EVALUATION_BIT};
+    // Validate the vertex input before building shader modules or calling into the driver: no unsupported format may reach
+    // vkCreateGraphicsPipelines.
+    VertexInputDesc in;
+    note_pipeline_build("whole", &key);
+    if (!key_vertex_input(key, in, vertex_format_supported)) return VK_NULL_HANDLE;
     StageModules sm;
     if (!resolve_stage_modules(key, &sm)) return VK_NULL_HANDLE;
     for (int i = 0; i < 5; ++i) {
@@ -1409,11 +1453,6 @@ VkPipeline build_graphics_pipeline(const GraphicsKey& key, const ProgLayout& lay
         stages[ns].pName = "main";
         ++ns;
     }
-
-    // vertex input
-    VertexInputDesc in;
-    note_pipeline_build("whole", &key);
-    key_vertex_input(key, in, vertex_format_supported);
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = in.nvb;
     vi.pVertexBindingDescriptions = in.vb;

@@ -283,7 +283,7 @@ VkPipeline build_fs(VkShaderModule fs, const ProgLayout& pl) {
 
 VkPipeline build_vi(const GraphicsKey& key) {
     VertexInputDesc in;
-    key_vertex_input(key, in, vertex_format_supported);
+    if (!key_vertex_input(key, in, vertex_format_supported)) return VK_NULL_HANDLE;
     VkPipelineVertexInputStateCreateInfo vi = {VK_STRUCTURE_TYPE_PIPELINE_VERTEX_INPUT_STATE_CREATE_INFO};
     vi.vertexBindingDescriptionCount = in.nvb;
     vi.pVertexBindingDescriptions = in.vb;
