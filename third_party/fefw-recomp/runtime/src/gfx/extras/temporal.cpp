@@ -2,6 +2,7 @@
 // Temporal upscaling: the camera from the G-buffer uniform block, the input pass (motion vectors, depth and colour copies) and the
 // backend call (temporal.h).
 #include "extras/temporal.h"
+#include "extras/temporal_camera.h"
 
 #include <algorithm>
 #include <atomic>
@@ -23,99 +24,6 @@ namespace {
 constexpr const char* kTag = "temporal";
 
 #include "extras/temporal_shaders.inc"
-
-// ---- 4x4 matrices, column-major (m[c * 4 + r]), column vectors ------------------------------------------------------------------
-struct M4 {
-    double m[16] = {};
-    double& at(int r, int c) { return m[c * 4 + r]; }
-    double at(int r, int c) const { return m[c * 4 + r]; }
-};
-M4 mul(const M4& a, const M4& b) {
-    M4 o;
-    for (int c = 0; c < 4; ++c)
-        for (int r = 0; r < 4; ++r) {
-            double s = 0;
-            for (int k = 0; k < 4; ++k) s += a.at(r, k) * b.at(k, c);
-            o.at(r, c) = s;
-        }
-    return o;
-}
-bool inverse(const M4& in, M4& out) {   // Gauss-Jordan with partial pivoting
-    double a[4][8];
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) {
-            a[r][c] = in.at(r, c);
-            a[r][c + 4] = r == c ? 1.0 : 0.0;
-        }
-    for (int c = 0; c < 4; ++c) {
-        int p = c;
-        for (int r = c + 1; r < 4; ++r) if (std::fabs(a[r][c]) > std::fabs(a[p][c])) p = r;
-        if (std::fabs(a[p][c]) < 1e-300) return false;
-        if (p != c) for (int k = 0; k < 8; ++k) std::swap(a[p][k], a[c][k]);
-        const double d = a[c][c];
-        for (int k = 0; k < 8; ++k) a[c][k] /= d;
-        for (int r = 0; r < 4; ++r) {
-            if (r == c) continue;
-            const double f = a[r][c];
-            if (f != 0.0) for (int k = 0; k < 8; ++k) a[r][k] -= f * a[c][k];
-        }
-    }
-    for (int r = 0; r < 4; ++r)
-        for (int c = 0; c < 4; ++c) out.at(r, c) = a[r][c + 4];
-    return true;
-}
-void to_float(const M4& a, float* out) { for (int i = 0; i < 16; ++i) out[i] = static_cast<float>(a.m[i]); }
-
-// The camera of one frame, from the G-buffer vertex shaders' block c3 (see temporal.h).
-struct Camera {
-    M4 vpj, vpu, view, proj_u;
-    double jit[2] = {};          // the projection's jitter in NDC (ndc_jittered = ndc + jit)
-    double zsgn = -1;            // sign of the view-space z in front of the camera (-1: right-handed, looking down -z)
-    double p22 = 0, p23 = 0, p32 = -1;
-    double fwd[3] = {}, pos[3] = {}, right[3] = {}, up[3] = {};
-};
-
-bool parse_camera(const uint32_t* w, size_t n, Camera& cam) {
-    if (n < 68) return false;
-    float f[68];
-    std::memcpy(f, w, sizeof f);
-    for (float x : f) if (!std::isfinite(x)) return false;
-    for (int i = 0; i < 16; ++i) cam.vpj.m[i] = f[i];
-    for (int i = 0; i < 16; ++i) cam.view.m[i] = f[52 + i];
-    const M4& v = cam.view;
-    // the view matrix: an orthonormal rotation, translation, last row 0 0 0 1
-    if (std::fabs(v.at(3, 0)) > 1e-4 || std::fabs(v.at(3, 1)) > 1e-4 || std::fabs(v.at(3, 2)) > 1e-4 || std::fabs(v.at(3, 3) - 1.0) > 1e-4) return false;
-    for (int r = 0; r < 3; ++r) {
-        double len = 0;
-        for (int c = 0; c < 3; ++c) len += v.at(r, c) * v.at(r, c);
-        if (std::fabs(len - 1.0) > 0.02) return false;
-    }
-    M4 vinv;
-    if (!inverse(v, vinv)) return false;
-    const M4 p = mul(cam.vpj, vinv);
-    // a perspective projection: w = +-z, no x / y in w, no cross terms between x and y
-    if (std::fabs(std::fabs(p.at(3, 2)) - 1.0) > 0.01 || std::fabs(p.at(3, 0)) > 1e-3 || std::fabs(p.at(3, 1)) > 1e-3 || std::fabs(p.at(3, 3)) > 1e-3) return false;
-    if (std::fabs(p.at(0, 1)) > 1e-3 || std::fabs(p.at(1, 0)) > 1e-3 || p.at(0, 0) < 0.05 || std::fabs(p.at(1, 1)) < 0.05) return false;
-    cam.p32 = p.at(3, 2);
-    cam.zsgn = cam.p32 > 0 ? 1.0 : -1.0;
-    cam.jit[0] = p.at(0, 2) / cam.p32;
-    cam.jit[1] = p.at(1, 2) / cam.p32;
-    cam.p22 = p.at(2, 2);
-    cam.p23 = p.at(2, 3);
-    cam.vpu = cam.vpj;
-    for (int c = 0; c < 4; ++c) {
-        cam.vpu.at(0, c) -= cam.jit[0] * cam.vpj.at(3, c);
-        cam.vpu.at(1, c) -= cam.jit[1] * cam.vpj.at(3, c);
-    }
-    cam.proj_u = mul(cam.vpu, vinv);
-    for (int i = 0; i < 3; ++i) {
-        cam.right[i] = v.at(0, i);
-        cam.up[i] = v.at(1, i);
-        cam.fwd[i] = cam.zsgn * v.at(2, i);
-        cam.pos[i] = vinv.at(i, 3);
-    }
-    return true;
-}
 
 // ---- state ------------------------------------------------------------------------------------------------------------------------
 struct Target {
@@ -365,17 +273,25 @@ bool temporal_jitter_block(uint32_t* words, size_t n_words, uint32_t width, uint
     static const int mode = static_cast<int>(config_get_int("upscale", "jitter", 1));   // 0 never, 1 when the projection has no jitter of its own
     if (mode == 0 || !words || n_words < 68 || width < 16 || height < 16) return false;
     Camera c;
-    if (!parse_camera(words, n_words, c)) return false;
+    if (!parse_temporal_camera(words, n_words, c)) return false;
     if (std::fabs(c.jit[0]) * width > 0.01 || std::fabs(c.jit[1]) * height > 0.01) return false;   // already jittered (by the game)
     const uint32_t idx = static_cast<uint32_t>(frame % 8) + 1;
     const double jx = (2.0 * radical_inverse(idx, 2) - 1.0) / width, jy = (2.0 * radical_inverse(idx, 3) - 1.0) / height;
-    float f[16];
-    std::memcpy(f, words, sizeof f);
-    for (int col = 0; col < 4; ++col) {   // column-major: ndc.x += jx, ndc.y += jy (clip x += jx * w)
-        f[col * 4 + 0] = static_cast<float>(f[col * 4 + 0] + jx * f[col * 4 + 3]);
-        f[col * 4 + 1] = static_cast<float>(f[col * 4 + 1] + jy * f[col * 4 + 3]);
+    float f[68];
+    std::memcpy(f, words, n_words < 68 ? n_words * sizeof(float) : sizeof f);
+    if (c.xc3_layout) {   // row-major projection at floats 12..27: clip.x += jx * clip.w, clip.y += jy * clip.w
+        for (int col = 0; col < 4; ++col) {
+            f[12 + col] = static_cast<float>(f[12 + col] + jx * f[24 + col]);
+            f[16 + col] = static_cast<float>(f[16 + col] + jy * f[24 + col]);
+        }
+        std::memcpy(words + 12, f + 12, 16 * sizeof(float));
+    } else {              // column-major: ndc.x += jx, ndc.y += jy (clip x += jx * w)
+        for (int col = 0; col < 4; ++col) {
+            f[col * 4 + 0] = static_cast<float>(f[col * 4 + 0] + jx * f[col * 4 + 3]);
+            f[col * 4 + 1] = static_cast<float>(f[col * 4 + 1] + jy * f[col * 4 + 3]);
+        }
+        std::memcpy(words, f, 16 * sizeof(float));
     }
-    std::memcpy(words, f, sizeof f);
     static std::atomic<bool> logged{false};
     if (!logged.exchange(true))
         NXLOG_I(kTag, "jitter injected into the scene camera (Halton 2/3, 8 phases, %ux%u): first %+.4f %+.4f px", width, height, jx * width * 0.5,
@@ -390,7 +306,7 @@ void temporal_note_gbuffer(const uint32_t* words, size_t n_words) {
     if (s.have_cam.load(std::memory_order_relaxed)) return;
     ++s.gbuffer_blocks;
     Camera c;
-    if (!words || !parse_camera(words, n_words, c)) {
+    if (!words || !parse_temporal_camera(words, n_words, c)) {
         ++s.rejected_blocks;
         return;
     }
@@ -398,14 +314,46 @@ void temporal_note_gbuffer(const uint32_t* words, size_t n_words) {
     s.have_cam.store(true, std::memory_order_release);
     if (!s.logged_cam) {
         s.logged_cam = true;
-        NXLOG_I(kTag, "camera from the G-buffer uniform block (vertex slot 0: view-projection floats 0..15, view 52..67): projection x %.4f y %.4f, "
-                      "z %.6g w-term %.4f, jitter %+.6f %+.6f NDC, camera at %.1f %.1f %.1f",
-                c.proj_u.at(0, 0), c.proj_u.at(1, 1), c.p22, c.p23, c.jit[0], c.jit[1], c.pos[0], c.pos[1], c.pos[2]);
+        NXLOG_I(kTag, "camera from the G-buffer uniform block (vertex slot 0, %s): projection x %.4f y %.4f, z %.6g w-term %.4f, jitter %+.6f %+.6f NDC, "
+                      "camera at %.1f %.1f %.1f",
+                c.xc3_layout ? "XC3 view 0..11 + projection 12..27" : "view-projection 0..15, view 52..67", c.proj_u.at(0, 0), c.proj_u.at(1, 1), c.p22, c.p23,
+                c.jit[0], c.jit[1], c.pos[0], c.pos[1], c.pos[2]);
     }
 }
 
 bool temporal_camera_ready() {
     return st().have_cam.load(std::memory_order_acquire);
+}
+
+bool temporal_current_camera(TemporalCamera* out) {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (!s.have_cam.load(std::memory_order_acquire)) return false;
+    if (!out) return true;
+    const Camera& c = s.cam;
+    for (int i = 0; i < 3; ++i) {
+        out->pos[i] = static_cast<float>(c.pos[i]);
+        out->up[i] = static_cast<float>(c.up[i]);
+        out->right[i] = static_cast<float>(c.right[i]);
+        out->fwd[i] = static_cast<float>(c.fwd[i]);
+    }
+    const double a32 = std::fabs(c.p32);
+    auto dist_at = [&](double z) {
+        const double den = z * a32 - c.p22 * c.zsgn;
+        const double t = std::fabs(den) > 1e-12 ? c.p23 / den : 1e9;
+        return (t > 0 && std::isfinite(t)) ? t : 1e9;
+    };
+    const bool inverted = ((c.p22 * c.zsgn + c.p23) / a32) > ((c.p22 * c.zsgn * 1000.0 + c.p23) / (a32 * 1000.0));
+    out->near_z = static_cast<float>(dist_at(inverted ? 1.0 : 0.0));
+    out->far_z = static_cast<float>(std::min(dist_at(inverted ? 0.0 : 1.0), 1e9));
+    out->fov_y = static_cast<float>(2.0 * std::atan(1.0 / std::max(1e-6, std::fabs(c.proj_u.at(1, 1)))));
+    return true;
+}
+
+void temporal_clear_camera() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    s.have_cam.store(false, std::memory_order_release);
 }
 
 VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView color, VkImageView depth, VkImageLayout depth_layout, VkExtent2D render,

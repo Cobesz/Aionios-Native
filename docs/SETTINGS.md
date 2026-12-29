@@ -77,7 +77,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | 3D scene scaling | `nxrt.ini` | `[xc3] scene_scaling` | `true` (as on the console: while the graphics card needs more than about 15 ms a frame, the game draws its 3D scene at 88 or 75 % of the size). `false` keeps the full size, with fewer frames a second where the card is the limit. Applies live |
 | FSR sharpness | `nxrt.ini` | `[dlss] sharpness` | `0` (off) to `1`; only for the two FSR choices |
 | Hardware video decoding (optional 78 MiB download on next launch) | `nxrt.ini` | `[media] hwdec` | `off` |
-| Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` |
+| Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` (off), `1` (NVIDIA DLSS, Windows + RTX 40 and newer), `dynamic` (DLSS only when needed), `fsr3` (AMD FSR 3, Windows and Linux), `fsr4` (AMD FSR 4, Radeon RX 9000; FSR 3 on other cards). Keep vsync and low latency off; applies at the next start |
 | DLSS model (advanced) | `nxrt.ini` | `[dlss] preset` | `default` |
 | Frame pipelining (mirror capture) (advanced) | `nxrt.ini` | `[nvn] mirror_capture` | `auto` |
 | Texture filtering | `controls.ini` | `[display] anisotropy` | `16` |

@@ -42,12 +42,14 @@ int fg_setting() {
         if (m == "2") return 2;
         if (m == "3" || m == "fsr3" || m == "fsr") return 3;
         if (m == "4" || m == "dynamic") return 4;
+        if (m == "5" || m == "fsr4") return 5;
         if (m != "0" && m != "off" && !m.empty()) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
         return 0;
     }();
     return v;
 }
 bool dlss_fg() { return fg_setting() == 1 || fg_setting() == 2 || fg_setting() == 4; }
+bool fsr_fg() { return fg_setting() == 3 || fg_setting() == 5; }
 // [dlss] frame_gen = dynamic: generation is on only while the game's own frame rate is under the target. Streamline's own
 // DLSSGMode::eDynamic is D3D12 only (ProgrammingGuideDLSS_G 6.3; DLSSGState::bIsDynamicMFGSupported is false on Vulkan), and an
 // interpolated frame goes between every two game frames or none, so the choice here is on or off, with a gap between the two
@@ -380,7 +382,8 @@ void report(State& s) {
 int framegen_mode() { return fg_setting(); }
 bool framegen_requested() { return fg_setting() != 0; }
 bool framegen_dlss() { return dlss_fg(); }
-bool framegen_running() { return fg_setting() == 3 ? ffx_fg_present_count() > 0 || st().fg : st().fg; }
+bool framegen_running() { return fsr_fg() ? ffx_fg_wanted() && (ffx_fg_present_count() > 0 || st().on) : st().fg; }
+bool framegen_swapchain_owned() { return fsr_fg() && ffx_fg_swapchain_active(); }
 FramegenTelemetry framegen_telemetry() {
     const TelemetryAtomic& a = tel();
     FramegenTelemetry r;
@@ -411,7 +414,7 @@ void* sl_frame_token() {
 
 void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs& in) {
     State& s = st();
-    if (fg_setting() == 3) {
+    if (fsr_fg()) {
         if (!ffx_fg_wanted() || !in.depth || !in.motion || !in.size.width || !in.size.height) return;
         s.dev = static_cast<gfx::Device*>(gfx_device);
         if (s.inputs) {
@@ -430,6 +433,14 @@ void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs&
             s.ffx.mv_scale[1] = static_cast<float>(in.size.height) * fy;
             s.ffx.reset = in.reset;
             s.ffx.depth_inverted = in.depth_inverted;
+            std::copy(in.camera_pos, in.camera_pos + 3, s.ffx.camera_pos);
+            std::copy(in.camera_up, in.camera_up + 3, s.ffx.camera_up);
+            std::copy(in.camera_right, in.camera_right + 3, s.ffx.camera_right);
+            std::copy(in.camera_fwd, in.camera_fwd + 3, s.ffx.camera_fwd);
+            s.ffx.camera_near = in.camera_near;
+            s.ffx.camera_far = in.camera_far;
+            s.ffx.camera_fov_y = in.camera_fov_y;
+            s.ffx.camera_valid = in.camera_valid;
             s.ffx.inputs = true;
             s.inputs = true;
         }
@@ -492,7 +503,7 @@ void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs&
 
 void framegen_hudless(VkCommandBuffer cb, VkImage image, VkImageView view, VkFormat format, VkExtent2D size) {
     State& s = st();
-    if (fg_setting() == 3) {
+    if (fsr_fg()) {
         if (s.inputs) s.ffx_hudless = image;
         return;
     }
@@ -552,14 +563,14 @@ void ffx_present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, cons
         publish_hud_state(false, false);
         return;
     }
-    if (f.enable != s.on) NXLOG_I(kTag, "FSR 3 frame generation %s at frame %u", f.enable ? "on" : "off", s.index);
+    if (f.enable != s.on) NXLOG_I(kTag, "FSR %d frame generation %s at frame %u", fg_setting() == 5 ? 4 : 3, f.enable ? "on" : "off", s.index);
     s.on = f.enable;
     publish_hud_state(true, s.on);
 }
 }  // namespace
 
 void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2D src, const int32_t crop[4], bool keep_aspect, bool again) {
-    if (fg_setting() == 3) {
+    if (fsr_fg()) {
         if (!ffx_fg_wanted()) return;
         int32_t rect[4];
         picture_rect(backbuffer, src, crop, keep_aspect, rect);
@@ -598,7 +609,7 @@ void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2
 
 void framegen_present_end() {
     State& s = st();
-    if (fg_setting() == 3) {
+    if (fsr_fg()) {
         if (!ffx_fg_wanted()) return;
         const uint64_t now = FrameLimiter::now_ns();
         const uint64_t c = ffx_fg_present_count();
@@ -613,8 +624,8 @@ void framegen_present_end() {
             s.n_on += s.on ? 1 : 0;
             if (now - s.t0 >= 2000000000ull) {
                 const double sec = static_cast<double>(now - s.t0) * 1e-9;
-                NXLOG_I(kTag, "FSR 3: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames%s", s.n_game / sec,
-                        static_cast<double>(c - s.ffx_count0) / sec, s.n_on, s.n_game,
+                NXLOG_I(kTag, "FSR %d: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames%s",
+                        fg_setting() == 5 ? 4 : 3, s.n_game / sec, static_cast<double>(c - s.ffx_count0) / sec, s.n_on, s.n_game,
                         s.n_extra_inputs ? ", some frames had more than one DLSS evaluation" : "");
                 s.t0 = now;
                 s.ffx_count0 = c;
@@ -694,11 +705,13 @@ void framegen_present_end() {
     s.inputs = false;
     s.ffx = FfxFgFrame();
     s.ffx_hudless = VK_NULL_HANDLE;
+    temporal_clear_camera();
     open_frame(s);
 }
 
 void framegen_swapchain_reset() {
     State& s = st();
+    if (fsr_fg()) ffx_fg_swapchain_reset();
     if (s.on && s.f.fg_set) set_mode(s, false);
     if (s.fg && s.f.tag) {
         sl::FrameToken* t = nullptr;
@@ -715,11 +728,13 @@ void framegen_swapchain_reset() {
     s.on = false;
     s.bb = {};
     reset_fg_windows(s);
+    temporal_clear_camera();
     publish_hud_state(tel().available.load(std::memory_order_relaxed), false);
 }
 
 void framegen_shutdown(void* gfx_device) {
     State& s = st();
+    if (fsr_fg()) ffx_fg_shutdown(gfx_device);
     if (s.dev != gfx_device) return;
     framegen_swapchain_reset();
     for (auto& p : s.pair) {

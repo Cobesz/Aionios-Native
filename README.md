@@ -83,9 +83,10 @@ them). When run directly the writable data folder defaults to `~/.local/share/ai
 Linux needs a Vulkan 1.3 GPU/driver (AMD/RADV, Intel and NVIDIA), glibc 2.35+ (Bazzite, SteamOS, Ubuntu 22.04+)
 and, for the graphical launcher only, `webkit2gtk-4.1`/GTK 3; FUSE 2/3 for AppImage execution (or extract it with
 `--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, FSR 3.1/FSR 4 temporal upscaling (FSR 3.1 built in;
-FSR 4 built on first use from AMD's SDK DLL), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1 overlay and the
-setup engine; NVIDIA DLSS/Streamline, frame generation, HD Rumble and Media Foundation are Windows-only. See
-[docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
+FSR 4 built on first use from AMD's SDK DLL), AMD FSR 3 and FSR 4 frame generation (FSR 4 needs a Radeon RX 9000
+card; its provider is built on first use from AMD's DLL), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1
+overlay and the setup engine; NVIDIA DLSS/Streamline and NVIDIA DLSS frame generation, HD Rumble and Media
+Foundation are Windows-only. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
 
 Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
 and press **Play**. It runs the same setup. On Linux the release ships the AppImage with an embedded
@@ -109,8 +110,9 @@ for more details.
 - Play at **16:9, 16:10, 21:9 or 32:9**. Keep the HUD and menus centred at their original proportions or stretch them. With a centred HUD, the battle Arts palette can sit in the screen's corner. Films keep their 16:9 shape on a wide display.
 - **Edit HUD** (F1, Display): move, resize, fade or hide each part of the HUD and each panel of the game's menus, [as shown above](#edit-the-hud-in-the-game-like-in-world-of-warcraft). Sliders for the size of the battle display and its two sides are there too.
 - Choose the built-in temporal upscaler, NVIDIA DLSS/DLAA, AMD FSR 3.1 (any card) or AMD FSR 4 (Radeon RX 6000 and
-  newer). On RTX 40-series and newer cards, enable frame generation full-time or only when needed. The launcher
-  downloads NVIDIA's and AMD's files on request.
+  newer). Frame generation can be NVIDIA DLSS (RTX 40-series and newer: full-time or only when needed), AMD FSR 3
+  (Windows and Linux) or AMD FSR 4 ML (Radeon RX 9000; FSR 3 elsewhere). The launcher downloads NVIDIA's and AMD's
+  files on request; on Linux the FSR 4 frame-generation provider is built once from AMD's DLL.
 - Adjust texture filtering, shadow quality, low latency and how far away scenery, shadows, grass, field models and pickups appear.
 - Setup packs translated shaders for faster loading, and a list of known shader combinations lets the game build them
   before you see them. New areas can still stutter when something is not on the list yet; the game then remembers it.
@@ -233,7 +235,9 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [seedds/nxnative](https://github.com/seedds/nxnative) | Opus audio decoding and the XC3 Switch 2 profile used as a reference |
 | [Three-Dola / RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble support (MIT or Apache-2.0) |
 | [auz466/fsr4up-vk](https://github.com/auz466/fsr4up-vk) (MIT) | Linux FSR 4.1.2 upscaler provider sources, built on the player's PC from AMD's FidelityFX DLL |
-| [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrapper and shader permutation generator for FSR 3.1 |
+| [auz466/fsr4fg-vk](https://github.com/auz466/fsr4fg-vk) (MIT) | Linux FSR 4.0.2 frame generation provider sources, built on the player's PC from AMD's FidelityFX DLL |
+| [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | FidelityFX SDK v2.4.0 sources for the built-in Linux FSR 3.1 upscaling and FSR 3 frame generation and the Windows DLLs |
+| [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrappers and shader permutation generators |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |
 
 See [project provenance](xc3/PROVENANCE.md), [runtime modifications](third_party/fefw-recomp/MODIFICATIONS.md)

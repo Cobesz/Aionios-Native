@@ -24,17 +24,18 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - `nxrt_tests` builds and runs on Linux; Linux-specific test hosts (SEH crash tests, Windows job objects, MSVC
   symbol maps, `NtQuery*` scheduler diagnostics) are guarded or skipped with a reason, and the remaining suites
   pass (see "Verification" below).
-- AMD FSR temporal upscaling works natively: FSR 3.1 is built into `libxc3_rt.so` from the MIT FidelityFX SDK
-  v1.1.4 sources (`runtime/third_party/amd_ffx_sdk`, `cmake/ffx_sdk.cmake`, generated with `glslangValidator` at
-  build time), and FSR 4.1.2 is built on the player's PC from AMD's SHA-256-checked FidelityFX SDK v2.4.0
-  `amd_fidelityfx_upscaler_vk.dll` with the pinned MIT `fsr4up-vk` source (`third_party/fsr4up-vk`, using the Zig
-  compiler `prepare` already fetched) into `<data>/bin/upscalers/fsr3/amd_fidelityfx_upscaler_vk.so`. `fsr3` needs
-  no download on Linux; selecting `fsr4` in the launcher or `play` with `[dlss] upscaler = fsr4` prepares it on
-  demand, and the runtime falls back to the linked FSR 3.1 when FSR 4 is missing or the card cannot run it. On the
-  Bazzite RX 9070 XT / RADV machine both paths created contexts and rendered headless with no Vulkan error
-  (`fsr3: context made: FSR 3.1.4` followed by `first frame upscaled by FSR 3.1.4`; `fsr3: context made: FSR 4.1.2
-  (fsr4up-vk)` followed by `first frame upscaled by FSR 4.1.2 (fsr4up-vk)`), and removing the `.so` made an `fsr4`
-  selection fall back to FSR 3.1 as intended.
+- AMD FSR upscaling and frame generation work natively from one FidelityFX SDK v2.4.0 tree
+  (`runtime/third_party/amd_ffx_framegen_sdk`, `cmake/ffx_framegen.cmake`): FSR 3.1 upscaling and FSR 3 frame
+  generation are built into `libxc3_rt.so` (one FidelityFX API/provider registry, generated shader blobs checked in),
+  and the FSR 4 providers are built on the player's PC from AMD's SHA-256-checked FidelityFX SDK v2.4.0 DLLs with the
+  pinned MIT `fsr4up-vk` and `fsr4fg-vk` sources (`third_party/fsr4up-vk`, `third_party/fsr4fg-vk`, using the Zig
+  compiler `prepare` already fetched) into `<data>/bin/upscalers/fsr3/amd_fidelityfx_upscaler_vk.so` and
+  `amd_fidelityfx_framegeneration_vk.so`. `fsr3` needs no download on Linux; selecting `fsr4` in the launcher or
+  `play` prepares the upscaler and/or frame-generation library independently on demand, and the runtime falls back
+  to the linked FSR 3.1 upscaler and FSR 3 frame generation when FSR 4 is missing or the card cannot run it. On the
+  Bazzite RX 9070 XT / RADV machine both FSR 4 paths ran together at 60 game / 120 shown fps with the camera parsed
+  from the G-buffer, removing both `.so` files fell back to FSR 3.1/FSR 3, and a scripted resize/swapchain
+  recreation stayed at 120 shown fps with no Vulkan error.
 - `tools/setup/xc3_setup.py` is platform-aware: Linux binary names (`libxc3_rt.so`, `xc3_boot`, `zig`,
   `bin/python3`), the pinned Zig `x86_64-linux` archive, Linux compile/link flags, bundled harness and
   `spirv-val`, and a writable default data folder for the read-only AppImage.
@@ -154,13 +155,21 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 
 - Steam Machine and Steam Deck (Gamescope/HDR, Deck controls, suspend/resume) have not been run yet; the AppImage
   is built against the pinned old-glibc toolchain so those hosts can run it, but they still need validation.
+- AMD FSR 3 and FSR 4 frame generation ([dlss] frame_gen = fsr3 / fsr4) were verified on the Bazzite desktop
+  (RADV, Radeon RX 9070 XT) under `gamescope --backend headless` at 1280x720/144 Hz with the scripted route: FSR 3
+  reports 60.0 game fps and 120.0 shown fps (120 of 120 frames generated), FSR 4 builds its native provider on first
+  use from AMD's DLL, parses the XC3 G-buffer camera and likewise reports 120.0 shown fps; dumped real/generated
+  frame triples show interpolated content while the camera moves. The 60 Hz headless cap shows 60 fps because the
+  FFX swapchain presents into the 60 Hz display; vsync off/144 Hz is needed to see the generated frames. DLSS frame
+  generation is still unavailable on Linux.
 - The launcher and early windowed boot were exercised interactively (to the first screen); full windowed play,
   the F1 overlay/HUD editor, F8 bug report and mods are wired through the same code paths as Windows and
   unit-tested, but were not exercised interactively in the automated runs.
-- DLSS/DLAA, NVIDIA Streamline, frame generation (FSR3/DLSS FG), RenHDrum HD Rumble and Media Foundation movie
+- DLSS/DLAA, NVIDIA Streamline, NVIDIA DLSS frame generation, RenHDrum HD Rumble and Media Foundation movie
   HLE are unavailable on Linux (the controls remain visible and fall back/report unavailable as described in the
-  table below). FSR 3.1/FSR 4 temporal upscaling, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain
-  and the Wayland path stay.
+  table below). FSR 3.1/FSR 4 temporal upscaling, FSR 3 and FSR 4 frame generation (FSR 4 on Radeon RX 9000;
+  other cards fall back to FSR 3), FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland
+  path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
@@ -274,7 +283,7 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 | Shader cache and `prepare-shaders` | Harness `win-x64`, `spirv-val.exe`, append-only cache | Harness `linux-x64`, Linux `spirv-val`; same cache format and append-only rule |
 | Vulkan replay, resolution, window modes, frame limit, FSR1/NIS/TAAU, cutscene playback | volk/VMA/SDL3 | Same code; SDL3 Wayland/X11 surface; verify on RADV (Steam Deck/Machine, Bazzite) |
 | DLSS / DLAA / NVIDIA Streamline | NVIDIA SDK DLLs downloaded on request | Investigate native Linux path (NVIDIA NGX/Streamline); if none exists, keep the setting and report unavailable on Linux. Linux targets here (Steam Deck, Steam Machine) are AMD anyway |
-| Frame generation | AMD FFX API / DLSS FG | Check FFX Vulkan backend on Linux; port if available, otherwise unavailable-with-explanation; keep the setting |
+| Frame generation | AMD FFX API / DLSS FG | FSR 3 built into the runtime from the MIT FidelityFX SDK v2.4.0 sources (same library/API as FSR 3.1 upscaling); FSR 4 through fsr4fg-vk, built on first use from AMD's downloaded DLL and Zig (Radeon RX 9000; FSR 3 elsewhere); NVIDIA DLSS FG stays unavailable-with-explanation |
 | HDR | Win32 display metadata + Vulkan HDR swapchain | Vulkan HDR swapchain along the SDL3 Wayland/`Gamescope` path (KDE Plasma HDR on Bazzite, Gamescope on Steam Deck OLED); SDR fallback on X11 |
 | Audio (game, film, voice) | XAudio2 / WASAPI, audren HLE, libvorbis/dav1d/libvpx | SDL3 audio or PipeWire/PulseAudio output backend; keep HLE core and CPU decoders |
 | Hardware video decode | FFmpeg D3D11VA (optional download) | FFmpeg VA-API / Vulkan Video; CPU decoders remain the fallback |
@@ -317,8 +326,7 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 - Scripts: `tools/build/build-linux.py` builds the Linux release from an existing `libxc3_rt.so` build, the
   published Linux harness and (optionally) the Linux Tauri launcher; `tools/setup/xc3_setup.py` is the engine on
   both platforms. The AppImage glue lives in `tools/build/linux/`.
-- Host packages for a local Linux build: clang/LLD, CMake, Ninja, pkg-config, `glslang-tools` (FSR 3.1 shader
-  permutations in runtime builds), SDL3's X11/Wayland build headers
+- Host packages for a local Linux build: clang/LLD, CMake, Ninja, pkg-config, SDL3's X11/Wayland build headers
   (`libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev libwayland-dev
   libxkbcommon-dev`), `libasound2-dev libpulse-dev libpipewire-0.3-dev` (SDL3 audio; without them the game gets
   the silent null sink), `libudev-dev libusb-1.0-0-dev` (SDL3 HIDAPI gamepad enumeration; without them controllers
@@ -399,7 +407,7 @@ usr/share/applications/aionios.desktop, usr/share/icons/...
 | C++ ABI between Zig-compiled lift and clang-built runtime | Crashes, subtle corruption | Keep the boundary C-compatible; pick one standard library; test early |
 | `fiber_hle` / thread/TLS semantics differ from Win32 | Timing bugs, hangs | Dedicated tests; port the existing watchdog and starvation guards |
 | Fault-driven lazy commit via `SIGSEGV` | Guest memory faults mishandled | Reuse the memory tests; validate address layout on Linux |
-| DLSS/Streamline/FFX frame generation have no native Linux runtime | Feature unavailable on NVIDIA Linux | Investigate early in Phase 2; keep options visible with clear unavailability |
+| DLSS/Streamline and NVIDIA frame generation have no native Linux runtime | NVIDIA frame generation unavailable on Linux | FSR 3/4 frame generation implemented (FSR 4 needs Radeon RX 9000 and a player-built provider); keep DLSS FG options visible with clear unavailability |
 | HDR on X11 / Wayland / Gamescope differs | HDR broken on some sessions | SDR fallback; test Plasma Wayland and Gamescope separately |
 | WebKitGTK bundling in AppImage | Launcher fails on minimal hosts | Prove in Phase 0/3; bundle or document the single host dependency |
 | Steam Deck performance and 16 GB RAM | Frame rate below target | Measure after parity; LTO and later Linux PGO |

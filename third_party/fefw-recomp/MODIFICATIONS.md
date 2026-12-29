@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/third_party/amd_ffx_framegen_sdk/` (SDK v2.4.0 upscaler sources, shaders, provider and generated `upscaler_blobs.cpp`/`upscaler_blob_*.cpp` added; `amd_ffx_sdk/` v1.1.4 tree removed), `runtime/cmake/{ffx_framegen.cmake,gfx.cmake}`, `runtime/scripts/gen_ffx_fsr3_shaders.py` (removed), `runtime/src/gfx/extras/{temporal_ffx.cpp,temporal.h,framegen_ffx.cpp}`, `runtime/THIRD_PARTY_NOTICES.md`, `runtime/docs/CONFIG.md` | 2026-12-29 | **Unify the Linux FidelityFX runtime on SDK v2.4.0 and fix PR #74 review findings.** The upscaler and frame-generation providers now share one `nxrt_ffx_framegen` static library, one FidelityFX API implementation and one provider registry; the separate v1.1.4 `nxrt_ffx_sdk` static library (and its duplicate `ffxCreateContext`/`ffxQuery`/`ffxDispatch` symbols and provider registry) is gone. The FSR 3.1 upscaler sources and its HLSL shaders come from the same v2.4.0 SDK tree, with compiled shader blobs generated for HDR/inverted-depth/Lanczos/sharpening variants (checked in like the frame-generation blobs; no build-time `glslangValidator`); `ffx_provider_fsr3upscale.cpp` uses the portable `ull` suffix, the provider list registers all three providers, and the context-size macro is raised for 4-byte `wchar_t`. `framegen_ffx.cpp` failed in-place swapchain recreation now creates the plain fallback swapchain with `oldSwapchain` cleared, never handing the just-destroyed FFX proxy handle to the driver. `temporal_ffx.cpp` reports the linked SDK version as v2.4.0. The same build fixes the remaining memory-selector paths (`FrameInterpolationSwapchainVK::findMemoryType`, its debug-pacing helper and `ffx_vk.cpp::FindAnyMemoryTypeIndex`) through the shared policy, checks swapchain allocation failure instead of using index 0, marks upscaler input resources READ_ONLY/COMPUTE_READ as the FFX API specifies, and passes `FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION` when the game marks its motion vectors jittered (`TemporalFrame::motion_vectors_jittered`; the network flags are logged on first evaluation). The v2.4.0 Vulkan backend also keeps the portability safeguards: `findMemoryTypeIndex` (factored into `backend/vk/ffx_memory_policy.h` with tests in `tests/test_ffx_memory_policy.cpp`) requires every requested memory flag, skips protected and AMD device-coherent types, and keeps the host-visible fallback for unified-memory GPUs; `GetDeviceCapabilitiesVK` also reads subgroup size control, FP16 and synchronization2 from the Vulkan 1.3 core structures, and `EffectContext` no longer carries `alignas(32)`. |
 | `runtime/docs/CONFIG.md` | 2026-12-26 | Document that `[xc3] chain_attack_speed` covers the finisher of an Ouroboros Order. |
 | `runtime/third_party/amd_ffx_sdk/` (new; SDK v1.1.4 sources), `runtime/cmake/ffx_sdk.cmake` (new), `runtime/scripts/gen_ffx_fsr3_shaders.py` (new), `runtime/cmake/gfx.cmake`, `runtime/src/gfx/extras/temporal_ffx.cpp`, `runtime/docs/CONFIG.md`, `runtime/THIRD_PARTY_NOTICES.md`, `runtime/third_party/amd_ffx_sdk/README.txt` | 2026-12-28 | **Native Linux FSR 3.1 and FSR 4 upscaling.** Linux built only the `LoadLibrary` path for AMD's Windows Vulkan DLLs, so `[dlss] upscaler = fsr3/fsr4` fell back to the built-in TAAU; `xc3_setup.py fsr` also refused to fetch anything on Linux. Build FSR 3.1 (SDK v1.1.4, MIT) from source into `libxc3_rt.so` on Linux (`nxrt_ffx_sdk`, shader permutations generated from the SDK GLSL with `glslangValidator`), loading the pinned `fsr4up-vk` `.so` for FSR 4.1.2 through a Linux router in `temporal_ffx.cpp` and falling back to the linked FSR 3.1 when it is missing or the card cannot run it. Linux SDK provider wrapper/compat header and the shader generator are adapted from Dittobyte/Recompia's MIT Linux build (macro renamed `NXRT_FFX_NO_MASKS`); `README.txt` records the exact upstream source and portability changes. `gfx.cmake` links `nxrt_ffx_sdk` only on non-Windows. Windows keeps its DLL loading path. `CONFIG.md` regenerated for the Linux notes in `upscale.fsr_dll` and `dlss.upscaler`; `THIRD_PARTY_NOTICES.md` records the new MIT sources. Review follow-up (2026-12-29): setup respects a non-empty `[upscale] fsr_dll` (no download/build; runtime uses the configured library or falls back), the launcher keeps an earlier `fsr3` choice when FSR 4 preparation fails on Linux, and README credits `fsr4up-vk` and Dittobyte/Recompia. |
 | `runtime/src/gfx/extras/ffx_memory.h`, `runtime/tests/gfx/{test_ffx_memory.cpp,test_gfx_device.cpp}`, `runtime/include/nxrt/gfx.h`, `runtime/src/gfx/{vk_device.cpp,nvn/nvn_gpu.cpp}` | 2026-12-29 | Exclude protected memory from FSR upscaling, test the Radeon memory layout and distinguish device loss from allocation errors in the log ([#60](https://github.com/Puddz/Aionios-Native/issues/60)). |
@@ -1076,3 +1077,35 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - **Verification**: `nxrt_tests --all` on Linux passed with Windows-only host tests skipped; Python tool tests
   passed; the full engine `prepare` from the retail 3.0.0 `.nup` and `play --headless` were verified on Bazzite
   (RADV/Vulkan replay, SDL3 audio, title screen rendered, 60 fps steady load). See `docs/LINUX.md`.
+
+## 2026-12-29 — FSR 3 and FSR 4 frame generation on Windows and Linux
+
+- **FSR frame generation provider** (`runtime/src/gfx/extras/framegen_ffx.cpp`, `.h`,
+  `runtime/cmake/ffx_framegen.cmake`, `runtime/third_party/amd_ffx_framegen_sdk/`): moved to the FidelityFX SDK v2.4.0
+  API and provider (FSR 3.1.6 effect + 3.1.7 replacement swapchain, FSR 4 4.0.2 ML effect). Windows loads AMD's
+  `amd_fidelityfx_framegeneration_vk.dll`; Linux links the FSR 3 provider built from the MIT SDK sources and loads
+  `fsr4fg-vk`'s `amd_fidelityfx_framegeneration_vk.so` for FSR 4. `ffxQuery(GET_VERSIONS)` + `ffxOverrideVersion`
+  pick 3.x or 4.x explicitly (`[dlss] frame_gen = fsr3|fsr4`, modes 3/5); FSR 4 falls back to FSR 3 with a log line
+  when the GPU/provider does not offer it. FSR 4 uses a 3.x configure-router context beside the FSR 4 effect context.
+  The provider is loaded once, swapchain functions are wrapped with a recursion guard, the FSR 4 effect context is
+  created lazily on the first real inputs, and queue submissions are serialized through the device queue lock.
+- **Queue families** (`runtime/src/gfx/vk_device.cpp`): when the graphics family has only one queue (RADV), a second
+  present-capable compute/graphics family with three queues is created for the FFX present/acquire/compute callbacks;
+  the game queue stays in the graphics family. `VK_EXT_shader_image_atomic_int64` (`shaderImageInt64Atomics`) is
+  enabled for FSR 4 frame generation. `runtime/src/gfx/vk_renderer.cpp` skips the queue mutex around the FFX proxy
+  present (the callbacks take it) and resets FFX before waiting for idle in `destroy_all`.
+- **Platform split** (`runtime/src/gfx/extras/framegen_linux.cpp`, `runtime/platform/linux/gfx_stubs_linux.cpp`,
+  `runtime/cmake/gfx.cmake`): Linux gets a real `framegen.h` implementation (FSR 3/4 via `framegen_ffx.cpp`; DLSS
+  reports unavailable); Windows keeps `framegen.cpp`, excludes `framegen_linux.cpp`; `framegen.cpp` also understands
+  mode 5 (`fsr4`), copies camera data, clears the camera and resets/shuts down FFX. `framegen.h` gains camera inputs
+  and `framegen_swapchain_owned()`.
+- **Camera for frame generation** (`runtime/src/gfx/extras/temporal.cpp`, `.h`, `temporal_camera.h`,
+  `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/api_dlss_replay.cpp`, `runtime/tests/test_temporal_camera.cpp`):
+  `temporal_note_gbuffer` also runs when frame generation is requested; `temporal_current_camera` /
+  `temporal_clear_camera` expose the frame's G-buffer camera to frame generation. `parse_temporal_camera` (header
+  `temporal_camera.h`, unit-tested) understands XC3's row-major G-buffer camera block (3x4 view at floats 0..11, 4x4
+  projection at 12..27) as well as the older column-major layout, and `temporal_jitter_block` jitters the correct
+  matrix for both.
+- **Settings and UI** (`runtime/src/gfx/play/play_ui.cpp`, `runtime/src/gfx/overlay.cpp`, `config/keys.tsv`,
+  `runtime/docs/CONFIG.md`): F1 and the launcher list FSR 3 and FSR 4 frame generation (`fsr3`, `fsr4`), with FSR 4
+  named in the overlay; the launcher prepares the files through the setup engine's `fsr` job. CONFIG.md regenerated.

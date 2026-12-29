@@ -3,7 +3,7 @@
 // amd_fidelityfx_loader_vk.dll + amd_fidelityfx_upscaler_vk.dll (MIT, signed), or the v1.1.4 amd_fidelityfx_vk.dll; [upscale] fsr_dll names
 // one explicitly, otherwise upscalers\fsr3\ (where the launcher's download puts them) or the executable's folder is searched. One upscaler DLL
 // holds both: [dlss] upscaler = fsr3 asks it for 3.1, fsr4 for 4.x, which it offers on the Radeon cards AMD supports only; elsewhere fsr4 runs as 3.1.
-// On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v1.1.4 sources (MIT, cmake/ffx_sdk.cmake), because AMD publishes only
+// On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v2.4.0 sources (MIT, cmake/ffx_framegen.cmake), because AMD publishes only
 // Windows Vulkan DLLs; FSR 4.1.2 uses a Linux amd_fidelityfx_upscaler_vk.so built from AMD's SDK v2.4.0 DLL (third_party/fsr4up-vk,
 // tools/setup/xc3_setup.py fsr), looked up in the same places with the .so extension. If it is missing or the card cannot run it, FSR 3.1 runs.
 #include <windows.h>
@@ -376,7 +376,7 @@ public:
             destroy_ = &ffxDestroyContext;
             query_ = &ffxQuery;
             dispatch_ = &ffxDispatch;
-            NXLOG_I(kTag, "FidelityFX API built in (FidelityFX SDK v1.1.4 sources, Vulkan backend)");
+            NXLOG_I(kTag, "FidelityFX API built in (FidelityFX SDK v2.4.0 sources, Vulkan backend)");
             return true;
 #else
             NXLOG_W(kTag, "the linked FidelityFX SDK is not part of this build");
@@ -438,6 +438,10 @@ public:
         // fsr_follow_size does the same here. Always enable per-size isolation for FSR 4.x to protect amdvlk.
         // A card the DLL offers no FSR 4 for runs 3.1 instead, which takes every size in one context.
         const std::string want_v = effective_want_version();
+        if (f.motion_vectors_jittered != mv_jittered_) {
+            mv_jittered_ = f.motion_vectors_jittered;
+            reset_contexts();
+        }
         bool follow_size = nxrt::config_get_bool("upscale", "fsr_follow_size", false) || (!want_v.empty() && want_v[0] == '4' && offered('4')) ||
                            version_.rfind("FSR 4", 0) == 0;
         if (follow_size != follow_size_active_ || f.depth_inverted != depth_inverted_) {   // a context is made for one direction of the depth
@@ -474,9 +478,9 @@ public:
         ffxDispatchDescUpscale d = {};
         d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE;
         d.commandList = reinterpret_cast<void*>(cb);
-        d.color = resource(f.color, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
-        d.depth = resource(f.depth, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
-        d.motionVectors = resource(f.motion, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
+        d.color = resource(f.color, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
+        d.depth = resource(f.depth, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
+        d.motionVectors = resource(f.motion, FFX_API_RESOURCE_STATE_COMPUTE_READ, FFX_API_RESOURCE_USAGE_READ_ONLY);
         d.output = resource(f.output, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, FFX_API_RESOURCE_USAGE_UAV);
         d.jitterOffset = {f.jitter_px[0], f.jitter_px[1]};
         d.motionVectorScale = {f.mv_scale[0], f.mv_scale[1]};
@@ -626,6 +630,7 @@ private:
         if (fl.hdr) create_flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
         if (fl.auto_exposure) create_flags |= FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
         if (fl.non_linear) create_flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
+        if (mv_jittered_) create_flags |= FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION;
         cd.flags = create_flags;
         NXLOG_I(kTag, "create flags: hdr %d, auto exposure %d, non linear %d (0x%x)", fl.hdr ? 1 : 0, fl.auto_exposure ? 1 : 0,
                 fl.non_linear ? 1 : 0, static_cast<unsigned>(create_flags));
@@ -756,6 +761,7 @@ private:
     uint32_t seen_gen_ = 0;
     bool follow_size_active_ = false;
     bool depth_inverted_ = true;   // what the contexts were made for
+    bool mv_jittered_ = false;     // the vectors include the jitter difference: cancel it in FSR
 
     ffxContext ctx_ = nullptr;
     VkExtent2D max_render_ = {}, max_out_ = {};
