@@ -32,6 +32,8 @@ namespace nxrt::extras { class LowLatency; }
 
 namespace nxrt::gfx {
 
+const char* vk_result_text(VkResult r);
+
 // Diagnostics for the FidelityFX barrier watchdog (HANDOVER 95): what an image handle is, even after it was destroyed.
 // Enabled by [upscale] barrier_check >= 3; the registry itself is always kept (it is a few dozen entries).
 bool image_trace_enabled();

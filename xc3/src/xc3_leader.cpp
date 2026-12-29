@@ -112,7 +112,7 @@ void trace(Ctx* c) {
     mask &= ~added;
 }
 
-void fill(Ctx* c, uint64_t& hero_actor) {
+void fill(Ctx* c, uint64_t& hero_actor, bool tick) {
     const bool on = switched_on();
     const uint64_t control = c->x[0];
     const uint64_t world = gcall(c, at(kWorldOf), control);
@@ -179,15 +179,42 @@ void fill(Ctx* c, uint64_t& hero_actor) {
     }
     if (!(rd<uint8_t>(at(own.made)) & 1)) gcall(c, at(kNext), control, 1, 0);
     std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(at(own.at))), list, sizeof list);
+
+    // The form may have been busy at battle end. Use the field leader event
+    // only after the pilot is back and both controllers agree on the leader.
+    if (!tick || !on || !battle || &own != &kGame) return;
+    const auto [pilot, target] = xc3_field_return(battle);
+    if (!target || static_cast<uint32_t>(gcall(c, at(kIdAt), party, leader)) != pilot) return;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (static_cast<uint32_t>(gcall(c, at(kIdAt), party, i)) != target) continue;
+        const auto n = number_of(i);
+        if (!n || own.main(n)) break;
+        // Keep the unlock and field checks from 0x7100e56960 and 0x7100e57a00.
+        // Event bit 0 and control + 0x148 describe the ZL panel, not eligibility.
+        const auto events = gcall(c, at(0x7100e61500ull), control);
+        const auto state = events ? gcall(c, at(0x7100e28110ull), events) : 0;
+        if (!state || !(gcall(c, at(0x71003651f0ull), world, 0x2a) & 1) ||
+            (gcall(c, at(0x7100660e30ull), world) & 1) ||
+            !(gcall(c, at(0x7100e57140ull), control) & 1) || !(gcall(c, at(0x7100e6f5e0ull), world) & 1) ||
+            (gcall(c, at(0x7100e1eb80ull), state, 2) & 1)) return;
+        gcall(c, at(0x7100e6f810ull), world, target);
+        break;
+    }
+    xc3_cancel_visit();
 }
 
-void refresh(Ctx* c) {
+void refresh(Ctx* c, bool tick) {
     uint64_t hero = 0;
-    fill(c, hero);
+    fill(c, hero, tick);
     g_hero.store(hero, std::memory_order_relaxed);
 }
-void update(Ctx* c) { refresh(c); g_update(c); }
-void button(Ctx* c) { refresh(c); g_button(c); }
+void update(Ctx* c) { refresh(c, true); g_update(c); }
+void button(Ctx* c) {
+    const auto action = rd<uint32_t>(c->x[1] + 8);
+    if (action == 14 || action == 15) xc3_cancel_visit();
+    refresh(c, false);
+    g_button(c);
+}
 
 void wrap(uint64_t guest, nxrt::GuestFn& orig, nxrt::GuestFn with) {
     orig = nxrt::fn_lookup(at(guest));

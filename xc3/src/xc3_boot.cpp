@@ -1829,7 +1829,7 @@ int main(int argc, char **argv) {
     xc3_leader_install(main_base);  // [xc3] hero_leader: ZL with L or R also switches to the hero in the party (xc3_leader.cpp)
     xc3_theater_install(main_base); // [xc3] theater_outfits: an Event Theater outfit choice numbered as before the last outfit update (xc3_theater.cpp)
     xc3_film_install(main_base);    // [media] film_pace: when the game has taken a film's picture (xc3_film.cpp)
-    xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: the Arts of a Chain Attack at 2x or 4x while X is held, or always as fast as it goes (xc3_chain_speed.cpp)
+    xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: Chain Attack and Heroes' Vault Arts (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
     xc3_nav_line_install(main_base); // [xc3] steady_nav_line: the line to an objective is not blended with other points (xc3_nav_line.cpp)

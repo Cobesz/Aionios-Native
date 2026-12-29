@@ -38,14 +38,20 @@ public:
     }
 
     void set_up(const VkPhysicalDeviceMemoryProperties& props, bool first) {
+        // FSR creates ordinary images and buffers. They cannot bind protected memory.
+        // The device also lacks deviceCoherentMemory (VUID-vkAllocateMemory-deviceCoherentMemory-02790).
+        uint32_t protected_types = 0, coherent_types = 0;
+        for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+            const auto flags = props.memoryTypes[i].propertyFlags;
+            if (flags & VK_MEMORY_PROPERTY_PROTECTED_BIT) protected_types |= 1u << i;
+            if (flags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) coherent_types |= 1u << i;
+        }
+        NXLOG_I("fsr3", "upscaler memory exclusions: protected=0x%x AMD device-coherent=0x%x", protected_types, coherent_types);
         std::lock_guard<std::mutex> lk(mu_);
         first_ = first;
         props_ = props;
         reported_filter_ = false;
-        // The device is created without deviceCoherentMemory (VUID-vkAllocateMemory-deviceCoherentMemory-02790).
-        excluded_ = 0;
-        for (uint32_t i = 0; i < props.memoryTypeCount; ++i)
-            if (props.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD) excluded_ |= 1u << i;
+        excluded_ = protected_types | coherent_types;
     }
 
     // The function to give the DLL for `name` instead of the driver's `real`, or null when it is none of ours.
@@ -100,7 +106,7 @@ private:
         // Never manufacture a compatible type. The allocation guard handles an unusable choice.
         if (!allowed || allowed == out.memoryTypeBits) return;
         if (!reported_filter_.exchange(true))
-            NXLOG_I("fsr3", "filtered AMD device-coherent memory types: 0x%x -> 0x%x", out.memoryTypeBits, allowed);
+            NXLOG_I("fsr3", "filtered upscaler memory types: 0x%x -> 0x%x", out.memoryTypeBits, allowed);
         out.memoryTypeBits = allowed;
     }
     template<class Arg, class Out>
@@ -162,8 +168,9 @@ inline VKAPI_ATTR VkResult VKAPI_CALL FfxMemory::upscale_allocate(VkDevice dev, 
     if (r != VK_SUCCESS) {
         *out = VK_NULL_HANDLE;
         m.failures_.fetch_add(1, std::memory_order_relaxed);
-        NXLOG_E("fsr3", "%s: %llu bytes, memory type %u, result %d", unsupported ? "unsupported memory type" : "vkAllocateMemory failed",
-                static_cast<unsigned long long>(ai->allocationSize), type, static_cast<int>(r));
+        const auto flags = type < m.props_.memoryTypeCount ? m.props_.memoryTypes[type].propertyFlags : 0u;
+        NXLOG_E("fsr3", "%s: %llu bytes, memory type %u, flags 0x%x, result %d", unsupported ? "unsupported memory type" : "vkAllocateMemory failed",
+                static_cast<unsigned long long>(ai->allocationSize), type, flags, static_cast<int>(r));
     }
     return r;
 }
