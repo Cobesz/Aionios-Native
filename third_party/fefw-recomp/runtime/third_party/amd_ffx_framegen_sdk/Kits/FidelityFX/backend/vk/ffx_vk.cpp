@@ -25,6 +25,7 @@
 #include "../../api/internal/ffx_assert.h"
 #include "../../api/internal/ffx_blob_decompress.h"
 #include "ffx_vk.h"
+#include "ffx_memory_policy.h"
 
 #include <vector>
 
@@ -201,7 +202,7 @@ typedef struct BackendContext_VK {
     VkPipelineStageFlags    srcStageMask = 0;
     VkPipelineStageFlags    dstStageMask = 0;
 
-    typedef struct alignas(32) EffectContext {
+    typedef struct EffectContext {
 
         // Effect identifier -- used for various resource callbacks to application
         FfxEffect           effectId;
@@ -389,26 +390,8 @@ uint32_t findMemoryTypeIndex(VkPhysicalDevice physicalDevice, VkMemoryRequiremen
 
     VkPhysicalDeviceMemoryProperties memProperties;
     vkGetPhysicalDeviceMemoryProperties(physicalDevice, &memProperties);
-
-    uint32_t bestCandidate = UINT32_MAX;
-
-    for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-        if ((memRequirements.memoryTypeBits & (1 << i)) && (memProperties.memoryTypes[i].propertyFlags & requestedProperties)) {
-
-            // if just device-local memory is requested, make sure this is the invisible heap to prevent over-subscribing the local heap
-            if (requestedProperties == VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT && (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT))
-                continue;
-
-            bestCandidate = i;
-            outProperties = memProperties.memoryTypes[i].propertyFlags;
-
-            // if host-visible memory is requested, check for host coherency as well and if available, return immediately
-            if ((requestedProperties & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && (memProperties.memoryTypes[i].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT))
-                return bestCandidate;
-        }
-    }
-
-    return bestCandidate;
+    return nxrt::ffx::select_memory_type(memProperties.memoryTypes, memProperties.memoryTypeCount,
+                                         memRequirements.memoryTypeBits, requestedProperties, outProperties);
 }
 
 VkBufferUsageFlags ffxGetVKBufferUsageFlagsFromResourceUsage(FfxApiResourceUsage flags)
@@ -2185,6 +2168,33 @@ FfxErrorCode GetDeviceCapabilitiesVK(FfxInterface* backendInterface, FfxDeviceCa
             vkGetPhysicalDeviceFeatures2(context->physicalDevice, &physicalDeviceFeatures2);
 
             deviceCapabilities->shaderStorageBufferArrayNonUniformIndexing = (bool)descriptorIndexingFeatures.shaderStorageBufferArrayNonUniformIndexing;
+        }
+    }
+
+    // Vulkan 1.3 core features may not be listed as extensions by the driver; read them from the core structures.
+    {
+        VkPhysicalDeviceVulkan13Properties p13 = {};
+        p13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_PROPERTIES;
+        VkPhysicalDeviceProperties2 pp = {};
+        pp.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2;
+        pp.pNext = &p13;
+        vkGetPhysicalDeviceProperties2(context->physicalDevice, &pp);
+        if (pp.properties.apiVersion >= VK_API_VERSION_1_3) {
+            VkPhysicalDeviceVulkan12Features f12 = {};
+            f12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+            VkPhysicalDeviceVulkan13Features f13 = {};
+            f13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
+            f13.pNext = &f12;
+            VkPhysicalDeviceFeatures2 ff = {};
+            ff.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            ff.pNext = &f13;
+            vkGetPhysicalDeviceFeatures2(context->physicalDevice, &ff);
+            if (f13.subgroupSizeControl) {
+                deviceCapabilities->waveLaneCountMin = p13.minSubgroupSize;
+                deviceCapabilities->waveLaneCountMax = p13.maxSubgroupSize;
+            }
+            deviceCapabilities->fp16Supported = deviceCapabilities->fp16Supported || f12.shaderFloat16;
+            deviceCapabilities->extendedSynchronizationSupported = deviceCapabilities->extendedSynchronizationSupported || f13.synchronization2;
         }
     }
 
