@@ -52,6 +52,7 @@
 #include "nxrt/platform.h"
 #include "nxrt/play.h"
 #include "xc3_combat_buttons.h"
+#include "xc3_confirm_a.h"
 #include "xc3_quit_menu.h"
 #include "xc3_prompts.h"
 #include "xc3_title.h"
@@ -909,7 +910,11 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
             if (raw.axes[2] * raw.axes[2] > prx * prx) prx = raw.axes[2];
             { const int v = -raw.axes[3]; if (v * v > pry * pry) pry = v; }
         }
-        const bool want_swap_ab = pcfg.label_abxy;
+        const int kind_now = last_present ? last_active_kind : fallback_kind;
+        // The confirm-A option is for non-Nintendo controllers; a Switch pad keeps its own layout.
+        const bool non_switch_pad = kind_now != static_cast<int>(nxrt::input::PadKind::Switch);
+        const bool want_swap_ab = xc3::confirm_a::swap_ab(pcfg.label_abxy, pcfg.confirm_a, xc3::confirm_a::active_context(),
+                                                             non_switch_pad);
         if (any_south) {
             if (!prev_south) south_swap_latch = want_swap_ab;
             pb |= btn(south_swap_latch ? kBtnA : kBtnB);
@@ -921,7 +926,7 @@ void LiveInput::live(nxrt::hid::InputSnapshot &out) {
         prev_south = any_south;
         prev_east = any_east;
         if (!last_present) last_active_kind = -1;
-        xc3::prompts::detail::active_kind.store(last_present ? last_active_kind : fallback_kind, std::memory_order_relaxed);
+        xc3::prompts::detail::active_kind.store(kind_now, std::memory_order_relaxed);
         // What the pad reports, before anything is applied: the F1 calibration shows it and stores the rest position.
         nxrt::play::publish_raw_left_stick(static_cast<float>(px) / 32767.0f, static_cast<float>(py) / 32767.0f);
         // A worn stick rests off zero, and a radial dead zone cannot fix that: it removes the small signal but the axis
@@ -1223,6 +1228,11 @@ static bool run_shader_prepare(bool interactive, bool force, const std::string& 
         NXLOG_W("xc2", "shader prepare failed: %s", res.error.c_str());
         if (!interactive) std::fprintf(stderr, "shader prepare failed: %s\n", res.error.c_str());
         return false;
+    }
+    if (res.skipped) {
+        NXLOG_I("xc2", "shader prepare: skipped (%s)", res.reason.c_str());
+        if (!interactive) std::fprintf(stderr, "shader prepare: skipped (%s)\n", res.reason.c_str());
+        return true;
     }
     if (res.already_ready) {
         NXLOG_I("xc2", "shader prepare: cache already up to date (%llu programs)",

@@ -114,7 +114,8 @@ void signatures() {
     std::set<std::array<uint8_t, 16>> seen;
     for (const Picture& s : kPictures)
         for (const Choice& c : {choice(kStyleXbox, false), choice(kStyleXbox, true), choice(kStylePlayStation, false), choice(kStylePlayStation, true),
-                                choice(kStyleXbox, true, true), choice(kStylePlayStation, true, true), choice(kStyleSwitch, true, true)}) {
+                                choice(kStyleXbox, true, true), choice(kStylePlayStation, true, true), choice(kStyleSwitch, true, true),
+                                choice(kStyleXbox, false, false, true), choice(kStylePlayStation, false, false, true), choice(kStyleSwitch, false, false, true)}) {
             std::array<uint8_t, 16> b{};
             sign(s, c, b.data());
             for (uint32_t i = 0; i < 16; ++i) assert(alpha(b.data(), i % 4, i / 4) == 0);
@@ -132,6 +133,19 @@ void which_label() {
         const auto x = labels(kStyleXbox, by_label);
         assert(x[kL] == L::LB && x[kR] == L::RB && x[kZL] == L::LT && x[kZR] == L::RT && x[kMinus] == L::View && x[kPlus] == L::Menu);
     }
+}
+
+// [pad] confirm_a: menus swap A and B only, while X and Y stay by position.
+void confirm_a_labels() {
+    using L = art::Label;
+    const auto x = labels(kStyleXbox, false, true);
+    assert(x[kA] == L::A && x[kB] == L::B && x[kX] == L::Y && x[kY] == L::X);
+    const auto ps = labels(kStylePlayStation, false, true);
+    assert(ps[kA] == L::Cross && ps[kB] == L::Circle && ps[kX] == L::Triangle && ps[kY] == L::Square);
+    const auto sw = labels(kStyleSwitch, false, true);
+    assert(sw[kA] == L::B && sw[kB] == L::A && sw[kX] == L::X && sw[kY] == L::Y);
+    const auto by_label = labels(kStyleXbox, true, false);
+    assert(by_label[kA] == L::A && by_label[kB] == L::B && by_label[kX] == L::X && by_label[kY] == L::Y);
 }
 
 void sheets() {
@@ -365,6 +379,7 @@ void live() {
 int main() {
     styles();
     which_label();
+    confirm_a_labels();
     signatures();
     sheets();
     singles();

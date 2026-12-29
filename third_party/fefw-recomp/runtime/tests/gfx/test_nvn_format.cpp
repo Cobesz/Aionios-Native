@@ -377,3 +377,75 @@ NXTEST(vertex_format_cases) {
     CHECK_EQ(vertex_format(NVN_FORMAT_NONE), VK_FORMAT_UNDEFINED);
     CHECK_EQ(vertex_format(9999), VK_FORMAT_UNDEFINED);
 }
+
+NXTEST(vertex_format_fix_splits_three_component_formats_exact_width) {
+    // Supported original: one fetch as-is, no shader patch.
+    const auto all_supported = [](VkFormat) { return true; };
+    const VertexFormatFix supported = vertex_format_fix(VK_FORMAT_R16G16B16_SFLOAT, all_supported);
+    CHECK(supported.ok);
+    CHECK_EQ(supported.source, VK_FORMAT_R16G16B16_SFLOAT);
+    CHECK_EQ(supported.part_count, 1u);
+    CHECK_EQ(supported.parts[0].format, VK_FORMAT_R16G16B16_SFLOAT);
+    CHECK_EQ(supported.parts[0].offset, 0u);
+    CHECK(!supported.pad_alpha);
+
+    // AMD hardware has no VERTEX_BUFFER_BIT for 3-component 8/16-bit vertex formats; amdvlk64.dll crashes on one (#80).
+    // Fetch them as exact-width 2 + 1 components instead of an 8/4/16-byte 4-component widened fetch.
+    struct Case { VkFormat in, low, high; uint8_t high_offset; bool swap_rb; };
+    const Case cases[] = {
+        {VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16_SFLOAT, 4, false},
+        {VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16_UNORM, 4, false},
+        {VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16_SNORM, 4, false},
+        {VK_FORMAT_R16G16B16_USCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16_USCALED, 4, false},
+        {VK_FORMAT_R16G16B16_SSCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16_SSCALED, 4, false},
+        {VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16_UINT, 4, false},
+        {VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R16G16_SINT, VK_FORMAT_R16_SINT, 4, false},
+        {VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8_UNORM, 2, false},
+        {VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8_SNORM, 2, false},
+        {VK_FORMAT_R8G8B8_USCALED, VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8_USCALED, 2, false},
+        {VK_FORMAT_R8G8B8_SSCALED, VK_FORMAT_R8G8_SSCALED, VK_FORMAT_R8_SSCALED, 2, false},
+        {VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8_UINT, 2, false},
+        {VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8_SINT, 2, false},
+        {VK_FORMAT_R8G8B8_SRGB, VK_FORMAT_R8G8_SRGB, VK_FORMAT_R8_SRGB, 2, false},
+        {VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32_UINT, 8, false},
+        {VK_FORMAT_R32G32B32_SINT, VK_FORMAT_R32G32_SINT, VK_FORMAT_R32_SINT, 8, false},
+        {VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32_SFLOAT, 8, false},
+        {VK_FORMAT_B8G8R8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8_UNORM, 2, true},
+        {VK_FORMAT_B8G8R8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8_SINT, 2, true},
+        {VK_FORMAT_B8G8R8_SRGB, VK_FORMAT_R8G8_SRGB, VK_FORMAT_R8_SRGB, 2, true},
+    };
+    static VkFormat denied;
+    const auto deny_source = [](VkFormat f) { return f != denied; };
+    for (const Case& c : cases) {
+        denied = c.in;
+        const VertexFormatFix fix = vertex_format_fix(c.in, deny_source);
+        CHECK_MSG(fix.ok, std::to_string(static_cast<int>(c.in)));
+        CHECK_MSG(fix.part_count == 2, std::to_string(static_cast<int>(c.in)));
+        CHECK_MSG(fix.parts[0].format == c.low, std::to_string(static_cast<int>(c.in)));
+        CHECK_MSG(fix.parts[1].format == c.high, std::to_string(static_cast<int>(c.in)));
+        CHECK_EQ(fix.parts[0].offset, 0u);
+        CHECK_EQ(fix.parts[1].offset, c.high_offset);
+        CHECK(fix.pad_alpha);
+        CHECK_EQ(fix.swap_rb, c.swap_rb);
+    }
+    // Both replacement parts must themselves have VERTEX_BUFFER_BIT.
+    const auto low_unsupported = [](VkFormat f) {
+        return f != VK_FORMAT_R16G16B16_SFLOAT && f != VK_FORMAT_R16G16_SFLOAT;
+    };
+    const VertexFormatFix no_low = vertex_format_fix(VK_FORMAT_R16G16B16_SFLOAT, low_unsupported);
+    CHECK(!no_low.ok);
+    const auto high_unsupported = [](VkFormat f) {
+        return f != VK_FORMAT_R16G16B16_SFLOAT && f != VK_FORMAT_R16_SFLOAT;
+    };
+    const VertexFormatFix no_high = vertex_format_fix(VK_FORMAT_R16G16B16_SFLOAT, high_unsupported);
+    CHECK(!no_high.ok);
+    // 1/2/4-component formats that are unsupported have no exact-width plan: report it instead of guessing.
+    const auto none_supported = [](VkFormat) { return false; };
+    const VertexFormatFix nofix = vertex_format_fix(VK_FORMAT_R16G16_SFLOAT, none_supported);
+    CHECK(!nofix.ok);
+    CHECK(!nofix.pad_alpha);
+    CHECK_EQ(nofix.source, VK_FORMAT_R16G16_SFLOAT);
+    CHECK(!vertex_format_fix(VK_FORMAT_UNDEFINED, none_supported).ok);
+    CHECK_EQ(std::string(nvn_name_for_vk(VK_FORMAT_R16G16B16_SFLOAT)), std::string("RGB16F"));
+    CHECK_EQ(std::string(nvn_name_for_vk(VK_FORMAT_R16G16B16A16_SFLOAT)), std::string("RGBA16F"));
+}

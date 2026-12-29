@@ -28,7 +28,35 @@ namespace {
 
 const std::string kSpvDirStr = nxtest::project_path("work/shader_cache/spirv");
 const char* kSpvDir = kSpvDirStr.c_str();
-const char* kSpirvVal = "C:\\VulkanSDK\\1.4.363.0\\Bin\\spirv-val.exe";
+std::string find_spirv_val() {
+    std::error_code ec;
+    const char* win = "C:\\VulkanSDK\\1.4.363.0\\Bin\\spirv-val.exe";
+    if (fs::exists(win, ec)) return win;
+    if (const char* path = std::getenv("PATH")) {
+        const std::string dirs(path);
+#ifdef _WIN32
+        const char sep = ';';
+        const char* exe = "spirv-val.exe";
+#else
+        const char sep = ':';
+        const char* exe = "spirv-val";
+#endif
+        size_t pos = 0;
+        while (pos <= dirs.size()) {
+            size_t end = dirs.find(sep, pos);
+            if (end == std::string::npos) end = dirs.size();
+            if (end > pos) {
+                const fs::path cand = fs::path(dirs.substr(pos, end - pos)) / exe;
+                if (fs::exists(cand, ec)) return cand.string();
+            }
+            if (end == dirs.size()) break;
+            pos = end + 1;
+        }
+    }
+    return "spirv-val";
+}
+const std::string kSpirvValStr = find_spirv_val();
+const char* kSpirvVal = kSpirvValStr.c_str();
 const char* kVertexHash = "a656883b0cdb8ebc";      // position only, no varyings
 const char* kConstFragHash = "062cfa5657f5388d";   // constant colour fragment shader, no Location 1 output
 
@@ -41,7 +69,7 @@ const char* absent_input() {
     std::error_code ec;
     if (!fs::exists(fs::path(kSpvDir) / (std::string(kVertexHash) + ".spv"), ec))
         return "shader cache absent (a656883b0cdb8ebc.spv not under work/shader_cache/spirv)";
-    if (!fs::exists(kSpirvVal, ec)) return "spirv-val not found at C:\\VulkanSDK\\1.4.363.0\\Bin";
+    if (!fs::exists(kSpirvVal, ec)) return "spirv-val not found";
     return nullptr;
 }
 
@@ -540,7 +568,7 @@ NXTEST(split_attributes_cover_their_own_bytes) {
     key.attr[1] = {static_cast<uint8_t>(1 | gpu::kAttrSplit), 2, 12, VK_FORMAT_R32G32_SFLOAT};
     key.attr[2] = {2, 2, 20, VK_FORMAT_R8G8B8A8_UNORM};
     gpu::VertexInputDesc d;
-    gpu::key_vertex_input(key, d);
+    REQUIRE(gpu::key_vertex_input(key, d));
     REQUIRE(d.nva == 4 && d.nvb == 1);
     CHECK(d.va[0].location == 0 && d.va[0].offset == 0 && d.va[0].format == VK_FORMAT_R16G16B16A16_UINT);
     CHECK(d.va[1].location == gpu::kSplitLocation && d.va[1].offset == 8 && d.va[1].format == VK_FORMAT_R16G16_UINT);
@@ -692,6 +720,161 @@ NXTEST(uint_samplers_rewrites_float_sampler_to_uint_with_bitcast) {
         std::string log;
         CHECK_MSG(run_spirv_val(out, "uint_sampler_test", log) == 0, log);
     }
+}
+
+// #80: a 3-component vertex format with no VERTEX_BUFFER_BIT on this GPU is fetched as two exact-width inputs (low 2 components
+// and component 2); the shader combines them and sets component 3 to 1.0 (console default (0,0,0,1)). Hand-written module: one
+// vec4 float input at Location 0, writes Position.
+NXTEST(split_three_component_attribute_combines_and_sets_alpha_one) {
+    const std::vector<uint32_t> in = {
+        0x07230203u, 0x00010300u, 0u, 20u, 0u,
+        (2u << 16) | 17, 1u,                                                      // OpCapability Shader
+        (3u << 16) | 14, 0u, 1u,                                                  // OpMemoryModel Logical GLSL450
+        (7u << 16) | 15, 0u, 1u, 0x6e69616du, 0u, 2u, 3u,                         // OpEntryPoint Vertex %1 "main" %2 %3
+        (4u << 16) | 71, 2u, 30u, 0u,                                             // %2 Location 0
+        (4u << 16) | 71, 3u, 11u, 0u,                                             // %3 BuiltIn Position
+        (2u << 16) | 19, 4u, (3u << 16) | 33, 5u, 4u,                             // void, void()
+        (3u << 16) | 22, 6u, 32u, (4u << 16) | 23, 7u, 6u, 4u,                    // float, vec4
+        (4u << 16) | 32, 8u, 1u, 7u, (4u << 16) | 32, 9u, 3u, 7u,                 // Input / Output pointers
+        (4u << 16) | 59, 8u, 2u, 1u, (4u << 16) | 59, 9u, 3u, 3u,                 // the two variables
+        (5u << 16) | 54, 4u, 1u, 0u, 5u, (2u << 16) | 248, 10u,                   // the function
+        (4u << 16) | 61, 7u, 11u, 2u, (3u << 16) | 62, 3u, 11u, (1u << 16) | 253, (1u << 16) | 56};
+    const auto parse = [](const std::vector<uint32_t>& words, bool& high_loc, int& extracts, int& constructs, bool& one) {
+        high_loc = false; extracts = 0; constructs = 0; one = false;
+        for (size_t i = 5; i < words.size();) {
+            const uint32_t len = words[i] >> 16, op = words[i] & 0xffff;
+            if (!len) break;
+            if (op == 71u && i + 3 < words.size() && words[i + 3] == gpu::kSplitLocation) high_loc = true;   // OpDecorate Location 16
+            if (op == 81u) ++extracts;                                                                         // OpCompositeExtract
+            if (op == 80u && len == 7u) ++constructs;                                                          // OpCompositeConstruct vec4
+            if (op == 43u && len == 4u && words[i + 3] == 0x3f800000u) one = true;                              // OpConstant float 1.0
+            i += len;
+        }
+    };
+    gpu::SpvIntSlot sl;
+    sl.location = 0;
+    sl.is_float = true;
+    sl.pad_alpha = true;
+    sl.split3 = true;
+    std::vector<uint32_t> out;
+    REQUIRE(gpu::spirv_int_attributes(in, {sl}, out));
+    ShaderReflection r;
+    std::string err;
+    REQUIRE(reflect(out, r, err));
+    const ShaderIo* io = find_io(r.inputs, 0);
+    REQUIRE(io != nullptr);
+    CHECK(io->type == ScalarType::Float);
+    bool high_loc = false, one = false;
+    int extracts = 0, constructs = 0;
+    parse(out, high_loc, extracts, constructs, one);
+    CHECK(high_loc);
+    CHECK(extracts >= 3);
+    CHECK(constructs >= 1);
+    CHECK(one);
+    std::error_code ec;
+    if (fs::exists(kSpirvVal, ec)) {
+        std::string log;
+        CHECK_MSG(run_spirv_val(out, "split_attr_test", log) == 0, log);
+    }
+
+    // BGR8 split: low = (B,G), high = R; the combined shader input differs from the RGB ordering and stays valid SPIR-V.
+    gpu::SpvIntSlot bgr = sl;
+    bgr.swap_rb = true;
+    std::vector<uint32_t> swapped;
+    REQUIRE(gpu::spirv_int_attributes(in, {bgr}, swapped));
+    bool swapped_high = false, swapped_one = false;
+    int swapped_extracts = 0, swapped_constructs = 0;
+    parse(swapped, swapped_high, swapped_extracts, swapped_constructs, swapped_one);
+    CHECK(swapped_high);
+    CHECK(swapped_extracts >= 3);
+    CHECK(swapped_constructs >= 1);
+    CHECK(swapped_one);
+    CHECK(swapped != out);
+    if (fs::exists(kSpirvVal, ec)) {
+        std::string log;
+        CHECK_MSG(run_spirv_val(swapped, "split_attr_bgr_test", log) == 0, log);
+    }
+}
+
+// #80: key_vertex_input feeds two exact-width attributes (2 + 1 components) when the device callback says the console
+// format lacks VERTEX_BUFFER_BIT; no attribute reads past the original 6 bytes.
+NXTEST(key_vertex_input_splits_unsupported_three_component_format_exact_width) {
+    gpu::GraphicsKey key;
+    key.attr_count = 2;
+    key.attr[0] = {0, 0, 0, VK_FORMAT_R16G16B16_SFLOAT};
+    key.attr[1] = {1, 0, 8, VK_FORMAT_R32G32_SFLOAT};
+    gpu::VertexInputDesc d;
+    REQUIRE(gpu::key_vertex_input(key, d, [](VkFormat f) { return f != VK_FORMAT_R16G16B16_SFLOAT; }));
+    REQUIRE(d.nva == 3 && d.nvb == 1);
+    CHECK(d.va[0].location == 0 && d.va[0].format == VK_FORMAT_R16G16_SFLOAT);
+    CHECK(d.va[0].offset == 0);
+    CHECK(d.va[1].location == gpu::kSplitLocation && d.va[1].format == VK_FORMAT_R16_SFLOAT);
+    CHECK(d.va[1].offset == 4);                       // 4 + 2 = 6 bytes: exactly RGB16F, no over-read of a packed vertex
+    CHECK(d.va[2].location == 1 && d.va[2].format == VK_FORMAT_R32G32_SFLOAT);
+    CHECK(d.va[2].offset == 8);
+
+    gpu::VertexInputDesc supported;
+    REQUIRE(gpu::key_vertex_input(key, supported));
+    REQUIRE(supported.nva == 2);
+    CHECK(supported.va[0].format == VK_FORMAT_R16G16B16_SFLOAT);
+    CHECK(supported.va[1].format == VK_FORMAT_R32G32_SFLOAT);
+
+    // Unsupported replacement or no replacement: validation fails closed before pipeline creation.
+    gpu::VertexInputDesc rejected;
+    CHECK(!gpu::key_vertex_input(key, rejected, [](VkFormat f) {
+        return f != VK_FORMAT_R16G16B16_SFLOAT && f != VK_FORMAT_R16G16_SFLOAT;
+    }));
+    gpu::GraphicsKey unknown;
+    unknown.attr_count = 1;
+    unknown.attr[0] = {0, 0, 0, VK_FORMAT_R16G16_SFLOAT};
+    CHECK(!gpu::key_vertex_input(unknown, rejected, [](VkFormat) { return false; }));
+}
+
+// #80: the vertex shader input of an exact-width split gets a shader patch slot (float input stays float, integer input stays
+// integer; BGR8 records the component reorder).
+NXTEST(key_int_slots_marks_split_three_component_attributes) {
+    nxrt::nvn::be::ShaderInfo vs;
+    vs.refl.inputs.push_back({0, 0, ScalarType::Float, 3, 1});
+    vs.refl.inputs.push_back({1, 0, ScalarType::Float, 3, 1});
+    vs.refl.inputs.push_back({2, 0, ScalarType::Float, 1, 1});
+    vs.refl.inputs.push_back({3, 0, ScalarType::Float, 3, 1});
+    gpu::GraphicsKey key;
+    key.stage[0] = &vs;
+    key.attr_count = 4;
+    key.attr[0] = {0, 0, 0, VK_FORMAT_R16G16B16_SFLOAT};
+    key.attr[1] = {1, 0, 8, VK_FORMAT_R8G8B8_UINT};
+    key.attr[2] = {2, 0, 12, VK_FORMAT_R32_SFLOAT};
+    key.attr[3] = {3, 0, 16, VK_FORMAT_B8G8R8_UNORM};
+    const auto unsupported = [](VkFormat f) {
+        return f != VK_FORMAT_R16G16B16_SFLOAT && f != VK_FORMAT_R8G8B8_UINT && f != VK_FORMAT_B8G8R8_UNORM;
+    };
+    const std::vector<gpu::SpvIntSlot> slots = gpu::key_int_slots(key, unsupported);
+    REQUIRE(slots.size() == 3);
+    CHECK(slots[0].location == 0 && slots[0].is_float && slots[0].pad_alpha && slots[0].split3 && !slots[0].swap_rb);
+    CHECK(slots[1].location == 1 && !slots[1].is_float && !slots[1].is_signed && slots[1].pad_alpha && slots[1].split3);
+    CHECK(slots[2].location == 3 && slots[2].is_float && slots[2].pad_alpha && slots[2].split3 && slots[2].swap_rb);
+}
+
+// #80: the shader variant cache keys distinguish every field that changes the patched module.
+NXTEST(int_slot_variant_keys_include_format_flags) {
+    gpu::SpvIntSlot base;
+    base.location = 3;
+    base.is_float = true;
+    base.pad_alpha = true;
+    base.split3 = true;
+    const uint32_t key = gpu::spv_int_slot_key(base);
+    auto changed = [&](auto edit) {
+        gpu::SpvIntSlot s = base;
+        edit(s);
+        return gpu::spv_int_slot_key(s) != key;
+    };
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.is_float = false; s.is_signed = true; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.pad_alpha = false; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.split3 = false; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.swap_rb = true; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.split = 3; s.is_float = false; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.split = 3; s.is_float = false; s.int_fill = true; }));
+    CHECK(changed([](gpu::SpvIntSlot& s) { s.location = 4; }));
 }
 
 NXTEST(uint_samplers_rewrites_opimage_fetch_pattern) {

@@ -113,6 +113,7 @@ struct ShaderPrepareResult {
     double seconds = 0;
     bool cancelled = false;
     bool already_ready = false;     // only_if_needed and nothing to do
+    bool skipped = false;           // the driver cannot run the part preparation (no pipeline libraries); not an error
     std::string reason;             // why it ran: "first time", "the graphics card or driver changed", ...
     std::string error;              // why nothing could be done
 };

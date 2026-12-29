@@ -2,6 +2,9 @@
 // The preset values: config ("main" = nxrt.ini, "controls" = controls.ini), section, key, value.
 static const GraphicsPresetValue kGraphicsPresetValues_low[] = {
     {"controls", "display", "anisotropy", "2"},
+    {"controls", "latency", "mode", "auto"},
+    {"main", "am", "operation_mode", "docked"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "performance"},
     {"main", "xc3", "field_model_distance", "1"},
@@ -15,6 +18,9 @@ static const GraphicsPresetValue kGraphicsPresetValues_low[] = {
 };
 static const GraphicsPresetValue kGraphicsPresetValues_medium[] = {
     {"controls", "display", "anisotropy", "8"},
+    {"controls", "latency", "mode", "auto"},
+    {"main", "am", "operation_mode", "docked"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "quality"},
     {"main", "xc3", "field_model_distance", "1"},
@@ -28,6 +34,9 @@ static const GraphicsPresetValue kGraphicsPresetValues_medium[] = {
 };
 static const GraphicsPresetValue kGraphicsPresetValues_high[] = {
     {"controls", "display", "anisotropy", "16"},
+    {"controls", "latency", "mode", "auto"},
+    {"main", "am", "operation_mode", "docked"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "native"},
     {"main", "xc3", "field_model_distance", "1"},
@@ -41,6 +50,9 @@ static const GraphicsPresetValue kGraphicsPresetValues_high[] = {
 };
 static const GraphicsPresetValue kGraphicsPresetValues_ultra[] = {
     {"controls", "display", "anisotropy", "16"},
+    {"controls", "latency", "mode", "auto"},
+    {"main", "am", "operation_mode", "docked"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "native"},
     {"main", "xc3", "field_model_distance", "2"},
@@ -55,10 +67,10 @@ static const GraphicsPresetValue kGraphicsPresetValues_ultra[] = {
 static const GraphicsPresetValue kGraphicsPresetValues_steam_deck[] = {
     {"controls", "display", "anisotropy", "4"},
     {"controls", "display", "fps_limit", "30"},
-    {"controls", "latency", "mode", "off"},
+    {"controls", "latency", "mode", "auto"},
     {"main", "am", "operation_mode", "handheld"},
     {"main", "am", "resolution", "1280x720"},
-    {"main", "gfx", "present_mode", "fifo"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "console"},
     {"main", "xc3", "aspect", "16:10"},
@@ -74,28 +86,46 @@ static const GraphicsPresetValue kGraphicsPresetValues_steam_deck[] = {
 };
 static const GraphicsPresetValue kGraphicsPresetValues_steam_machine[] = {
     {"controls", "display", "anisotropy", "16"},
-    {"controls", "display", "fps_limit", "auto"},
-    {"controls", "latency", "mode", "off"},
+    {"controls", "display", "fps_limit", "60"},
+    {"controls", "latency", "mode", "auto"},
     {"main", "am", "operation_mode", "docked"},
-    {"main", "gfx", "present_mode", "fifo"},
+    {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "quality"},
-    {"main", "xc3", "aspect", "16:9"},
     {"main", "xc3", "field_model_distance", "1.25"},
     {"main", "xc3", "grass_dense_distance", "1.25"},
     {"main", "xc3", "grass_distance", "1.5"},
-    {"main", "xc3", "hud", "fit"},
     {"main", "xc3", "pickup_distance", "2"},
     {"main", "xc3", "scene_scaling", "true"},
     {"main", "xc3", "scenery_distance", "1.5"},
     {"main", "xc3", "shadow_distance", "1.25"},
     {"main", "xc3", "shadow_quality", "2"},
 };
+static const GraphicsPresetValue kGraphicsPresetDefaults[] = {
+    {"controls", "display", "anisotropy", "16"},
+    {"controls", "display", "fps_limit", "auto"},
+    {"controls", "latency", "mode", "auto"},
+    {"main", "am", "operation_mode", "docked"},
+    {"main", "am", "resolution", "1920x1080"},
+    {"main", "gfx", "present_mode", "mailbox"},
+    {"main", "nvn", "mirror_capture", "auto"},
+    {"main", "upscale", "render_quality", "native"},
+    {"main", "xc3", "aspect", "16:9"},
+    {"main", "xc3", "field_model_distance", "1"},
+    {"main", "xc3", "grass_dense_distance", "1"},
+    {"main", "xc3", "grass_distance", "1"},
+    {"main", "xc3", "hud", "fit"},
+    {"main", "xc3", "pickup_distance", "1"},
+    {"main", "xc3", "scene_scaling", "true"},
+    {"main", "xc3", "scenery_distance", "1"},
+    {"main", "xc3", "shadow_distance", "1"},
+    {"main", "xc3", "shadow_quality", "1"},
+};
 static const GraphicsPreset kGraphicsPresetTable[] = {
-    {"low", "Low", kGraphicsPresetValues_low, 11},
-    {"medium", "Medium", kGraphicsPresetValues_medium, 11},
-    {"high", "High", kGraphicsPresetValues_high, 11},
-    {"ultra", "Ultra", kGraphicsPresetValues_ultra, 11},
+    {"low", "Low", kGraphicsPresetValues_low, 14},
+    {"medium", "Medium", kGraphicsPresetValues_medium, 14},
+    {"high", "High", kGraphicsPresetValues_high, 14},
+    {"ultra", "Ultra", kGraphicsPresetValues_ultra, 14},
     {"steam_deck", "Steam Deck", kGraphicsPresetValues_steam_deck, 18},
-    {"steam_machine", "Steam Machine", kGraphicsPresetValues_steam_machine, 17},
+    {"steam_machine", "Steam Machine", kGraphicsPresetValues_steam_machine, 15},
 };

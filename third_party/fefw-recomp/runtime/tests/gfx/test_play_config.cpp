@@ -98,7 +98,7 @@ bool same_settings(const Settings& a, const Settings& b) {
     if (a.aim.lock_mode != b.aim.lock_mode || a.aim.free_lock_margin != b.aim.free_lock_margin || a.camera.gun_drives_view != b.camera.gun_drives_view)
         return false;
     const PadSettings &pa = a.pad, &pb = b.pad;
-    if (!(pa.label_abxy == pb.label_abxy && pa.combat_by_position == pb.combat_by_position && pa.stick_deadzone == pb.stick_deadzone && pa.trigger_threshold == pb.trigger_threshold &&
+    if (!(pa.label_abxy == pb.label_abxy && pa.combat_by_position == pb.combat_by_position && pa.confirm_a == pb.confirm_a && pa.stick_deadzone == pb.stick_deadzone && pa.trigger_threshold == pb.trigger_threshold &&
           pa.gyro == pb.gyro && pa.gyro_scale == pb.gyro_scale && pa.rumble == pb.rumble && pa.rumble_scale == pb.rumble_scale && pa.hd_rumble == pb.hd_rumble &&
           pa.right_deadzone == pb.right_deadzone && pa.stick_max == pb.stick_max && pa.invert_y == pb.invert_y && pa.look_sens == pb.look_sens && pa.alt_orbit == pb.alt_orbit))
         return false;
@@ -999,7 +999,7 @@ NXTEST(extras_defaults) {
     CHECK(d.extras.upscale.dlss_dll.empty());
     CHECK(d.extras.upscale.xess_dll.empty());
     CHECK(!d.extras.upscale.frame_generation);
-    CHECK(d.extras.latency.mode == LatencyMode::Off);
+    CHECK(d.extras.latency.mode == LatencyMode::Auto);
     CHECK(!d.extras.latency.log_timings);
 
     // A file without the sections keeps the defaults.
@@ -1007,7 +1007,7 @@ NXTEST(extras_defaults) {
     std::string err;
     REQUIRE_MSG(parse_settings("[mouse]\nyaw = 0.001\n", &s, &err), err);
     CHECK(s.extras.hdr.mode == HdrMode::Auto);
-    CHECK(s.extras.latency.mode == LatencyMode::Off);
+    CHECK(s.extras.latency.mode == LatencyMode::Auto);
 }
 
 NXTEST(extras_full_file_every_key) {
@@ -1170,7 +1170,7 @@ NXTEST(extras_defaults_are_written) {
           std::string::npos);
     CHECK(text.find("[upscale]\nmode = off\nsharpness = 0.8\nscene_scale = 100\nfsr_dll = \ndlss_dll = \nxess_dll = \nframe_generation = 0\n") !=
           std::string::npos);
-    CHECK(text.find("[latency]\nmode = off\nframes_ahead = 1\nlog_timings = 0\n") != std::string::npos);
+    CHECK(text.find("[latency]\nmode = auto\nframes_ahead = 1\nlog_timings = 0\n") != std::string::npos);
 }
 
 NXTEST(extras_full_file_round_trip) {
@@ -1706,6 +1706,16 @@ NXTEST(pad_combat_by_position_round_trip) {
     s.pad.combat_by_position = true;
     REQUIRE_MSG(parse_settings(format_settings(s), &r, &err), err);
     CHECK(r.pad.label_abxy && r.pad.combat_by_position && same_settings(s, r));
+}
+
+// [pad] confirm_a: off unless the file says so, and round-trips with the other pad settings.
+NXTEST(pad_confirm_a_round_trip) {
+    Settings s = default_settings(), r;
+    CHECK(!s.pad.confirm_a);
+    s.pad.confirm_a = true;
+    std::string err;
+    REQUIRE_MSG(parse_settings(format_settings(s), &r, &err), err);
+    CHECK(r.pad.confirm_a && same_settings(s, r));
 }
 
 NXTEST(pad_stick_keys_written_in_order) {

@@ -92,6 +92,7 @@ void set_external_mouse_capture(bool on);
 struct LivePadConfig {
     bool label_abxy = false;
     bool combat_by_position = false;        // with label_abxy: fights by position all the same; the game module does it
+    bool confirm_a = false;            // [pad] confirm_a: bottom (Xbox A / PS Cross) confirms in menus and the field; combat, Chain Attacks and shortcuts stay by position
     int prompt_style = 4;                   // 0=Switch, 1=Xbox, 2=PlayStation, 3=Keyboard, 4=Auto (matches PromptStyle enum)
     int prompt_confirm = 0;                 // [prompts] confirm: 0=South (Xbox A, PlayStation Cross), 1=East (Xbox B, PlayStation Circle)
     int last_device = 0;                    // the device used last, for [prompts] style auto: 0 none, 1 keyboard/mouse, 2 pad (LastDevice)

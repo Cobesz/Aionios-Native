@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Display extras (S14): HDR output, upscaling, frame generation and low-latency modes.
 //
-// Everything here is off by default except HDR "auto" (HDR is used when the display and Windows offer it). The settings are read once at
+// Everything here is off by default except HDR "auto" (HDR is used when the display and Windows offer it) and low latency "auto"
+// (the GPU's Reflex / Anti-Lag 2 backend when present). The settings are read once at
 // start-up from the play-mode settings file (controls.ini, sections [hdr] [upscale] [latency]) with mpr.ini / environment overrides, and
 // the live part can be changed from the F1 page. The pieces:
 //
@@ -69,7 +70,7 @@ struct UpscaleSettings {
 
 enum class LatencyMode : uint8_t { Off = 0, Auto, On, Boost };   // Auto: whichever of Reflex / Anti-Lag 2 the GPU has; Boost: Reflex boost
 struct LatencySettings {
-    LatencyMode mode = LatencyMode::Off;
+    LatencyMode mode = LatencyMode::Auto;
     int frames_ahead = 1;            // with the mode on: simulation of a frame waits until at most this many earlier frames are still unpresented (0 .. 3; -1 = no wait)
     bool log_timings = false;        // log one line of timings per second
 };

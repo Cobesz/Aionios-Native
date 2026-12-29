@@ -411,4 +411,72 @@ bool vk_format_is_integer(VkFormat f) {
     }
 }
 
+VertexFormatFix vertex_format_fix(VkFormat f, VertexFormatSupportedFn supported) {
+    VertexFormatFix fix;
+    fix.source = f;
+    if (f == VK_FORMAT_UNDEFINED) return fix;
+    const auto can_fetch = [&](VkFormat x) { return !supported || supported(x); };
+    // A supported format is fetched as-is.
+    if (can_fetch(f)) {
+        fix.parts[0] = {f, 0};
+        fix.part_count = 1;
+        fix.ok = true;
+        return fix;
+    }
+    // Unsupported 3-component formats: fetch as 2 + 1 components, covering exactly the original bytes. Low part at offset 0,
+    // high part at the byte offset of component 2. The shader combines them and writes alpha 1.
+    struct Split3 { VkFormat source, low, high; uint8_t high_offset; bool swap_rb; };
+    static constexpr Split3 kSplit3[] = {
+        {VK_FORMAT_R8G8B8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8_UNORM, 2, false},
+        {VK_FORMAT_R8G8B8_SNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8_SNORM, 2, false},
+        {VK_FORMAT_R8G8B8_USCALED, VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8_USCALED, 2, false},
+        {VK_FORMAT_R8G8B8_SSCALED, VK_FORMAT_R8G8_SSCALED, VK_FORMAT_R8_SSCALED, 2, false},
+        {VK_FORMAT_R8G8B8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8_UINT, 2, false},
+        {VK_FORMAT_R8G8B8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8_SINT, 2, false},
+        {VK_FORMAT_R8G8B8_SRGB, VK_FORMAT_R8G8_SRGB, VK_FORMAT_R8_SRGB, 2, false},
+        {VK_FORMAT_R16G16B16_UNORM, VK_FORMAT_R16G16_UNORM, VK_FORMAT_R16_UNORM, 4, false},
+        {VK_FORMAT_R16G16B16_SNORM, VK_FORMAT_R16G16_SNORM, VK_FORMAT_R16_SNORM, 4, false},
+        {VK_FORMAT_R16G16B16_USCALED, VK_FORMAT_R16G16_USCALED, VK_FORMAT_R16_USCALED, 4, false},
+        {VK_FORMAT_R16G16B16_SSCALED, VK_FORMAT_R16G16_SSCALED, VK_FORMAT_R16_SSCALED, 4, false},
+        {VK_FORMAT_R16G16B16_UINT, VK_FORMAT_R16G16_UINT, VK_FORMAT_R16_UINT, 4, false},
+        {VK_FORMAT_R16G16B16_SINT, VK_FORMAT_R16G16_SINT, VK_FORMAT_R16_SINT, 4, false},
+        {VK_FORMAT_R16G16B16_SFLOAT, VK_FORMAT_R16G16_SFLOAT, VK_FORMAT_R16_SFLOAT, 4, false},
+        {VK_FORMAT_R32G32B32_UINT, VK_FORMAT_R32G32_UINT, VK_FORMAT_R32_UINT, 8, false},
+        {VK_FORMAT_R32G32B32_SINT, VK_FORMAT_R32G32_SINT, VK_FORMAT_R32_SINT, 8, false},
+        {VK_FORMAT_R32G32B32_SFLOAT, VK_FORMAT_R32G32_SFLOAT, VK_FORMAT_R32_SFLOAT, 8, false},
+        // BGR8 bytes are B,G,R. Fetching R8G8 at offset 0 reads (B,G) and R8 at offset 2 reads R; swap_rb reorders them.
+        {VK_FORMAT_B8G8R8_UNORM, VK_FORMAT_R8G8_UNORM, VK_FORMAT_R8_UNORM, 2, true},
+        {VK_FORMAT_B8G8R8_SNORM, VK_FORMAT_R8G8_SNORM, VK_FORMAT_R8_SNORM, 2, true},
+        {VK_FORMAT_B8G8R8_USCALED, VK_FORMAT_R8G8_USCALED, VK_FORMAT_R8_USCALED, 2, true},
+        {VK_FORMAT_B8G8R8_SSCALED, VK_FORMAT_R8G8_SSCALED, VK_FORMAT_R8_SSCALED, 2, true},
+        {VK_FORMAT_B8G8R8_UINT, VK_FORMAT_R8G8_UINT, VK_FORMAT_R8_UINT, 2, true},
+        {VK_FORMAT_B8G8R8_SINT, VK_FORMAT_R8G8_SINT, VK_FORMAT_R8_SINT, 2, true},
+        {VK_FORMAT_B8G8R8_SRGB, VK_FORMAT_R8G8_SRGB, VK_FORMAT_R8_SRGB, 2, true},
+    };
+    for (const Split3& c : kSplit3) {
+        if (c.source != f) continue;
+        fix.parts[0] = {c.low, 0};
+        fix.parts[1] = {c.high, c.high_offset};
+        fix.part_count = 2;
+        fix.pad_alpha = true;
+        fix.swap_rb = c.swap_rb;
+        fix.ok = can_fetch(c.low) && can_fetch(c.high);
+        return fix;
+    }
+    // No known safe fetch: keep the source format for diagnostics, but mark it unusable so no pipeline is created.
+    fix.parts[0] = {f, 0};
+    fix.part_count = 1;
+    fix.ok = false;
+    return fix;
+}
+
+const char* nvn_name_for_vk(VkFormat f) {
+    if (f == VK_FORMAT_UNDEFINED) return "";
+    for (int i = 0; i < format_count(); ++i) {
+        const FormatInfo* fi = format_at(i);
+        if (fi && fi->vk == f) return fi->name;
+    }
+    return "";
+}
+
 }  // namespace nxrt::nvn

@@ -759,9 +759,8 @@ const QualityScales& quality_scales() {
         r.set = true;
         r.key = m->key;
         const std::string am = nxrt::config_get_str("am", "resolution", "");
-        const size_t x = am.find_first_of("xX");
-        const int h = x == std::string::npos ? 0 : std::atoi(am.c_str() + x + 1);
-        r.out_h = h >= 720 && h <= 4320 ? h : 1080;
+        const std::string op = nxrt::config_get_str("am", "operation_mode", "docked");
+        r.out_h = nxrt::render_quality_output_height(am.c_str(), op.c_str());
         double scene = 1.0, out = 1.0;
         if (nxrt::render_quality_scales(*m, r.out_h, &scene, &out)) {
             r.scene = static_cast<float>(scene);

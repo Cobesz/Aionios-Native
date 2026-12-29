@@ -187,6 +187,26 @@ impl Ini {
         }
     }
 
+    /// Removes every `key = ...` line of `section`, keeping everything else in place.
+    pub fn remove(&mut self, section: &str, key: &str) {
+        let (section, key) = (section.to_ascii_lowercase(), key.to_ascii_lowercase());
+        let mut cur = String::new();
+        self.lines.retain(|line| {
+            if let Some(s) = section_name(line) {
+                cur = s;
+                return true;
+            }
+            if cur == section {
+                if let Some(eq) = key_eq(line) {
+                    if line[..eq].trim().to_ascii_lowercase() == key {
+                        return false;
+                    }
+                }
+            }
+            true
+        });
+    }
+
     pub fn to_text(&self) -> String {
         let mut s = self.lines.join(self.eol);
         if self.final_eol {
@@ -225,6 +245,14 @@ mod tests {
         assert!(out.contains("UnknownKey = 5\r\nfps_limit = auto\r\n\r\n[mouse]"));
         assert!(out.ends_with("[audio]\r\nvolume = 0.5\r\n"));
         assert_eq!(Ini::parse(&out).get("audio", "volume").as_deref(), Some("0.5"));
+    }
+
+    #[test]
+    fn remove_drops_only_the_named_key_in_the_section() {
+        let mut ini = Ini::parse("[a]\nkey = 1\nother = 2\n[b]\nkey = 3\n");
+        ini.remove("A", "KEY");
+        let out = ini.to_text();
+        assert_eq!(out, "[a]\nother = 2\n[b]\nkey = 3\n");
     }
 
     #[test]

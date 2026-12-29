@@ -30,6 +30,7 @@ struct Seen {
 };
 
 std::mutex g_mu;
+std::mutex g_writer;   // serializes config_write / config_remove read-merge-write cycles
 // canonical id ("section" 0x1F "key", lower-case) -> value. config_set values live here too (source "ini").
 std::unordered_map<std::string, std::string> g_ini;
 // every key read so far, keyed by canonical id, ordered for a stable dump.
@@ -241,8 +242,7 @@ bool config_write(const char* section, const char* key, const std::string& value
     namespace fs = std::filesystem;
     // The foreground menu and optional HUD worker can update different keys
     // simultaneously. Serialize the entire read/merge/replace operation.
-    static std::mutex writer;
-    std::lock_guard<std::mutex> guard(writer);
+    std::lock_guard<std::mutex> guard(g_writer);
     const std::string path = config_file_path();
     if (path.empty()) {
         if (err) *err = "no ini file in use";
@@ -286,6 +286,56 @@ bool config_write(const char* section, const char* key, const std::string& value
         return false;
     }
     config_set(section, key, value.c_str());
+    return true;
+}
+
+bool config_remove(const char* section, const char* key, std::string* err) {
+    namespace fs = std::filesystem;
+    std::lock_guard<std::mutex> guard(g_writer);
+    const std::string path = config_file_path();
+    if (path.empty()) {
+        if (err) *err = "no ini file in use";
+        return false;
+    }
+    std::string base;
+    {
+        std::ifstream in(path, std::ios::binary);
+        if (in) base.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    if (base.empty()) {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_ini.erase(canon_id(S(section), S(key)));
+        return true;
+    }
+    const std::string text = ini_remove(base, S(section), S(key));
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            if (err) *err = "cannot write " + tmp;
+            return false;
+        }
+        out << text;
+        out.flush();
+        if (!out) {
+            if (err) *err = "cannot write " + tmp;
+            std::error_code ec;
+            fs::remove(tmp, ec);
+            return false;
+        }
+    }
+    std::error_code ec;
+    fs::rename(tmp, path, ec);
+    if (ec) {
+        std::error_code rm;
+        fs::remove(tmp, rm);
+        if (err) *err = "cannot replace " + path + ": " + ec.message();
+        return false;
+    }
+    {
+        std::lock_guard<std::mutex> g(g_mu);
+        g_ini.erase(canon_id(S(section), S(key)));
+    }
     return true;
 }
 

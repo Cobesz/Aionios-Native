@@ -41,6 +41,7 @@
 #include "nxrt/kernel.h"
 #include "nxrt/svc.h"
 #include "nxrt/config.h"
+#include "nxrt/render_quality.h"
 #include "nxrt/jc2_mouse.h"
 #include "nxrt/dispatch.h"
 #include "nxrt/hd_rumble.h"
@@ -292,7 +293,7 @@ struct G {
     std::atomic<float> vib[2][2] = {};   // [hand][low, high] amplitude
 
     // external input source bridge (xc2_boot's LiveInput): lock-free pad config & pad state -> F1 menu/monitor
-    std::atomic<bool> pad_cfg_label_abxy{false}, pad_cfg_combat_by_position{false};
+    std::atomic<bool> pad_cfg_label_abxy{false}, pad_cfg_combat_by_position{false}, pad_cfg_confirm_a{false};
     std::atomic<int> pad_cfg_prompt_style{static_cast<int>(PromptStyle::Auto)};
     std::atomic<int> pad_cfg_prompt_confirm{static_cast<int>(ConfirmButton::South)};
     std::atomic<float> pad_cfg_ls_dz{0.10f};
@@ -373,6 +374,7 @@ void publish_live_pad_config(const PadSettings& p) {
     G& st = g();
     st.pad_cfg_label_abxy.store(p.label_abxy, std::memory_order_relaxed);
     st.pad_cfg_combat_by_position.store(p.combat_by_position, std::memory_order_relaxed);
+    st.pad_cfg_confirm_a.store(p.confirm_a, std::memory_order_relaxed);
     st.pad_cfg_ls_dz.store(static_cast<float>(std::clamp(p.stick_deadzone, 0.0, 0.5)), std::memory_order_relaxed);
     st.pad_cfg_rs_dz.store(static_cast<float>(std::clamp(p.right_deadzone, 0.0, 0.5)), std::memory_order_relaxed);
     st.pad_cfg_stick_max.store(static_cast<float>(std::clamp(p.stick_max, 0.5, 1.0)), std::memory_order_relaxed);
@@ -396,12 +398,12 @@ void publish_live_mouse_config(const MouseSettings& m) {
 // The F1 render quality: the upscaler's input as a share of the output height (table in nxrt/render_quality.h).
 }  // namespace
 
-// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size), else 1080.
+// The output height the quality is a share of: [am] resolution (the console mode the game renders for, the window's size),
+// else the operation mode's own default (docked 1080p, handheld 720p).
 int render_output_height() {
     const std::string am = config_get_str("am", "resolution", "");
-    const size_t x = am.find_first_of("xX");
-    const int h = x == std::string::npos ? 0 : std::atoi(am.c_str() + x + 1);
-    return h >= 720 && h <= 4320 ? h : 1080;
+    const std::string mode = config_get_str("am", "operation_mode", "docked");
+    return render_quality_output_height(am.c_str(), mode.c_str());
 }
 
 namespace {
@@ -1477,6 +1479,7 @@ public:
             if (!parse_prompt_style(value, &s.prompts.style)) return false;
         } else if (key == "label_abxy") s.pad.label_abxy = d != 0;
         else if (key == "combat_by_position") s.pad.combat_by_position = d != 0;
+        else if (key == "confirm_a") s.pad.confirm_a = d != 0;
         else return false;
         g_host.apply(s);
         (void)st;
@@ -1711,10 +1714,10 @@ bool start(const StartOptions& opt) {
                 : fm == platform::FullscreenMode::Borderless ? "borderless" : "windowed", pw, ph, dn, platform::display_count(), dname,
                 st.settings.display.monitor);
     }
-    NXLOG_I(kTag, "settings: volume %.2f, device '%s', mute_unfocused %d; pad rumble %d x%.2f, dead zones %.2f / %.2f, label_abxy %d, combat_by_position %d",
+    NXLOG_I(kTag, "settings: volume %.2f, device '%s', mute_unfocused %d; pad rumble %d x%.2f, dead zones %.2f / %.2f, label_abxy %d, combat_by_position %d, confirm_a %d",
             st.settings.audio.volume, st.settings.audio.device.c_str(), st.settings.audio.mute_unfocused ? 1 : 0, st.settings.pad.rumble ? 1 : 0,
             st.settings.pad.rumble_scale, st.settings.pad.stick_deadzone, st.settings.pad.right_deadzone, st.settings.pad.label_abxy ? 1 : 0,
-            st.settings.pad.combat_by_position ? 1 : 0);
+            st.settings.pad.combat_by_position ? 1 : 0, st.settings.pad.confirm_a ? 1 : 0);
 
     const GamePlay* gp = game_play();
     {   // display options: the internal resolution comes from the window as it is now (after the window mode change above)
@@ -1963,6 +1966,7 @@ LivePadConfig live_pad_config() {
     LivePadConfig c;
     c.label_abxy = st.pad_cfg_label_abxy.load(std::memory_order_relaxed);
     c.combat_by_position = st.pad_cfg_combat_by_position.load(std::memory_order_relaxed);
+    c.confirm_a = st.pad_cfg_confirm_a.load(std::memory_order_relaxed);
     c.prompt_style = st.pad_cfg_prompt_style.load(std::memory_order_relaxed);
     c.prompt_confirm = st.pad_cfg_prompt_confirm.load(std::memory_order_relaxed);
     c.last_device = static_cast<int>(st.last_dev);

@@ -76,7 +76,7 @@ Settings settings_from_config() {
     s.upscale.xess_dll = config_get_str("upscale", "xess_dll", "");
     s.upscale.frame_generation = config_get_bool("upscale", "frame_generation", false);
 
-    const std::string lm = lower(config_get_str("latency", "mode", "off"));
+    const std::string lm = lower(config_get_str("latency", "mode", "auto"));
     s.latency.mode = lm == "auto" ? LatencyMode::Auto : lm == "on" || lm == "1" || lm == "true" ? LatencyMode::On : lm == "boost" ? LatencyMode::Boost : LatencyMode::Off;
     s.latency.frames_ahead = static_cast<int>(std::clamp<int64_t>(config_get_int("latency", "frames_ahead", 1), -1, 3));
     s.latency.log_timings = config_get_bool("latency", "log_timings", false);

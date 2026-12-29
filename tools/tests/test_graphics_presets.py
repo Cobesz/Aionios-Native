@@ -26,6 +26,20 @@ class PresetTableTests(unittest.TestCase):
         engine = gen.ENGINE.read_text(encoding="utf-8")
         self.assertEqual(engine, gen.render_engine(engine, self.table))
 
+    def test_every_preset_key_has_a_default_and_snapshot_values_are_encodable(self):
+        defaults, problems = gen.preset_key_defaults(self.table)
+        self.assertEqual(problems, [])
+        by_key = {(cfg, key): val for cfg, key, val in defaults}
+        self.assertEqual(by_key[("main", "am/resolution")], "1920x1080")
+        self.assertEqual(by_key[("main", "am/operation_mode")], "docked")
+        self.assertEqual(by_key[("main", "gfx/present_mode")], "mailbox")
+        self.assertEqual(by_key[("controls", "display/fps_limit")], "auto")
+        self.assertEqual(by_key[("controls", "latency/mode")], "auto")
+        bad = copy.deepcopy(self.table)
+        low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
+        low["values"]["main"]["xc3/grass_distance"] = "1;dropped"
+        self.assertTrue(any("without ; = ~" in p for p in gen.validate(bad)))
+
     def test_steam_machine_never_touches_resolution_and_upscaler_is_left_alone(self):
         bad = copy.deepcopy(self.table)
         machine = next(c for c in bad["presets"]["choices"] if c["id"] == "steam_machine")
@@ -38,11 +52,42 @@ class PresetTableTests(unittest.TestCase):
         problems = gen.validate(bad)
         self.assertTrue(any("frame generation" in p for p in problems), problems)
 
+    def test_preset_console_mode_and_frame_friendly_pacing_are_enforced(self):
+        for cid in ("low", "medium", "high", "ultra", "steam_deck", "steam_machine"):
+            choice = next(c for c in self.table["presets"]["choices"] if c["id"] == cid)
+            self.assertEqual(choice["values"]["main"]["gfx/present_mode"], "mailbox", cid)
+            self.assertEqual(choice["values"]["controls"]["latency/mode"], "auto", cid)
+            expected = "handheld" if cid == "steam_deck" else "docked"
+            self.assertEqual(choice["values"]["main"]["am/operation_mode"], expected, cid)
+        deck = next(c for c in self.table["presets"]["choices"] if c["id"] == "steam_deck")
+        self.assertEqual(deck["values"]["main"]["am/operation_mode"], "handheld")
+        machine = next(c for c in self.table["presets"]["choices"] if c["id"] == "steam_machine")
+        self.assertNotIn("xc3/aspect", machine["values"]["main"])
+        self.assertNotIn("xc3/hud", machine["values"]["main"])
+        self.assertEqual(machine["values"]["controls"]["display/fps_limit"], "60")
+
+        # Validation rejects a non-Deck preset with handheld, a preset without mailbox/Auto latency, or a Steam
+        # Machine that writes the display shape again.
+        bad = copy.deepcopy(self.table)
+        low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
+        low["values"]["main"]["am/operation_mode"] = "handheld"
+        self.assertTrue(any("low: am/operation_mode" in p for p in gen.validate(bad)))
+        bad = copy.deepcopy(self.table)
+        low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
+        low["values"]["main"]["gfx/present_mode"] = "fifo"
+        self.assertTrue(any("low: gfx/present_mode" in p for p in gen.validate(bad)))
+        bad = copy.deepcopy(self.table)
+        machine = next(c for c in bad["presets"]["choices"] if c["id"] == "steam_machine")
+        machine["values"]["main"]["xc3/aspect"] = "16:9"
+        self.assertTrue(any("steam_machine: must not set xc3/aspect" in p for p in gen.validate(bad)))
+
     def test_steam_deck_starts_at_720p_handheld_30(self):
         deck = setup.preset_choice("steam_deck")
         self.assertEqual(deck["values"]["main"]["am/resolution"], "1280x720")
         self.assertEqual(deck["values"]["controls"]["display/fps_limit"], "30")
         self.assertEqual(deck["values"]["main"]["xc3/aspect"], "16:10")
+        self.assertEqual(deck["values"]["main"]["gfx/present_mode"], "mailbox")
+        self.assertEqual(deck["values"]["controls"]["latency/mode"], "auto")
 
     def test_recomplauncher_manifest_exposes_the_preset_choice(self):
         manifest = json.loads((ROOT / "recomplauncher.json").read_text(encoding="utf-8"))
@@ -100,9 +145,11 @@ class FreshInstallSeedTests(unittest.TestCase):
         self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "1280x720")
         self.assertEqual(setup.ini_get(L.ini, "am", "operation_mode"), "handheld")
         self.assertEqual(setup.ini_get(L.ini, "xc3", "aspect"), "16:10")
+        self.assertEqual(setup.ini_get(L.ini, "gfx", "present_mode"), "mailbox")
+        self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "1280x720")
         self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "fps_limit"), "30")
         self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "anisotropy"), "4")
-        self.assertEqual(setup.ini_get(L.data / "controls.ini", "latency", "mode"), "off")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "latency", "mode"), "auto")
         self.assertIn("steam_deck", logs[-1])
 
     def test_fresh_steam_machine_keeps_the_players_resolution_untouched_value(self):
@@ -112,8 +159,12 @@ class FreshInstallSeedTests(unittest.TestCase):
             setup.seed_device_preset(L, lambda _line: None)
         self.assertEqual(setup.ini_get(L.ini, "xc3", "graphics_preset"), "steam_machine")
         self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "3440x1440")
-        self.assertEqual(setup.ini_get(L.ini, "xc3", "aspect"), "16:9")
-        self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "fps_limit"), "auto")
+        self.assertEqual(setup.ini_get(L.ini, "am", "operation_mode"), "docked")
+        self.assertEqual(setup.ini_get(L.ini, "gfx", "present_mode"), "mailbox")
+        self.assertNotIn("xc3/aspect", L.ini.read_text(encoding="utf-8"))
+        self.assertNotIn("xc3/hud", L.ini.read_text(encoding="utf-8"))
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "display", "fps_limit"), "60")
+        self.assertEqual(setup.ini_get(L.data / "controls.ini", "latency", "mode"), "auto")
 
     def test_other_pc_stays_custom(self):
         L = self.layout()
