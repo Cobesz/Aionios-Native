@@ -53,11 +53,11 @@ def graph(stem, extra=False):
     text(move, b"S_move")
     states = [move]
     if extra:
-        for name in (b"S_ladder_up_start", b"S_gimmick_coop_01", b"S_unrelated"):
+        for name in (b"S_ladder_up_start", b"S_gimmick_coop_01", b"S_climb_grab", b"S_unrelated"):
             state = alloc(48)
             text(state, name)
             states.append(state)
-        array(move + 32, [transition(b"S_ladder_up_start"), transition(b"S_unrelated")])
+        array(move + 32, [transition(b"S_ladder_up_start"), transition(b"S_climb_grab"), transition(b"S_unrelated")])
         array(120, [transition(b"S_gimmick_coop_01")])
     else:
         array(move + 32, [transition(b"S_turn")])
@@ -98,10 +98,12 @@ class HeroMotionTests(unittest.TestCase):
         raw = hm.pack(header, {b"hero_field.asm": (5, graph(hero)), b"run.anm": (4, b"A"*64)})
         source = {b"lead_field.asm": (6, graph(donor, True)), b"run.anm": (4, b"B"*64),
                   b"ladder_up.anm": (1, b"L"*64), b"gimmick_coop_01.anm": (3, b"C"*64),
+                  b"climb_up.anm": (7, b"V"*64), b"landing_climb.anm": (8, b"D"*64),
                   b"unrelated.anm": (2, b"U"*64)}
         merged = hm.extend(raw, hero, donor, source)
         files = hm.archive(merged)
-        self.assertEqual(list(files), [b"ladder_up.anm", b"gimmick_coop_01.anm", b"run.anm", b"hero_field.asm"])
+        self.assertEqual(list(files), [b"ladder_up.anm", b"gimmick_coop_01.anm", b"run.anm", b"hero_field.asm",
+                                       b"climb_up.anm", b"landing_climb.anm"])
         self.assertEqual(files[b"run.anm"][1], b"A"*64)
         self.assertEqual(len(merged) % 2048, 0)
         data = files[b"hero_field.asm"][1]
@@ -117,9 +119,9 @@ class HeroMotionTests(unittest.TestCase):
             return [data[ptr(ptr(ptr(slot) + i * 8) + field):].split(b"\0", 1)[0]
                     for i in range(hm.u32(data, slot + 8))]
 
-        self.assertEqual(names(104), [b"S_gimmick_coop_01", b"S_ladder_up_start", b"S_move"])
+        self.assertEqual(names(104), [b"S_climb_grab", b"S_gimmick_coop_01", b"S_ladder_up_start", b"S_move"])
         self.assertEqual(names(120, 8), [b"S_gimmick_coop_01"])
-        self.assertEqual(names(ptr(ptr(104) + 16) + 32, 8), [b"S_ladder_up_start", b"S_turn"])
+        self.assertEqual(names(ptr(ptr(104) + 24) + 32, 8), [b"S_ladder_up_start", b"S_climb_grab", b"S_turn"])
 
     def test_invalid_relocation(self):
         bad = graph(b"test")
