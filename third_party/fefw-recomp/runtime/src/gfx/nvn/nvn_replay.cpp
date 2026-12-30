@@ -53,6 +53,7 @@
 #include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nvn_pipeline.h"
+#include "nvn_banner.h"
 #include "nvn_counter_scan.h"
 #include "nvn_spirv_patch.h"
 #include "nvn_shaders.h"
@@ -4701,6 +4702,7 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     key.depth_clamp = S.depth_clamp && device().features().depth_clamp;
     key.alpha_to_coverage = S.ms.alpha_to_coverage && S.ms.enable ? 1 : 0;
     key.depth_neg_one = S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W ? 1 : 0;
+    if (!P.ncolor) fix_banner_depth_layout(key, S.stream[0].stride);
     // Diagnostic (HANDOVER 33): the global-probe draw writes the list AND the stencil; mask its colour writes to tell which one
     // makes the black region. Only with NXRT_NVN_TEST_MASK0 set.
     static const bool test_mask0 = std::getenv("NXRT_NVN_TEST_MASK0") != nullptr;   // read once: build_key runs for ~1,100 keys a frame (HANDOVER 52.1 #1)

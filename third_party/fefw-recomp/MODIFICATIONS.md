@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_banner.h`, `runtime/tests/gfx/test_nvn_banner.cpp` | 2026-12-30 | Match the wind inputs in the Colony 9 banner depth pass to the colour pass for the affected 40-byte vertex layout (#90). |
 | `runtime/include/nxrt/log.h`, `runtime/src/gfx/extras/win_display.{cpp,h}`, `runtime/src/gfx/nvn/{nvn_gpu.cpp,nvn_gpu_internal.h,nvn_gpu_pool.cpp,nvn_bind_plan.h,nvn_replay.cpp,nvn_slow_gpu.h}`, `runtime/tests/{gfx/test_nvn_bind_plan.cpp,test_log_config.cpp}`, `runtime/docs/CONFIG.md` | 2026-12-30 | Sample GPU passes after sustained waits, report Windows video memory and pool copy reuse, distinguish page limits from chunk crossings and preserve diagnostics in short logs. |
 | `runtime/include/nxrt/frame_limiter.h`, `runtime/src/gfx/nvn/nvn_present.cpp` | 2026-12-30 | Keep the outgoing menu picture during a shortcut switch while continuing to pace frames and submit work. Expire the hold if the menu stops. |
 | `runtime/src/gfx/nvn/{nvn_pipeline.cpp,nvn_pipeline.h,nvn_prewarm.cpp}`, `runtime/tests/gfx/test_nvn_prewarm.cpp` | 2026-12-30 | Batch small background additions to large Vulkan caches, skip unchanged snapshots and retain the previous file on write failure. Cover batching and unchanged or missing files. |
