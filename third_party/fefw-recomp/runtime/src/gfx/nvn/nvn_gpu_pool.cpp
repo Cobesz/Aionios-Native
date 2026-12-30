@@ -35,6 +35,7 @@
 #include "extras/win_display.h"
 #endif
 #include "nvn_gpu_internal.h"
+#include "api_dlss.h"
 #include "nvn_enums.h"
 #include "nvn_bind_plan.h"
 #include "nvn_idle_copies.h"
@@ -908,7 +909,7 @@ struct VbRange {
     uint64_t lo = 0, hi = 0;         // byte range [lo, hi) bound as a vertex buffer (kReadVertex)
     uint64_t last_seen = 0;          // submission serial when last bound as a vertex buffer
 };
-enum class ChunkMemory : uint8_t { Device, UploadLocal, Host };
+enum class ChunkMemory : uint8_t { Device, UploadLocal, Host, NonlocalReturn };
 struct Mirror {
     std::vector<gfx::Buffer> chunks;    // the copy, granule_bytes() each (plus overlap when mirror_capture is on); empty until a draw wants a page in it
     std::vector<ChunkMemory> chunk_memory;
@@ -1064,12 +1065,17 @@ bool hot_used_on() {
 }
 
 std::vector<Mirror*> g_mirrors;      // render thread
+uint64_t g_return_bytes = 0;         // nonlocal copies of quickly returning chunks
 uint64_t g_mirror_bytes = 0;         // video memory of the chunks made
 // The soft cap selects the allocation path. Charging an upload fallback to
 // that cap again evicts useful chunks even with ample free VRAM. Count all
 // device-local allocations for telemetry and driver-directed reclamation.
 uint64_t g_mirror_device_bytes = 0;
 void forget_chunk_bytes(ChunkMemory memory, uint64_t bytes) {
+    if (memory == ChunkMemory::NonlocalReturn) {
+        g_return_bytes -= std::min(g_return_bytes, bytes);
+        return;
+    }
     if (memory != ChunkMemory::Host) g_mirror_bytes -= std::min(g_mirror_bytes, bytes);
     if (memory == ChunkMemory::Device) g_mirror_device_bytes -= std::min(g_mirror_device_bytes, bytes);
 }
@@ -1516,12 +1522,39 @@ struct ChunkActivity {
 uint32_t g_chunk_clock = 0;                      // render thread: seconds, set at the start of a submission
 std::atomic<uint64_t> g_vram_short{0};           // MiB missing at the last look (vram_watch_budget), 0 once acted on
 
+std::atomic<bool> g_budget_full{false};
+
+bool prefer_nonlocal_return() {
+#ifdef _WIN32
+    if (!g_budget_full.load(std::memory_order_relaxed)) return false;
+    static const bool eligible = [] {
+        VkPhysicalDeviceProperties pp{};
+        vkGetPhysicalDeviceProperties(device().physical(), &pp);
+        return small_radeon(pp.vendorID, pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, device_vram_cached());
+    }();
+    return eligible && dlss_fsr4_in_use();
+#else
+    return false;
+#endif
+}
+
+void retire_chunk(Mirror& m, size_t ci, bool pressure) {
+    gfx::Buffer old = m.chunks[ci];
+    forget_buffer_views(old.buffer);
+    m.chunks[ci] = gfx::Buffer{};  // mirror_chunk repopulates the tracked pages on reuse
+    defer_destroy([old]() mutable { device().destroy_buffer(old); });
+    forget_chunk_bytes(m.chunk_memory[ci], old.size);
+    m.retired[ci] = {g_chunk_clock + 1, pressure};
+    g_activity.retired += old.size;
+}
+
 uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false) {
     std::vector<IdleCopy> all;
     for (size_t mi = 0; mi < g_mirrors.size(); ++mi) {
         const Mirror& m = *g_mirrors[mi];
         for (size_t ci = 0; ci < m.chunks.size(); ++ci) {
-            if (!m.chunks[ci].buffer || m.chunk_memory[ci] == ChunkMemory::Host) continue;
+            if (!m.chunks[ci].buffer || m.chunk_memory[ci] == ChunkMemory::Host ||
+                m.chunk_memory[ci] == ChunkMemory::NonlocalReturn) continue;
             if (!pressure && trim_mode() != TrimMode::Always && m.chunk_memory[ci] == ChunkMemory::UploadLocal) continue;
             all.push_back({mi, ci, m.chunks[ci].size, g_chunk_clock - m.chunk_used[ci], m.chunk_only[ci] != 0});
         }
@@ -1530,15 +1563,8 @@ uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false)
     if (go.empty()) return 0;
     uint64_t freed = 0;
     for (const IdleCopy& g : go) {
-        gfx::Buffer& c = g_mirrors[g.mirror]->chunks[g.chunk];
-        forget_buffer_views(c.buffer);
-        gfx::Buffer old = c;
-        c = gfx::Buffer{};                       // its pages stay tracked; mirror_chunk() has them copied again when it is made again
-        defer_destroy([old]() mutable { device().destroy_buffer(old); });
-        forget_chunk_bytes(g_mirrors[g.mirror]->chunk_memory[g.chunk], old.size);
-        g_mirrors[g.mirror]->retired[g.chunk] = {g_chunk_clock + 1, pressure};
-        g_activity.retired += old.size;
-        freed += old.size;
+        retire_chunk(*g_mirrors[g.mirror], g.chunk, pressure);
+        freed += g.bytes;
     }
     g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
     static int lines = 0;
@@ -1552,6 +1578,18 @@ uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false)
 void trim_tick() {
     static const auto t0 = std::chrono::steady_clock::now();
     g_chunk_clock = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count());
+    // Free idle system copies separately. They do not relieve a VRAM shortage.
+    static uint32_t last_check = 0;
+    if (g_return_bytes && last_check != g_chunk_clock) {
+        last_check = g_chunk_clock;
+        for (auto& m : g_mirrors) {
+            for (size_t i = 0; i < m->chunks.size(); ++i) {
+                if (m->chunks[i].buffer && m->chunk_memory[i] == ChunkMemory::NonlocalReturn &&
+                    !m->chunk_only[i] && g_chunk_clock - m->chunk_used[i] >= kIdleCopySeconds)
+                    retire_chunk(*m, i, false);
+            }
+        }
+    }
     if (trim_mode() == TrimMode::Off || !g_vram_short.load(std::memory_order_relaxed)) return;
     const uint64_t shortage = g_vram_short.exchange(0, std::memory_order_relaxed) << 20;
     if (!shortage) return;
@@ -1593,7 +1631,13 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
                                      (device().features().transform_feedback ? (VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
                                                                                   VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
     const gfx::MemoryUse mem_use = use_host ? gfx::MemoryUse::Upload : gfx::MemoryUse::GpuOnly;
-    if (device().create_buffer(bytes, usage, mem_use, &c, "nvn pool mirror") != VK_SUCCESS) {
+    const auto retired = m.retired[ci];
+    const bool was_nonlocal_return = m.chunk_memory[ci] == ChunkMemory::NonlocalReturn;
+    const unsigned age = g_chunk_clock + 1 - retired.tick;
+    const bool nonlocal = try_nonlocal_return(retired.pressure, age, bytes, g_return_bytes) &&
+        prefer_nonlocal_return() &&
+        device().create_buffer(bytes, usage, gfx::MemoryUse::Nonlocal, &c, "nvn returning mirror") == VK_SUCCESS;
+    if (!nonlocal && device().create_buffer(bytes, usage, mem_use, &c, "nvn pool mirror") != VK_SUCCESS) {
         if (!use_host && mirror_capture_on() && device().create_buffer(bytes, usage, gfx::MemoryUse::Upload, &c, "nvn pool mirror (host)") == VK_SUCCESS) {
             use_host = true;
         } else {
@@ -1607,22 +1651,26 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
     VkMemoryPropertyFlags props = 0;
     vmaGetAllocationMemoryProperties(device().allocator(), c.allocation, &props);
     const bool local = (props & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
-    m.chunk_memory[ci] = !local ? ChunkMemory::Host : use_host ? ChunkMemory::UploadLocal : ChunkMemory::Device;
+    if (nonlocal) {
+        g_return_bytes += bytes;
+        m.chunk_memory[ci] = ChunkMemory::NonlocalReturn;
+    } else {
+        m.chunk_memory[ci] = !local ? ChunkMemory::Host : use_host ? ChunkMemory::UploadLocal : ChunkMemory::Device;
+    }
     if (!local) g_activity.host += bytes;
     else if (use_host) g_activity.upload_local += bytes;
     else g_activity.device += bytes;
-    const auto retired = m.retired[ci];
     if (retired.tick) {
-        const unsigned age = g_chunk_clock + 1 - retired.tick;
         m.retired[ci] = {};
         g_activity.rebuilt += bytes;
-        if (age <= 10) ++g_activity.quick;
+        if (age <= kIdleCopySeconds) ++g_activity.quick;
         if (bytes >= (16u << 20)) {
-            const char* placement = !local ? "nonlocal" : use_host ? "upload-local" : "device";
+            const char* placement = nonlocal ? "pressure-host" : !local ? "nonlocal" : use_host ? "upload-local" : "device";
             char msg[192];
             std::snprintf(msg, sizeof msg, "pool %llu chunk %zu rebuilt %llu MiB %s %u s after retirement (%s)",
                           (unsigned long long)m.cap_id, ci, (unsigned long long)(bytes >> 20), placement, age,
-                          retired.pressure ? "pressure" : trim_mode() == TrimMode::Always ? "always" : "pool limit");
+                          was_nonlocal_return ? "idle host" : retired.pressure ? "pressure" :
+                          trim_mode() == TrimMode::Always ? "always" : "pool limit");
             NXLOG_I(kTag, "%s", msg);
             log_report(ReportField::ChunkReuse, "%s", msg);
         }
@@ -3425,6 +3473,7 @@ void vram_watch_budget() {
     const VramLiveInfo vi = vram_live_info_impl();
     const bool watch = vi.budget_live && vi.capture_on && trim_mode() == TrimMode::Auto &&
         vram_near_limit(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb);
+    g_budget_full.store(watch && vi.vram_used_mb >= vi.vram_budget_mb, std::memory_order_relaxed);
     if (vi.budget_live) {
         const auto mb = trim_mode() == TrimMode::Always ? vi.vram_total_mb :
             vram_short_mb(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb);

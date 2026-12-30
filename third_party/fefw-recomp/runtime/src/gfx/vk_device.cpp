@@ -1512,7 +1512,7 @@ VkResult Device::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, Memo
     // [gfx] upload_memory = system: upload buffers go to system memory instead of device-local host-visible memory (video
     // memory mapped through the resizable BAR), so the CPU's writes stay off the PCIe link and the GPU fetches the bytes itself.
     static const bool upload_system = config_get_str("gfx", "upload_memory", "auto") == "system";
-    if (upload_system && use == MemoryUse::Upload) {
+    if ((upload_system && use == MemoryUse::Upload) || use == MemoryUse::Nonlocal) {
         const VkPhysicalDeviceMemoryProperties* mp = nullptr;
         vmaGetMemoryProperties(vma_, &mp);
         uint32_t bits = 0;
@@ -1520,6 +1520,8 @@ VkResult Device::create_buffer(VkDeviceSize size, VkBufferUsageFlags usage, Memo
             const VkMemoryPropertyFlags f = mp->memoryTypes[i].propertyFlags;
             if ((f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && !(f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) bits |= 1u << i;
         }
+        // A nonlocal GPU buffer needs no CPU mapping. Never silently place it in BAR memory.
+        if (!bits && use == MemoryUse::Nonlocal) return VK_ERROR_FEATURE_NOT_PRESENT;
         if (bits) ai.memoryTypeBits = bits;
     }
     VmaAllocationInfo info = {};

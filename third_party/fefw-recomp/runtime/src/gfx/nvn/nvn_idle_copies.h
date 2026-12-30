@@ -12,6 +12,19 @@ namespace nxrt::nvn {
 constexpr uint32_t kIdleCopySeconds = 10;
 constexpr uint32_t kPressureIdleSeconds = 5;
 
+// A rapid return under a full budget can undo a whole trim in a few draws.
+// Bound the PCIe tradeoff to two full size copies. Never split a binding.
+constexpr uint64_t kReturnLimit = 320ull << 20;
+inline bool small_radeon(uint32_t vendor, bool discrete, uint64_t vram) {
+    return vendor == 0x1002 && discrete && vram && vram <= (8ull << 30);
+}
+
+inline bool try_nonlocal_return(bool pressure, uint32_t age, uint64_t bytes, uint64_t live) {
+    // Leave small tails local so they cannot crowd out a full chunk.
+    return pressure && age <= kIdleCopySeconds && bytes >= (128ull << 20) &&
+           bytes <= kReturnLimit && live <= kReturnLimit - bytes;
+}
+
 struct IdleCopy {
     size_t mirror = 0, chunk = 0;
     uint64_t bytes = 0;

@@ -31,6 +31,21 @@ int main() {
     assert(vram_near_limit(7000, 7000, 8192));
 
     constexpr uint64_t kMiB = 1ull << 20;
+    assert(small_radeon(0x1002, true, 8192 * kMiB));
+    assert(!small_radeon(0x1002, false, 8192 * kMiB));
+    assert(!small_radeon(0x10de, true, 8192 * kMiB));
+    assert(!small_radeon(0x1002, true, 0));
+    assert(!small_radeon(0x1002, true, 8193 * kMiB));
+    constexpr uint64_t chunk = 160 * kMiB;
+    assert(try_nonlocal_return(true, 0, chunk, 0));
+    assert(try_nonlocal_return(true, 10, chunk, chunk));
+    assert(!try_nonlocal_return(true, 11, chunk, 0));
+    assert(!try_nonlocal_return(false, 1, chunk, 0));
+    assert(!try_nonlocal_return(true, 1, 60 * kMiB, 0));
+    assert(!try_nonlocal_return(true, 1, chunk, chunk + 1));
+    assert(!try_nonlocal_return(true, 1, chunk, 2 * chunk));
+    assert(!try_nonlocal_return(true, 1, UINT64_MAX, 0));
+
     const std::vector<IdleCopy> all = {{0, 0, 160 * kMiB, 0, false}, {0, 1, 160 * kMiB, 12, false}, {1, 0, 32 * kMiB, 90, true},
                                        {1, 1, 160 * kMiB, 40, false}, {2, 0, 8 * kMiB, 4, false}, {2, 1, 0, 99, false}};
     auto go = pick_idle_copies(all, 100 * kMiB);

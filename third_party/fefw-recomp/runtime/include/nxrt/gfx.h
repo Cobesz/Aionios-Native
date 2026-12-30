@@ -81,7 +81,7 @@ struct ValidationStats {
     std::string first_error;              // text of the first error since the last reset
 };
 
-enum class MemoryUse { GpuOnly, Upload, Readback };   // host-visible memory is mapped persistently
+enum class MemoryUse { GpuOnly, Upload, Readback, Nonlocal };   // Upload and Readback are mapped. Nonlocal is GPU access to system memory.
 
 struct ImageDesc {
     VkImageType type = VK_IMAGE_TYPE_2D;

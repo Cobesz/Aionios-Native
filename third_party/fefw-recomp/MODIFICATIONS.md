@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/include/nxrt/gfx.h`, `runtime/src/gfx/vk_device.cpp`, `runtime/src/gfx/nvn/{api_dlss.h,api_dlss_replay.cpp,nvn_gpu_pool.cpp,nvn_idle_copies.h}` | 2026-12-30 | On Windows with FSR 4 and a small discrete Radeon at its memory limit, try nonlocal memory for up to 320 MiB of large pool copies needed again soon after pressure trimming (#52). |
 | `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_support_scales.h`, `runtime/tests/gfx/test_support_scales.cpp` | 2026-12-30 | Compare the full scale layout when reusing support buffers. Test colliding layouts that caused a grid across battle effects at scaled resolutions (#91). |
 | `runtime/src/gfx/nvn/nvn_spirv_dither.h`, `runtime/src/gfx/nvn/nvn_gpl.cpp`, `runtime/tests/gfx/test_dither_per_pixel.cpp`, `runtime/tests/gfx/effect_fade_spirv.inc`, `runtime/docs/CONFIG.md` | 2026-12-30 | Use rendered pixel centres for the 4 x 4 battle effect fade in XC3. Refresh the preparation key and cover the pattern with an original test shader. |
 | `runtime/src/gfx/nvn/api_dlss_replay.cpp`, `runtime/src/gfx/nvn/nvn_gpu_texture.cpp`, `runtime/tests/gfx/test_nvn_texgpu.cpp` | 2026-12-30 | Size the capture image for both sides of the upscale. Copy depth and stencil separately when tracing draws. Test both combined formats. |

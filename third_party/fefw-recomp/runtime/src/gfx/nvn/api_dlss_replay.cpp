@@ -995,6 +995,11 @@ bool dlss_sizes_in_use(uint32_t in[2], uint32_t out[2]) {
     return true;
 }
 
+bool dlss_fsr4_in_use() {
+    return g_in_use.load(std::memory_order_relaxed) == static_cast<int>(Upscaler::Fsr3) &&
+           extras::temporal_ffx_active_version().rfind("FSR 4", 0) == 0;
+}
+
 const char* dlss_upscaler_in_use() {
     const int u = g_in_use.load(std::memory_order_relaxed);
     return u < 0 ? nullptr : upscaler_name(static_cast<Upscaler>(u));
