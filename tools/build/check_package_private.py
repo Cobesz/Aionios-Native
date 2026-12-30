@@ -5,7 +5,7 @@
 
 Searches every file in the folder (binaries included, as ASCII/UTF-8 and UTF-16LE, case-insensitive) for:
 the user profile folder, the user name, the checkout folder and its parent, and the git user.email - plus any
---needle given. One place is public on purpose and is left out of the search: the "repo" value of the package's
+--needle given. Public identifiers include the declared report domain in the helper and disclosure, and the "repo" value of the package's
 recomplauncher.json (owner/name of the project's repository), which can hold the same word as the user name. Compilers record such paths in assert messages, panic messages and debug-file references, so a
 clean source tree is not enough. Exit 1 and a list of hits when anything is found.
 """
@@ -51,6 +51,21 @@ def declared_repo(manifest):
     return repo.lower().encode("utf-8") if isinstance(repo, str) and repo else None
 
 
+def outside_report_domain(rel, data):
+    """Mask only the public DNS label at the three declared sites for the username check."""
+    rel = rel.replace(os.sep, "/")
+    if rel in ("engine/game_report.py", "usr/share/aionios/engine/game_report.py"):
+        sites = [b'host = "puddz.org"']
+    elif rel in ("runtime/xc3_rt.dll", "usr/share/aionios/runtime/libxc3_rt.so"):
+        sites = [b"private inbox at puddz.org. reports expire after 7 days.",
+                 "仅点击发送才会上传至 puddz.org 的项目维护者私人收件箱".encode()]
+    else:
+        return data
+    for site in sites:
+        data = data.replace(site, site.replace(b"puddz.org", b"<domain>"), 1)
+    return data
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("folder")
@@ -69,6 +84,10 @@ def main():
             if public and os.path.normcase(p) == manifest:
                 data = data.replace(public, b"")
             found = [x for x in pats if x in data]
+            if (b"puddz" in found and os.environ.get("USERNAME", "").lower() == "puddz"
+                    and "puddz" not in [n.lower() for n in a.needle]
+                    and b"puddz" not in outside_report_domain(os.path.relpath(p, a.folder), data)):
+                found.remove(b"puddz")
             if found:
                 hits.append((os.path.relpath(p, a.folder), len(found)))
     if hits:
