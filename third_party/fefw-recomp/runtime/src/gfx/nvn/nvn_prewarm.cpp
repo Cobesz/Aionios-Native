@@ -521,7 +521,7 @@ void saver_main() {
         if (now_tp >= next_cache_save && pipeline_cache_dirty()) {
             next_cache_save = now_tp + std::chrono::seconds(30);
             lk.unlock();
-            pipeline_cache_save();
+            pipeline_cache_checkpoint();
             lk.lock();
         }
     }
