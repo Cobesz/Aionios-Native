@@ -37,7 +37,7 @@ What is in the image
     Aionios                         root CLI wrapper for RecompLauncher
     recomplauncher.json             Easy Setup manifest (Windows + Linux programs, Linux glibc 2.35 / Vulkan 1.3)
     usr/bin/Aionios                 Tauri launcher
-    usr/share/aionios/engine/       xc3_setup.py, shader tools, mod tools, stub sources, hook site tables, nxrecomp headers, fsr4up-vk and fsr4fg-vk sources
+    usr/share/aionios/engine/       xc3_setup.py, shader tools, mod tools, stub sources, hook site tables, nxrecomp headers, fsr4up-vk, fsr4fg-vk and sl-ngx sources
     usr/share/aionios/runtime/      libxc3_rt.so + xc3_rt.map
     usr/share/aionios/tools/        bundled Python 3.12 (with nxrecomp), shader harness, spirv-val
     usr/share/aionios/licenses/     project and third-party licences
@@ -45,8 +45,9 @@ What is in the image
 Notes
 -----
 - The lifted game code is built on your PC into <data>/bin/xc3_boot against libxc3_rt.so; no game code is in the image.
-- DLSS/Streamline and NVIDIA DLSS frame generation have no native Linux runtime; those choices are hidden on Linux.
-  One AMD FSR choice is offered for upscaling and frame generation. FSR 3.1 upscaling and FSR 3 frame generation are
+- On Linux NVIDIA, DLSS/DLAA is built on the PC from NVIDIA's DLSS SDK and the MIT sl-ngx provider when chosen;
+  DLSS Frame Generation remains Windows-only. One AMD FSR choice is offered for upscaling and frame generation.
+  FSR 3.1 upscaling and FSR 3 frame generation are
   built into the runtime; FSR 4.1.2 upscaling and FSR 4.0.2 frame generation are built on this PC from AMD's
   SHA-256-checked FidelityFX SDK DLLs when FSR is first chosen (FSR 4 frame generation needs a Radeon RX 9000 card;
   other cards fall back to FSR 3), using the bundled Zig, and are selected automatically when supported. FSR frame

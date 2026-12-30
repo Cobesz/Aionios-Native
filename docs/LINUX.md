@@ -199,12 +199,15 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - The launcher and early windowed boot were exercised interactively (to the first screen); full windowed play,
   the F1 overlay/HUD editor, F8 bug report and mods are wired through the same code paths as Windows and
   unit-tested, but were not exercised interactively in the automated runs.
-- DLSS/DLAA, NVIDIA Streamline, NVIDIA DLSS frame generation, RenHDrum HD Rumble and Media Foundation movie
-  HLE are unavailable on Linux and their choices are hidden in the launcher and F1 menu on non-Windows devices.
-  The setup `dlss` command fails and `status` reports `dlss: false` on Linux even if Windows DLLs were copied by
-  hand (the native runtime cannot load them); a saved `[dlss] upscaler = dlss` falls back to the built-in temporal
-  upscaler. AMD FSR (one choice: FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and
-  frame generation, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
+- DLSS/DLAA on Linux NVIDIA is implemented through NVIDIA NGX with the MIT `sl-ngx` provider
+  (`runtime/src/gfx/extras/temporal_dlss_ngx.cpp`). `xc3_setup.py dlss` (or choosing DLSS in the launcher) downloads
+  NVIDIA's DLSS SDK v310.9.16 Linux headers/core/model on the player's PC (NVIDIA RTX SDKs License; never committed),
+  builds `libsl_ngx.so` with Zig into `<data>/bin/upscalers/ngx/`, and the runtime loads it with `dlopen`. The F1 and
+  launcher hide DLSS on non-NVIDIA devices. The provider build/loader and setup path were exercised on the AMD test
+  host; **runtime DLSS validation on an NVIDIA RTX card is still pending** (the reporter's RTX 5070 Ti is the first
+  target). DLSS Frame Generation, RenHDrum HD Rumble and Media Foundation movie HLE remain unavailable on Linux. AMD
+  FSR (one choice: FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and frame generation,
+  FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
@@ -254,7 +257,7 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 | `runtime/src/kernel/`, `src/os/sync.cpp`, `src/core/fiber_hle.cpp` | Win32 threads, TLS, events, SRWLOCK/critical sections, waitable objects, fibers | pthreads, futex-backed waits with timeouts, `ucontext` or small asm for fibers; keep priorities and the watchdog |
 | `runtime/src/services/`, `src/diag/` | 13 + 10 `windows.h` users; `dbghelp`/`psapi`/`toolhelp` stack walks; pipes, handles | POSIX leaf services; backtrace/`libunwind` stack walks; signal-based crash reporter |
 | `runtime/src/media/` and `src/services/audren` | XAudio2, WASAPI (`mmdeviceapi.h`), `mmsystem.h`, D3D11VA FFmpeg | SDL3 audio or PipeWire/PulseAudio output backend; FFmpeg VA-API/Vulkan Video for hardware decode; keep CPU decoders |
-| `runtime/src/gfx/extras/` | `win_display.cpp` (Win32 display/HDR), `framegen_ffx.cpp`, `temporal_dlss.cpp`, Streamline import library | Linux display implementation in `platform.cpp`; per-feature Linux backends or documented unavailability (section 4) |
+| `runtime/src/gfx/extras/` | `win_display.cpp` (Win32 display/HDR), `framegen_ffx.cpp`, `temporal_dlss.cpp`, Streamline import library | Linux display implementation in `platform.cpp`; `temporal_dlss_ngx.cpp` over `sl-ngx`/NGX for DLSS/DLAA; DLSS-G presenter still unavailable |
 | `runtime/src/gfx/hw_telemetry.cpp`, `hd_rumble.cpp` | DXGI/PDH queries, `renhdrum.dll` | sysfs/DRM/NVML telemetry; SDL3/hidraw rumble |
 | `runtime/src/gfx/platform.cpp` | SDL3 plus Win32 window handle plumbing | SDL3 Wayland/X11 surface and window properties |
 | `xc3/release/CMakeLists.txt`, `xc3/src/xc3_stub.cpp`, `rt_stub.cpp`, `stub_main.cpp` | MSVC flags, `xc3_rt.dll` + `.lib`, `__declspec(dllexport/dllimport)`, `x2_audio301.cpp` / `x2_opus301.cpp` / `combat/` Win32 bits | Build `libxc3_rt.so` with default-visibility exports where needed; Zig links an ELF `xc3_boot`; replace the four Win32 uses |
@@ -317,8 +320,8 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 | Mods (romfs overlay, `.ips`/`.pchtxt`, cheats, model conversion) | Python tools, built-in patches at setup | Same tools; check case-sensitive path lookups in overlays and archive indexes |
 | Shader cache and `prepare-shaders` | Harness `win-x64`, `spirv-val.exe`, append-only cache | Harness `linux-x64`, Linux `spirv-val`; same cache format and append-only rule |
 | Vulkan replay, resolution, window modes, frame limit, FSR1/NIS/TAAU, cutscene playback | volk/VMA/SDL3 | Same code; SDL3 Wayland/X11 surface; verify on RADV (Steam Deck/Machine, Bazzite) |
-| DLSS / DLAA / NVIDIA Streamline | NVIDIA SDK DLLs downloaded on request | No native Linux runtime: hide the option on Linux (and on non-NVIDIA GPUs) instead of showing an unavailable choice. Linux targets here (Steam Deck, Steam Machine) are AMD anyway |
-| Frame generation | AMD FFX API / DLSS FG | One AMD FSR choice: FSR 3 built into the runtime from the MIT FidelityFX SDK v2.4.0 sources (same library/API as FSR 3.1 upscaling) and FSR 4 through fsr4fg-vk, built on first use from AMD's downloaded DLL and Zig (Radeon RX 9000), falling back to FSR 3 automatically elsewhere. FSR frame generation toggles live in F1; NVIDIA DLSS FG is hidden on Linux |
+| DLSS / DLAA | NVIDIA SDK DLLs downloaded on request (Windows); Linux downloads NVIDIA's DLSS SDK Linux NGX files and builds the MIT `sl-ngx` provider on the player's PC | NVIDIA RTX only; hidden on other GPUs. Windows uses Streamline; Linux uses `temporal_dlss_ngx.cpp` over NGX |
+| Frame generation | AMD FFX API / DLSS FG | One AMD FSR choice: FSR 3 built into the runtime from the MIT FidelityFX SDK v2.4.0 sources (same library/API as FSR 3.1 upscaling) and FSR 4 through fsr4fg-vk, built on first use from AMD's downloaded DLL and Zig (Radeon RX 9000), falling back to FSR 3 automatically elsewhere. FSR frame generation toggles live in F1; NVIDIA DLSS FG stays hidden on Linux until its presenter path is implemented |
 | HDR | Win32 display metadata + Vulkan HDR swapchain | Vulkan HDR swapchain along the SDL3 Wayland/`Gamescope` path (KDE Plasma HDR on Bazzite, Gamescope on Steam Deck OLED); SDR fallback on X11 |
 | Audio (game, film, voice) | XAudio2 / WASAPI, audren HLE, libvorbis/dav1d/libvpx | SDL3 audio or PipeWire/PulseAudio output backend; keep HLE core and CPU decoders |
 | Hardware video decode | FFmpeg D3D11VA (optional download) | FFmpeg VA-API / Vulkan Video; CPU decoders remain the fallback |
@@ -442,7 +445,7 @@ usr/share/applications/aionios.desktop, usr/share/icons/...
 | C++ ABI between Zig-compiled lift and clang-built runtime | Crashes, subtle corruption | Keep the boundary C-compatible; pick one standard library; test early |
 | `fiber_hle` / thread/TLS semantics differ from Win32 | Timing bugs, hangs | Dedicated tests; port the existing watchdog and starvation guards |
 | Fault-driven lazy commit via `SIGSEGV` | Guest memory faults mishandled | Reuse the memory tests; validate address layout on Linux |
-| DLSS/Streamline and NVIDIA frame generation have no native Linux runtime | NVIDIA frame generation unavailable on Linux | Hide DLSS/DLSS-G choices on Linux and non-NVIDIA devices; AMD FSR frame generation implemented (FSR 4 automatically on Radeon RX 9000 with a player-built provider, FSR 3 elsewhere) |
+| NVIDIA DLSS/SL-ngx availability on Linux and no DLSS Frame Generation presenter yet | DLSS/DLAA needs the player-built NGX provider; DLSS-G unavailable on Linux | Build `sl-ngx` on the player's PC from NVIDIA's SDK, hide DLSS on non-NVIDIA devices, keep FSR frame generation offered (FSR 4 automatically on Radeon RX 9000 with a player-built provider, FSR 3 elsewhere); DLSS-G is a later presenter step |
 | HDR on X11 / Wayland / Gamescope differs | HDR broken on some sessions | SDR fallback; test Plasma Wayland and Gamescope separately |
 | WebKitGTK bundling in AppImage | Launcher fails on minimal hosts | Prove in Phase 0/3; bundle or document the single host dependency |
 | Steam Deck performance and 16 GB RAM | Frame rate below target | Measure after parity; LTO and later Linux PGO |

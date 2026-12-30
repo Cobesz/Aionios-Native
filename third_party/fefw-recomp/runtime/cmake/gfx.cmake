@@ -54,8 +54,9 @@ list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "nvn_a2b_off[.]cpp$")    # the transc
 # HD Rumble: RenHDrum's recomp bridge (third_party/renhdrum, MIT OR Apache-2.0), compiled in; it loads renhdrum.dll from next to the
 # executable at run time and does nothing without it. RH_HOST_SDL_SYMBOLS: SDL is static here, src/gfx/hd_rumble.cpp names its functions.
 if(WIN32)
-    # Windows keeps framegen.cpp (DLSS-G + FSR through the signed AMD DLL); framegen_linux.cpp is the Linux implementation.
-    list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/framegen_linux[.]cpp$")
+    # Windows keeps framegen.cpp (DLSS-G + FSR through the signed AMD DLL); framegen_linux.cpp and the Linux NGX DLSS
+    # backend temporal_dlss_ngx.cpp are the Linux implementations.
+    list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/(framegen_linux|temporal_dlss_ngx)[.]cpp$")
     list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c")
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c" PROPERTIES
         COMPILE_DEFINITIONS "RH_HOST_SDL_SYMBOLS=1" COMPILE_OPTIONS "-w")

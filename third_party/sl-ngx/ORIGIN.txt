@@ -1,0 +1,8 @@
+sl-ngx (MIT) - NVIDIA DLSS, DLSS Ray Reconstruction and DLSS Frame Generation for Vulkan on Linux,
+behind NVIDIA Streamline's MIT public interface, implemented on top of NVIDIA NGX from the user's own DLSS SDK.
+Upstream: https://github.com/Aurora-Viewer/sl-ngx, commit 98a6421027b796405045d7510efba380c1059e82.
+
+Vendored here: include/ (Streamline public headers, MIT, see include/sl/LICENSE-Streamline.txt), src/,
+LICENSE, README.md, Makefile, CMakeLists.txt, exports.map. No NVIDIA DLSS SDK file or binary is kept here:
+the provider is built on the player's own PC against NVIDIA's DLSS SDK, downloaded on demand.
+Local change for Aionios Native: line endings and trailing whitespace in include/sl/* are normalised to the repository style.

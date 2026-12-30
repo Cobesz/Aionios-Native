@@ -63,6 +63,12 @@ class RecompLauncherManifestTests(unittest.TestCase):
         self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "src" / "fsr4fg.cpp").is_file())
         self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "data" / "model.json").is_file())
 
+    def test_linux_package_ships_the_sl_ngx_source(self):
+        src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
+        self.assertIn('"sl-ngx"', src)
+        self.assertTrue((ROOT / "third_party" / "sl-ngx" / "src" / "sl_ngx.cpp").is_file())
+        self.assertTrue((ROOT / "third_party" / "sl-ngx" / "include" / "sl" / "sl_helpers_vk.h").is_file())
+
 
 class ReleaseWorkflowTests(unittest.TestCase):
     def test_linux_builds_share_compiler_setup(self):

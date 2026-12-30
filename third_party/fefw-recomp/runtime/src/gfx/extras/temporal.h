@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling / anti-aliasing on the HDR scene before the game's tone map: AMD FSR 3.1 and FSR 4 (FidelityFX API, temporal_ffx.cpp) and NVIDIA DLSS /
-// DLAA (Streamline, temporal_dlss.cpp). On Windows both SDKs are loaded at run time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources
-// (cmake/ffx_framegen.cmake, SDK v2.4.0) and FSR 4 is loaded at run time from a native .so.
+// DLAA (Streamline on Windows, temporal_dlss.cpp; NGX behind sl-ngx on Linux, temporal_dlss_ngx.cpp). On Windows both SDKs are loaded at run
+// time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources (cmake/ffx_framegen.cmake, SDK v2.4.0), FSR 4 is loaded at run time from a
+// native .so, and DLSS/DLAA is loaded from the player-built libsl_ngx.so.
 //
 // Inputs (docs/S14.md, "Temporal upscaling"):
 //   colour   the HDR scene the tone-map draw samples (the same interception as the spatial scene upscaler, nvn_replay.cpp)
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace nxrt::extras {
 
@@ -108,5 +110,11 @@ PFN_vkGetInstanceProcAddr streamline_preinit();
 bool streamline_framegen_available();
 void streamline_check_framegen(VkPhysicalDevice physical);
 void streamline_shutdown();   // after swapchains/resources, before destroying the Vulkan device; keep interposer mapped
+#ifndef _WIN32
+// Linux NGX (sl-ngx) provider hooks: called by vk_device.cpp before/after Vulkan instance and device creation.
+bool dlss_ngx_instance_extensions(std::vector<const char*>& out);
+bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, std::vector<const char*>& out);
+bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index);
+#endif
 
 }  // namespace nxrt::extras

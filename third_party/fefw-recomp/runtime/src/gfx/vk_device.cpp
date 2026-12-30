@@ -692,6 +692,22 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     dbg.pUserData = impl_;
     if (vfeat_ok) vfeat.pNext = &dbg;   // messages from instance creation and destruction too
 
+#ifndef _WIN32
+    {   // Linux NGX DLSS: sl-ngx asks for instance extensions before the instance exists (manual hooking).
+        std::vector<const char*> ngx_iexts;
+        if (extras::dlss_ngx_instance_extensions(ngx_iexts)) {
+            for (const char* e : ngx_iexts) {
+                if (!e || !*e) continue;
+                bool have = false;
+                for (const char* x : inst_exts) if (!std::strcmp(x, e)) { have = true; break; }
+                if (have) continue;
+                if (has_iext(e)) inst_exts.push_back(e);
+                else NXLOG_W(kTag, "DLSS: required Vulkan instance extension %s is not available", e);
+            }
+        }
+    }
+#endif
+
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = desc.app_name.c_str();
     app.applicationVersion = 1;
@@ -1185,6 +1201,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
                 NXLOG_W(kTag, "FSR frame generation needs 3 spare queues in the graphics family or a second present-capable family: none; frame generation off");
         }
     }
+#ifndef _WIN32
+    if (props_.vendorID == 0x10DE) {   // NVIDIA NGX DLSS: device extensions sl-ngx/NGX needs (manual hooking)
+        std::vector<const char*> ngx_dexts;
+        if (extras::dlss_ngx_device_extensions(instance_, physical_, ngx_dexts)) {
+            for (const char* e : ngx_dexts) {
+                if (!e || !*e) continue;
+                if (!has_dext(e)) {
+                    NXLOG_W(kTag, "DLSS: required Vulkan device extension %s is not available on this driver", e);
+                    continue;
+                }
+                bool have = false;
+                for (const char* x : dev_exts) if (!std::strcmp(x, e)) { have = true; break; }
+                if (!have) dev_exts.push_back(e);
+            }
+        }
+    }
+#endif
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &en};
     dci.queueCreateInfoCount = qci_count;
     dci.pQueueCreateInfos = qcis;
@@ -1212,6 +1245,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     count_view_destroys();
     cmd_thread_install();
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+#ifndef _WIN32
+    extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0);
+#endif
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues, fg_family, fg_first);
 
     uint32_t nq = 0;

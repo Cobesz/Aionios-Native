@@ -1460,7 +1460,7 @@
     {
       "id": "upscaler",
       "label": "Upscaler",
-      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs Windows and an RTX card (hidden on other devices). AMD FSR is one choice: it uses FSR 4 automatically when the card and AMD's provider offer it (Radeon RX 6000, 7000 or 9000, or a newest Ryzen chip with built-in graphics), otherwise FSR 3.1 on every card. NVIDIA's or AMD's files are downloaded and prepared the first time one of theirs is chosen.",
+      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an NVIDIA RTX card: Windows uses Streamline, Linux builds the NGX provider from NVIDIA's DLSS SDK on this PC when DLSS is chosen (hidden on other devices). AMD FSR is one choice: it uses FSR 4 automatically when the card and AMD's provider offer it (Radeon RX 6000, 7000 or 9000, or a newest Ryzen chip with built-in graphics), otherwise FSR 3.1 on every card. NVIDIA's or AMD's files are downloaded and prepared the first time one of theirs is chosen.",
       "in": "main",
       "choices": [
         {

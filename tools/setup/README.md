@@ -84,10 +84,13 @@ chosen and the files are missing; if the download fails the runtime falls back t
 With `[dlss] frame_gen = 1` (the launcher's Frame generation) two more files come from the same release:
 `sl.dlss_g` and `nvngx_dlssg` (about 8 MB, checked against `DLSSG_FILES`). `dlss` and `play` fetch them only then.
 
-On Linux there is no native Streamline/DLSS runtime: the `dlss` command fails with an explanation, `status` reports
-`dlss: false` even if Windows DLLs were copied into `bin/upscalers/streamline`, and a saved `[dlss] upscaler = dlss`
-falls back to the built-in temporal upscaler. The launcher and F1 menu hide the DLSS choices there; use AMD FSR or
-the built-in temporal upscaler.
+On Linux, `dlss` prepares NVIDIA DLSS/DLAA through NVIDIA NGX with the MIT `sl-ngx` provider instead of Streamline:
+it downloads the v310.9.16 DLSS SDK Linux headers, `libnvsdk_ngx.a` and `libnvidia-ngx-dlss.so.310.9.16` from
+NVIDIA's DLSS repository into `<data>/cache/ngx` (NVIDIA RTX SDKs License; never in the repository), checks their
+SHA-256 checksums, and builds `libsl_ngx.so` with the player's Zig compiler into `<data>/bin/upscalers/ngx/` beside the
+model library. `play` does the same first when `[dlss] upscaler = dlss` or `[upscale] mode = dlss/dlaa` is selected,
+and `status` reports `dlss: true` once the provider is ready. The runtime loads `libsl_ngx.so` for NVIDIA GPUs on
+Linux (`temporal_dlss_ngx.cpp`); non-NVIDIA devices hide DLSS. DLSS Frame Generation remains Windows-only.
 
 ## AMD FSR
 

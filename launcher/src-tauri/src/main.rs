@@ -396,7 +396,9 @@ fn status(st: State<AppState>) -> serde_json::Value {
     let p = &st.paths;
     let vendor = gpu_vendor();
     let windows = cfg!(windows);
-    let dlss = windows && vendor == "nvidia";
+    // Linux uses the sl-ngx NGX provider built on the player's PC; DLSS Frame Generation is still Windows-only.
+    let dlss = vendor == "nvidia" && (windows || cfg!(target_os = "linux"));
+    let dlss_framegen = windows && vendor == "nvidia";
     let mut v = serde_json::json!({
         "app": p.app, "data": p.data, "release_ok": p.python().is_file() && p.engine().is_file(),
         "version": env!("CARGO_PKG_VERSION"), "busy": st.job.lock().unwrap().is_some(),
@@ -407,7 +409,7 @@ fn status(st: State<AppState>) -> serde_json::Value {
             "os": if windows { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" },
             "gpu": vendor,
             "dlss": dlss,
-            "dlss_framegen": dlss,
+            "dlss_framegen": dlss_framegen,
             "fsr": true,
             "fsr_framegen": true,
         },

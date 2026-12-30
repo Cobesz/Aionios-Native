@@ -462,7 +462,7 @@ NXTEST(preset_old_defaults_migrate_without_custom) {
     std::filesystem::remove(main_path, ec);
 }
 
-NXTEST(hydrate_game3d_dlss_falls_back_to_temporal_on_linux) {
+NXTEST(hydrate_game3d_keeps_dlss_for_streamline_or_ngx) {
     namespace play = nxrt::play;
     const auto path = temp_ini("dlss_linux");
     {
@@ -471,11 +471,7 @@ NXTEST(hydrate_game3d_dlss_falls_back_to_temporal_on_linux) {
     }
     CHECK(config_load_file(path.string().c_str()));
     const play::Game3dSettings g = play::hydrate_game3d_from_config();
-#ifdef _WIN32
-    CHECK(g.upscaler == "dlss");
-#else
-    CHECK(g.upscaler == "taau");   // Linux has no native Streamline/DLSS runtime: show the built-in fallback
-#endif
+    CHECK(g.upscaler == "dlss");   // Windows Streamline and Linux NGX both keep the DLSS choice
     std::error_code ec;
     std::filesystem::remove(path, ec);
 }
