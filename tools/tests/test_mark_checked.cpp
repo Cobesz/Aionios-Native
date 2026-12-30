@@ -36,11 +36,13 @@ int main() {
     assert(bind_button(items, action, target, 123, kR3));
     assert(target[kR3] == kMark && target[kZR] == 23);
 
-    assert(main_ready(false, false, 0, UINT32_MAX));
-    assert(!main_ready(true, false, 0, UINT32_MAX));
-    assert(!main_ready(false, true, 0, UINT32_MAX));
-    assert(!main_ready(false, false, 1, UINT32_MAX));
-    assert(!main_ready(false, false, 0, 0));
+    // The same idle callback is restored after saving, even while Quick Save stays disabled.
+    constexpr uint64_t idle = 0xabcad0;
+    assert(main_ready(idle, false, 0, UINT32_MAX));
+    assert(!main_ready(kQuickSaveUpdate, false, 0, UINT32_MAX));
+    assert(!main_ready(idle, true, 0, UINT32_MAX));
+    assert(!main_ready(idle, false, 1, UINT32_MAX));
+    assert(!main_ready(idle, false, 0, 0));
 
     assert(tip_available(206, 0) && !tip_available(207, 1));
     assert(tip_available(219, 2) && !tip_available(220, 2));

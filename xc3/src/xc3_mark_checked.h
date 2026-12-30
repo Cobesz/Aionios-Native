@@ -34,9 +34,11 @@ inline bool valid_list(uint64_t begin, uint64_t end, unsigned stride, unsigned l
     return begin && end > begin && stride && (end - begin) % stride == 0 && (end - begin) / stride <= limit;
 }
 
-// The main menu still dispatches button events while Quick Save is in progress.
-inline bool main_ready(bool saving, bool blocked, uint32_t dialog, uint32_t destination) {
-    return !saving && !blocked && !dialog && destination == UINT32_MAX;
+// The menu installs this update callback for the duration of Quick Save. Its completion
+// flag at 0xfebf8 stays set until the menu resets and only disables another Quick Save.
+constexpr uint64_t kQuickSaveUpdate = 0xabcae0;
+inline bool main_ready(uint64_t update_offset, bool blocked, uint32_t dialog, uint32_t destination) {
+    return update_offset != kQuickSaveUpdate && !blocked && !dialog && destination == UINT32_MAX;
 }
 
 // Match the Tips badge's expansion pass check before testing story flags.

@@ -570,7 +570,7 @@ template<Menu& menu> void event(Ctx* c) {
     if (!e || !guide.enabled || row != guide.row || !page ||
         read<uint32_t>(e + 4) != kAction || (read<uint8_t>(e + 8) & 4) ||
         !nxrt::mem::is_mapped(page, menu.page_size) ||
-        (&menu == &main_menu && !main_ready(read<uint8_t>(page + 0xfebf8), read<uint8_t>(page + 0xfece4),
+        (&menu == &main_menu && !main_ready(read<uint64_t>(page + 0x78) - base, read<uint8_t>(page + 0xfece4),
                                             read<uint32_t>(page + 0xfec50), read<uint32_t>(page + 0xfece0))) ||
         (&menu == &classes && !matches_picker(row, read<uint32_t>(page + 0x323c), read<uint32_t>(page + 0x138))) ||
         (&menu == &drills && read<uint32_t>(page + 0x2550) != 0)) {
