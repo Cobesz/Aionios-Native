@@ -219,8 +219,8 @@ void next_page(Ctx* c, uint64_t menu) {
         w.closing = false;
         // Until the destination draws its background, the field camera is
         // still visible underneath. Keep the outgoing picture during those
-        // first eight 30 Hz menu steps. Always expire if the menu stops.
-        w.transition = 8;
+        // first five 30 Hz menu steps. Always expire if the menu stops.
+        w.transition = 5;
         nxrt::set_menu_transition(true);
         saved.x[0] = 0;
     } else {
