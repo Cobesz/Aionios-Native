@@ -1126,6 +1126,43 @@ void for_regions_exclusive(uint64_t addr, uint64_t size, Fn&& fn) {
     g_busy.fetch_sub(1, std::memory_order_seq_cst);
 }
 
+#ifndef _WIN32
+void prepare_vamm_write(uint64_t addr, uint64_t size) {
+    if (size < kPage || addr > UINT64_MAX - size || !capture_owns_vamm()) return;
+    const uint64_t lo = (addr + kPage - 1) & ~(kPage - 1);
+    const uint64_t hi = (addr + size) & ~(kPage - 1);
+    if (hi <= lo) return;
+    for_regions_exclusive(lo, hi - lo, [](Region* r, uint64_t first, uint64_t count) {
+        if (!r->vamm || !r->protect) return;
+        // Never change a guard, a foreign protection or an unmapped page. Split at
+        // reservation boundaries just as capture_poll does when it re-arms them.
+        for (uint64_t start = first, end; start < first + count; start = end) {
+            const uint64_t a = r->base + start * kPage;
+            end = std::min(first + count, (reservation_end(a) - r->base) / kPage);
+            const uint64_t n = end - start;
+            if (!all_set(r->prot.get(), start, n) || any_set(r->guard.get(), start, n) ||
+                any_set(r->ban.get(), start, n) || !all_mapped(a, a + n * kPage)) continue;
+            void* ptr = reinterpret_cast<void*>(a);
+            MEMORY_BASIC_INFORMATION mbi{};
+            if (!VirtualQuery(ptr, &mbi, sizeof mbi) || mbi.Protect != PAGE_READONLY ||
+                mbi.BaseAddress != ptr || mbi.RegionSize < n * kPage) continue;
+            DWORD old = 0;
+            if (!VirtualProtect(ptr, n * kPage, PAGE_READWRITE, &old)) continue;
+            if (old != PAGE_READONLY) {
+                DWORD tmp = 0;
+                VirtualProtect(ptr, n * kPage, old, &tmp);
+                continue;
+            }
+            // Keep the previous capture valid for readers in flight, as in release_page.
+            // If a submit re-arms the range before the copy ends, later stores fault again.
+            set_bits(r->prot.get(), start, n, false);
+            set_bits(r->written.get(), start, n, true);
+            set_bits(r->wdirty.get(), start >> 6, ((end - 1) >> 6) - (start >> 6) + 1, true);
+        }
+    });
+}
+#endif
+
 void forget(uint64_t addr, uint64_t size, bool ban) {
     for_regions_exclusive(addr, size, [ban](Region* r, uint64_t first, uint64_t count) {
         if (ban) set_bits(r->ban.get(), first, count, true);

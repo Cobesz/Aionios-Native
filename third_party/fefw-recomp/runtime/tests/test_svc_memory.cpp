@@ -721,6 +721,64 @@ NXTEST(map_physical_memory_dmabuf_backed) {
     std::fclose(tf);
     teardown();
 }
+
+NXTEST(vamm_movie_write_preserves_capture_and_partial_edges) {
+    namespace ww = nxrt::mem::ww;
+    setup();
+    constexpr uint64_t pages = 132;  // dirty bitmap words and 64 KiB boundaries
+    const uint64_t addr = mem::kAliasBase + 0x80000;
+    const uint64_t size = pages * kPg;
+    CHECK_EQ(svc(0x2C, addr, size).rc, 0u);
+    FILE* tf = std::tmpfile();
+    REQUIRE(tf != nullptr);
+    const int fd = fileno(tf);
+    CHECK_EQ(ftruncate(fd, static_cast<off_t>(size)), 0);
+    CHECK(mem::host_dmabuf_bind(addr, size, fd));
+    ww::set_capture_owns_vamm(true);
+    ww::Region* r = ww::region_create(addr, size);
+    REQUIRE(r != nullptr);
+    REQUIRE(ww::arm(r, 0, pages));
+
+    const auto faults = ww::faults();
+    ww::prepare_vamm_write(addr + 1, kPg);
+    ww::prepare_vamm_write(UINT64_MAX - 100, size);
+    CHECK(ww::all_armed(r, 0, pages));
+    ww::prepare_vamm_write(addr + 32, size - 64);
+    for (uint64_t p = 1; p < pages - 1; ++p) *word_at(addr + p * kPg) = uint32_t(p);
+    CHECK_EQ(ww::faults(), faults);
+    CHECK(ww::all_valid(r, 0, pages));
+    std::vector<uint64_t> out;
+    ww::capture_poll(r, out);
+    CHECK_EQ(out.size(), pages - 2);
+    for (size_t i = 0; i < out.size(); ++i) CHECK_EQ(out[i], i + 1);
+
+    // Poll restored protection. Partial pages still follow the original fault path.
+    *word_at(addr + 32) = 1;
+    *word_at(addr + kPg) = 1;
+    *word_at(addr + size - 64) = 1;
+    CHECK_EQ(ww::faults(), faults + 3);
+    out.clear();
+    ww::capture_poll(r, out);
+    CHECK((out == std::vector<uint64_t>{0, 1, pages - 1}));
+
+    // A concurrent submit can re-arm the span before the actual copy starts.
+    ww::prepare_vamm_write(addr, size);
+    out.clear();
+    ww::capture_poll(r, out);
+    CHECK_EQ(out.size(), pages);
+    *word_at(addr + 65 * kPg) = 0x4321;
+    out.clear();
+    ww::capture_poll(r, out);
+    CHECK((out == std::vector<uint64_t>{65}));
+
+    ww::region_destroy(r);
+    ww::set_capture_owns_vamm(false);
+    CHECK(mem::host_dmabuf_unbind(addr, size));
+    CHECK_EQ(svc(0x2D, addr, size).rc, 0u);
+    std::fclose(tf);
+    teardown();
+}
+
 // VAMM pages backed by a dma-buf (AMD/RADV GPU pools) use page protection for write tracking: a write to the same
 // value still faults, capture_poll re-arms the page and reports it, and the page stays valid afterwards.
 NXTEST(vamm_dmabuf_write_protection_tracks_writes) {

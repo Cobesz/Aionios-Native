@@ -57,6 +57,11 @@ bool region_is_vamm(const Region* r);
 // poll). The pages STAY armed and valid: the caller copies their bytes now and keeps the copy current. A reservation that cannot be queried
 // (unmapped) drops its armed pages the old way (written, not valid) instead of appending them.
 void capture_poll(Region* r, std::vector<uint64_t>& out);
+#ifndef _WIN32
+// Immediately before a known contiguous overwrite. Only full, armed dma-buf pages are prepared.
+// The original writer still runs and faults normally on anything we leave protected.
+void prepare_vamm_write(uint64_t addr, uint64_t size);
+#endif
 // The caller keeps all regions alive and gives each a separate result vector. Returns false without polling
 // when there is too little independent work or ranges overlap. On success replaces every result before returning.
 struct CapturePoll {
