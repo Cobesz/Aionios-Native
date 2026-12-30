@@ -84,6 +84,11 @@ chosen and the files are missing; if the download fails the runtime falls back t
 With `[dlss] frame_gen = 1` (the launcher's Frame generation) two more files come from the same release:
 `sl.dlss_g` and `nvngx_dlssg` (about 8 MB, checked against `DLSSG_FILES`). `dlss` and `play` fetch them only then.
 
+On Linux there is no native Streamline/DLSS runtime: the `dlss` command fails with an explanation, `status` reports
+`dlss: false` even if Windows DLLs were copied into `bin/upscalers/streamline`, and a saved `[dlss] upscaler = dlss`
+falls back to the built-in temporal upscaler. The launcher and F1 menu hide the DLSS choices there; use AMD FSR or
+the built-in temporal upscaler.
+
 ## AMD FSR
 
 `[dlss] upscaler = fsr` and `[dlss] frame_gen = fsr` hand the calls to AMD FSR through the FidelityFX API

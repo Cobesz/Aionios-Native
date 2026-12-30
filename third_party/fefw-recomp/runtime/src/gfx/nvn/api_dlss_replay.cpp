@@ -85,7 +85,12 @@ UpscalerWord parse_upscaler_str(std::string u) {
     // One FSR choice: FSR 4 when the provider offers it for this card, FSR 3.1 otherwise. The old fsr3/fsr4 words
     // are accepted as the same choice so existing nxrt.ini files keep working.
     if (u == "fsr" || u == "fsr3" || u == "fsr4") return {Upscaler::Fsr3, "fsr"};
+#ifndef _WIN32
+    // Linux has no native Streamline/DLSS runtime: a saved or live "dlss" choice runs the built-in temporal upscaler.
+    if (u == "dlss") return {Upscaler::Taau, "taau"};
+#else
     if (u == "dlss") return {Upscaler::Dlss, "dlss"};
+#endif
     if (u == "auto") return {Upscaler::Auto, "auto"};
     return {Upscaler::Taau, "taau", false};
 }
@@ -94,6 +99,14 @@ const Settings& settings() {
     static Settings s = [] {
         Settings r;
         const std::string u = config_get_str("dlss", "upscaler", "taau");
+#ifndef _WIN32
+        {
+            std::string lu = u;
+            for (char& c : lu) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (lu == "dlss")
+                NXLOG_W(kTag, "[dlss] upscaler = dlss is not available on Linux (no native Streamline/DLSS runtime): using the built-in temporal upscaler; choose AMD FSR for temporal upscaling");
+        }
+#endif
         const UpscalerWord w = parse_upscaler_str(u);
         r.upscaler = w.u;
         if (!w.known) NXLOG_W(kTag, "[dlss] upscaler = %s is not known: taau", u.c_str());
@@ -946,7 +959,10 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
         static bool told = false;
         if (!told) {
             told = true;
-            NXLOG_W(kTag, "%s is not available (its DLLs missing, Streamline not started, or it failed: see the line before): the built-in temporal upscaler is used", upscaler_name(u));
+            if (u == Upscaler::Dlss)
+                NXLOG_W(kTag, "DLSS (Streamline) is not available (its DLLs are missing or Streamline could not start): the built-in temporal upscaler is used");
+            else
+                NXLOG_W(kTag, "%s is not available (its files are missing or it failed; see the log above): the built-in temporal upscaler is used", upscaler_name(u));
         }
     }
 

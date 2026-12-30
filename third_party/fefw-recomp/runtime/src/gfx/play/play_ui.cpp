@@ -1271,8 +1271,8 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
     card_graphics_preset(host, p);
 
     card_group("超分与抗锯齿", "Upscaling & Anti-Aliasing");
+    const nvn::UpscaleCaps caps = nvn::upscale_caps();
     {
-        const nvn::UpscaleCaps caps = nvn::upscale_caps();
         std::vector<const char*> up_keys, up_zh, up_en;
         for (int i = 0; i < kGame3dUpCount; ++i) {
             if (std::strcmp(kGame3dUpKeys[i], "dlss") == 0 && !caps.dlss) continue;
@@ -1310,7 +1310,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             }
         }
         // The mode: the share of the output the 3D scene renders at, named after the upscaler (DLSS / FSR modes, plain shares when off)
-        const bool is_dlss = g3d.upscaler == "dlss", is_off = g3d.upscaler == "bilinear";
+        const bool is_dlss = g3d.upscaler == "dlss" && caps.dlss, is_off = g3d.upscaler == "bilinear";
         const char* const* mzh = is_dlss ? kModeDlssZh : is_off ? kModeOffZh : kModeTemporalZh;
         const char* const* men = is_dlss ? kModeDlssEn : is_off ? kModeOffEn : kModeTemporalEn;
         if (card_choice("game_res", "渲染质量", "Render quality",
@@ -1352,7 +1352,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                                         "(~2-3.5 GiB), and the add-on scenes are where it runs out first; a lower step is safer."));
             ImGui::PopStyleColor();
         }
-        if (g3d.upscaler == "dlss") {
+        if (g3d.upscaler == "dlss" && caps.dlss) {
             // DLSS runs through Streamline, which has to be loaded before the Vulkan device: switching to it live works only when the
             // game started with it (or with auto and the DLLs there); otherwise the choice is saved and applies at the next start.
             if (!extras::temporal_dlss_started()) {

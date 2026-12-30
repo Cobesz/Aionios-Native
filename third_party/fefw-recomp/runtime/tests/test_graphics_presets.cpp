@@ -462,6 +462,24 @@ NXTEST(preset_old_defaults_migrate_without_custom) {
     std::filesystem::remove(main_path, ec);
 }
 
+NXTEST(hydrate_game3d_dlss_falls_back_to_temporal_on_linux) {
+    namespace play = nxrt::play;
+    const auto path = temp_ini("dlss_linux");
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "[dlss]\nupscaler = dlss\n";
+    }
+    CHECK(config_load_file(path.string().c_str()));
+    const play::Game3dSettings g = play::hydrate_game3d_from_config();
+#ifdef _WIN32
+    CHECK(g.upscaler == "dlss");
+#else
+    CHECK(g.upscaler == "taau");   // Linux has no native Streamline/DLSS runtime: show the built-in fallback
+#endif
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
 NXTEST(preset_mark_custom_clears_saved_baseline) {
     namespace play = nxrt::play;
     const auto main_path = temp_ini("markcustom");

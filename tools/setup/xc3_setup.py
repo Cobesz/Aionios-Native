@@ -1984,6 +1984,9 @@ def sha256_file(p):
 
 
 def dlss_ready(L):
+    if not IS_WIN:
+        # Linux has no native Streamline/DLSS runtime: Windows DLLs copied into bin/upscalers/streamline cannot be loaded.
+        return False
     d = dlss_dir(L)
     return all((d / n).is_file() for n in dlss_files(L))
 
@@ -2556,8 +2559,7 @@ def cmd_dlss(a):
     L = Layout(a)
     r = Reporter(L.logs / "setup.log")
     if not IS_WIN:
-        r.log("dlss: NVIDIA Streamline/DLSS is not available on Linux (no native runtime); TAAU/FSR are used instead")
-        return EXIT_OK
+        return r.fail("NVIDIA DLSS is only available on Windows (no native Streamline/DLSS runtime on Linux); use AMD FSR or the built-in temporal upscaler instead")
     return EXIT_OK if ensure_dlss(L, r) else EXIT_FAIL
 
 
@@ -2860,7 +2862,7 @@ def play_once(a, seconds):
             print("warning: could not write prepare.done: %s" % e, flush=True)
     # DLSS chosen (in the launcher, or in the F1 page last time) but NVIDIA's DLLs not here yet: fetch them first. On failure
     # the runtime says so in its log and upscales with the built-in temporal upscaler instead.
-    if (wants_dlss(L) or wants_framegen(L)) and not dlss_ready(L):
+    if IS_WIN and (wants_dlss(L) or wants_framegen(L)) and not dlss_ready(L):
         ensure_dlss(L, Reporter(L.logs / "setup.log"))
     if (wants_fsr(L) or wants_fsr_framegen(L)) and not fsr_ready(L):
         ensure_fsr(L, Reporter(L.logs / "setup.log"))

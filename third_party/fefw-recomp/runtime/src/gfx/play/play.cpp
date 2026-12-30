@@ -430,6 +430,9 @@ Game3dSettings hydrate_game3d_from_config_impl() {
     for (char& c : up) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (up == "auto") up = extras::temporal_dlss_started() ? "dlss" : "fsr";
     if (up == "fsr3" || up == "fsr4") up = "fsr";   // legacy words of the single FSR choice
+#ifndef _WIN32
+    if (up == "dlss") up = "taau";   // no native Streamline/DLSS runtime on Linux; show the built-in fallback
+#endif
     if (up != "dlss" && up != "fsr" && up != "taau" && up != "bilinear") up = "taau";
     r.upscaler = up;
     r.dlss_preset = extras::dlss_preset_current();

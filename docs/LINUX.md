@@ -201,8 +201,10 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   unit-tested, but were not exercised interactively in the automated runs.
 - DLSS/DLAA, NVIDIA Streamline, NVIDIA DLSS frame generation, RenHDrum HD Rumble and Media Foundation movie
   HLE are unavailable on Linux and their choices are hidden in the launcher and F1 menu on non-Windows devices.
-  AMD FSR (one choice: FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and frame
-  generation, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
+  The setup `dlss` command fails and `status` reports `dlss: false` on Linux even if Windows DLLs were copied by
+  hand (the native runtime cannot load them); a saved `[dlss] upscaler = dlss` falls back to the built-in temporal
+  upscaler. AMD FSR (one choice: FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and
+  frame generation, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
