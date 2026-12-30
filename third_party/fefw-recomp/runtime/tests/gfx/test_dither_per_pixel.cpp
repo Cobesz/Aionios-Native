@@ -15,6 +15,7 @@
 #include "test_framework.h"
 
 #include "dither_per_pixel_spirv.inc"
+#include "effect_fade_spirv.inc"
 #include "nvn/nvn_shaders.h"
 #include "nvn/nvn_spirv_dither.h"
 
@@ -95,6 +96,56 @@ NXTEST(refuses_broken_words) {
     CHECK(!nxrt::nvn::dither_per_pixel(none));
 }
 
+NXTEST(effect_fade_only_changes_the_two_matrix_coordinates) {
+    const std::vector<uint32_t> original(std::begin(kEffectFadeSpv), std::end(kEffectFadeSpv));
+    auto w = original;
+    REQUIRE(nxrt::nvn::dither_per_pixel(w));
+    CHECK(valid(w));
+    // All original instructions remain. Only the two Fma coordinate operands
+    // change. In particular the other division still feeds the colour output.
+    REQUIRE(w.size() > original.size());
+    size_t cursor = 5;
+    int changed = 0;
+    for (size_t i = 5; i < original.size(); i += original[i] >> 16) {
+        const auto n = original[i] >> 16;
+        while (cursor < w.size() && (w[cursor] != original[i] ||
+               (n >= 3 && w[cursor + 2] != original[i + 2]))) {
+            cursor += w[cursor] >> 16;
+        }
+        REQUIRE(cursor + n <= w.size());
+        for (size_t j = 0; j < n; ++j) {
+            if (w[cursor + j] == original[i + j]) continue;
+            CHECK_EQ(original[i] & 0xffffu, 12u);  // OpExtInst
+            CHECK_EQ(original[i + 4], 50u);       // Fma
+            CHECK_EQ(j, 5u);
+            CHECK(w[cursor + j] >= original[3]);
+            ++changed;
+        }
+        cursor += n;
+    }
+    CHECK_EQ(changed, 2);
+    const auto patched = w;
+    CHECK(!nxrt::nvn::dither_per_pixel(w));
+    CHECK(w == patched);
+
+    // Partial matches must leave both axes and every unrelated scale use alone.
+    for (int missing = 0; missing < 3; ++missing) {
+        w = original;
+        for (size_t i = 5; i < w.size(); i += w[i] >> 16) {
+            const auto op = w[i] & 0xffffu;
+            if (missing == 0 && op == 252) w[i] = (1u << 16) | 253u;  // Return instead of Kill
+            if (missing == 1 && op == 43 && w[i + 3] == 0x3f70f0f1u) w[i + 3] = 0;
+            if (missing == 2 && op == 12 && w[i + 4] == 50) {
+                w[i + 5] = w[i - 2];
+                break;
+            }
+        }
+        const auto before = w;
+        CHECK(!nxrt::nvn::dither_per_pixel(w));
+        CHECK(w == before);
+    }
+}
+
 NXTEST(xc3_cache_counts) {
     const char* d = std::getenv("NXTEST_XC3_SPIRV");
     std::error_code ec;
@@ -103,7 +154,7 @@ NXTEST(xc3_cache_counts) {
         return;
     }
     const char* keep = std::getenv("NXTEST_DITHER_OUT");   // a folder for the patched shaders, to validate them all elsewhere
-    int tried = 0, hits = 0, bad = 0;
+    int tried = 0, hits = 0, effects = 0, bad = 0;
     for (const auto& ent : fs::directory_iterator(d, ec)) {
         if (ent.path().extension() != ".spv") continue;
         std::ifstream f(ent.path(), std::ios::binary | std::ios::ate);
@@ -111,15 +162,17 @@ NXTEST(xc3_cache_counts) {
         f.seekg(0);
         f.read(reinterpret_cast<char*>(w.data()), static_cast<std::streamsize>(w.size() * 4));
         ++tried;
+        const auto swaps = count_op(w, 198);   // OpBitwiseXor
         if (!nxrt::nvn::dither_per_pixel(w)) continue;
         if (!support_buffer_used(w)) ++bad;
-        if (++hits <= 5 && !valid(w)) ++bad;
+        const bool effect = count_op(w, 198) > swaps;
+        if ((effect ? ++effects : ++hits) <= 5 && !valid(w)) ++bad;
         if (keep && *keep) {
             std::ofstream o(fs::path(keep) / ent.path().filename(), std::ios::binary);
             o.write(reinterpret_cast<const char*>(w.data()), static_cast<std::streamsize>(w.size() * 4));
         }
     }
-    std::printf("  dither_per_pixel: %d of %d shaders\n", hits, tried);
+    std::printf("  dither_per_pixel: %d scenery and %d effect shaders of %d\n", hits, effects, tried);
     CHECK_EQ(bad, 0);
     CHECK(hits > 2000 && hits < 4000);
 }

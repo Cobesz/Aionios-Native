@@ -2659,9 +2659,7 @@ static uint32_t dump_bpp(VkFormat f, VkImageAspectFlags* aspect) {
         case VK_FORMAT_R8G8_UNORM: case VK_FORMAT_R16_SFLOAT: case VK_FORMAT_R16_UNORM: return 2;
         case VK_FORMAT_R8_UNORM: return 1;
         case VK_FORMAT_D16_UNORM: *aspect = VK_IMAGE_ASPECT_DEPTH_BIT; return 2;
-        // DEPTH24_STENCIL8 / DEPTH32F_STENCIL8: copy both aspects, so a dump's fourth byte is the stencil the game's passes are
-        // gated on (the light bitmask t50 is built with "stencil EQUAL 64" - HANDOVER 42.9). Depth-only copies left that byte
-        // as filler (0x3F) and made "is the mark set here?" unanswerable.
+        // The snapshot includes both planes, copied in separate Vulkan regions below.
         case VK_FORMAT_D24_UNORM_S8_UINT: case VK_FORMAT_D32_SFLOAT_S8_UINT: *aspect = VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT; return 4;
         case VK_FORMAT_D32_SFLOAT: *aspect = VK_IMAGE_ASPECT_DEPTH_BIT; return 4;
         default: return 0;
@@ -2691,14 +2689,23 @@ int snapshot_record(Texture* t, Frame& fr) {
     const bool is3d = g->type == VK_IMAGE_TYPE_3D;
     const uint32_t slices = is3d ? full.depth : std::max<uint32_t>(1, g->layers);   // a 3D texture's slices or an array's layers, stacked into one tall image
     s.e = {full.width, full.height * slices, 1};
-    const uint64_t size = static_cast<uint64_t>(s.e.width) * s.e.height * s.bpp;
+    const bool stencil = (s.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) != 0;
+    const uint64_t pixels = static_cast<uint64_t>(s.e.width) * s.e.height;
+    const uint64_t size = pixels * (s.bpp + (stencil ? 1u : 0u));
     if (device().create_buffer(size, VK_BUFFER_USAGE_TRANSFER_DST_BIT, gfx::MemoryUse::Readback, &s.buf, "nvn snapshot") != VK_SUCCESS) return -1;
     const VkImageLayout prev = g->layout;
     move_layout(fr, *g, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkBufferImageCopy r = {};
-    r.imageSubresource = {s.aspect, 0, 0, is3d ? 1u : slices};
-    r.imageExtent = {full.width, full.height, is3d ? slices : 1u};
-    vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, 1, &r);
+    // VkBufferImageCopy requires exactly one aspect. Depth uses four bytes per
+    // texel on both combined formats. Stencil needs an additional byte.
+    VkBufferImageCopy regions[2]{};
+    regions[0].imageSubresource = {s.aspect & ~VK_IMAGE_ASPECT_STENCIL_BIT, 0, 0, is3d ? 1u : slices};
+    regions[0].imageExtent = {full.width, full.height, is3d ? slices : 1u};
+    if (stencil) {
+        regions[1] = regions[0];
+        regions[1].imageSubresource.aspectMask = VK_IMAGE_ASPECT_STENCIL_BIT;
+        regions[1].bufferOffset = pixels * s.bpp;
+    }
+    vkCmdCopyImageToBuffer(fr.cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, s.buf.buffer, stencil ? 2u : 1u, regions);
     move_layout(fr, *g, prev);
     g_snaps.push_back(std::move(s));
     g_gauge_texture_snapshots.add(1);
@@ -2806,6 +2813,20 @@ bool snapshot_write(int index, const std::string& path, std::string* stats) {
         s.buf = gfx::Buffer();
         return wrote;
     }
+    bool stencil_ok = true;
+    if (s.aspect & VK_IMAGE_ASPECT_STENCIL_BIT) {
+        const size_t pixels = static_cast<size_t>(s.e.width) * s.e.height;
+        auto* bytes = static_cast<uint8_t*>(s.buf.mapped);
+        const auto* stencil = bytes + pixels * s.bpp;
+        // Preserve the packed D24S8 file layout. D32 has no spare byte.
+        if (s.format == VK_FORMAT_D24_UNORM_S8_UINT) {
+            for (size_t i = 0; i < pixels; ++i) bytes[i * 4 + 3] = stencil[i];
+        } else {
+            FILE* file = std::fopen((path + ".stencil.bin").c_str(), "wb");
+            stencil_ok = file && std::fwrite(stencil, 1, pixels, file) == pixels;
+            if (file && std::fclose(file) != 0) stencil_ok = false;
+        }
+    }
     const bool ok = convert_png_impl(static_cast<const uint8_t*>(s.buf.mapped), s.format, s.e, s.bpp, s.aspect, path, stats);
     const bool hdr = s.format == VK_FORMAT_R16G16B16A16_SFLOAT || s.format == VK_FORMAT_R16_SFLOAT || s.format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 ||
                      s.format == VK_FORMAT_R32_SFLOAT || s.format == VK_FORMAT_R16G16_SFLOAT;
@@ -2819,7 +2840,7 @@ bool snapshot_write(int index, const std::string& path, std::string* stats) {
     }
     device().destroy_buffer(s.buf);
     s.buf = gfx::Buffer();
-    return ok;
+    return ok && stencil_ok;
 }
 
 bool dump_texture(Texture* t, const std::string& path, std::string* stats) {

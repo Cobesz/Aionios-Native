@@ -465,7 +465,10 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
     n.dump_pair = false;
     if (every <= 0 || dumps >= max_dumps || (!second && n.evals % static_cast<uint64_t>(every) != 0)) return;
     const VkExtent2D in{static_cast<uint32_t>(std::lround(c.w * c.sc)), static_cast<uint32_t>(std::lround(c.h * c.sc))};
-    if (!ensure(n, n.dump, in, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss dump")) return;
+    // The staging image is reused for the final blit at output resolution.
+    // Either dimension can exceed the input region when scaling is active.
+    const VkExtent2D staging{std::max(in.width, result.extent.width), std::max(in.height, result.extent.height)};
+    if (!ensure(n, n.dump, staging, VK_FORMAT_R16G16B16A16_SFLOAT, "dlss dump")) return;
     Texture* color = e.color.get();
     Texture* motion = e.motion.get();
     const bool mv_ok = motion && gpu::tex_gpu(motion) && gpu::tex_vk_format(motion) == VK_FORMAT_R16G16_SFLOAT && rm.w > 0 && rm.h > 0;
@@ -527,6 +530,7 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
         fb.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         fb.dstOffsets[1] = {static_cast<int32_t>(result.extent.width), static_cast<int32_t>(result.extent.height), 1};
         if (fb.srcOffsets[1].x > fb.srcOffsets[0].x && fb.srcOffsets[1].y > fb.srcOffsets[0].y) {
+            gpu::memory_barrier(f.cb);   // finish reading the input before reusing the staging image
             vkCmdBlitImage(f.cb, gpu::tex_image(final_tex), VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, n.dump.img.image,
                            VK_IMAGE_LAYOUT_GENERAL, 1, &fb, VK_FILTER_NEAREST);
             gpu::memory_barrier(f.cb);

@@ -650,6 +650,53 @@ NXTEST(cpu_dirty_and_gpu_written) {
     teardown(r);
 }
 
+NXTEST(snapshot_keeps_depth_and_stencil) {
+    Rig r;
+    if (!bring_up(r)) {
+        CHECK(false);
+        return;
+    }
+    for (auto format : {NVN_FORMAT_DEPTH24_STENCIL8, NVN_FORMAT_DEPTH32F_STENCIL8}) {
+        Tex x;
+        CHECK(make_tex(x, info(NVN_TEXTURE_TARGET_2D, 32, 32, 1, 1, format)));
+        Texture* t = x.t.get();
+        int index = -1;
+        VkFormat actual = VK_FORMAT_UNDEFINED;
+        gpu::run_frame_sync([&](Frame& f) {
+            gpu::tex_transition(t, f, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            actual = gpu::tex_vk_format(t);
+            const VkClearDepthStencilValue clear{0.25f, 0x5a};
+            const VkImageSubresourceRange range{VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, 0, 1, 0, 1};
+            vkCmdClearDepthStencilImage(f.cb, gpu::tex_image(t), VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &clear, 1, &range);
+            gpu::tex_transition(t, f, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+            gpu::tex_mark_gpu_written(t);
+            index = gpu::snapshot_record(t, f);
+        });
+        CHECK(index >= 0);
+        if (index < 0) continue;
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto path = (std::filesystem::temp_directory_path() / ("nxrt-depth-" + std::to_string(stamp) + ".png")).string();
+        gpu::run_on_render_thread([&] { CHECK(gpu::snapshot_write(index, path, nullptr)); });
+        {
+            std::ifstream depth(path + ".bin", std::ios::binary);
+            uint32_t values[32 * 32]{};
+            CHECK(depth.read(reinterpret_cast<char*>(values), sizeof values).good());
+            CHECK(depth.peek() == EOF);
+            if (actual == VK_FORMAT_D24_UNORM_S8_UINT) {
+                for (auto v : values) CHECK((v >> 24) == 0x5a && std::abs(int(v & 0xffffff) - 0x400000) <= 1);
+            } else {
+                CHECK_EQ(actual, VK_FORMAT_D32_SFLOAT_S8_UINT);
+                for (auto v : values) CHECK_EQ(v, 0x3e800000u);  // 0.25f
+                std::ifstream stencil(path + ".stencil.bin", std::ios::binary);
+                for (int i = 0; i < 32 * 32; ++i) CHECK_EQ(stencil.get(), 0x5a);
+                CHECK(stencil.peek() == EOF);
+            }
+        }
+        for (auto suffix : {"", ".bin", ".stencil.bin"}) std::filesystem::remove(path + suffix);
+    }
+    teardown(r);
+}
+
 // ---- 10: download of a render target after a clear, untiled back to the clear colour ---------------------------------------------
 NXTEST(download_render_target_after_clear) {
     Rig r;
