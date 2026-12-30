@@ -32,10 +32,12 @@ class DlssLinuxTests(unittest.TestCase):
         d.mkdir(parents=True, exist_ok=True)
         (d / setup.NGX_LINUX_SO).write_bytes(b"provider")
         (d / setup.NGX_MODEL_FILE).write_bytes(b"model")
+        (d / setup.NGX_FRAMEGEN_MODEL_FILE).write_bytes(b"framegen model")
         (d / (setup.NGX_LINUX_SO + ".stamp")).write_text(setup._slngx_stamp(), encoding="utf-8")
         return d
 
     def test_linux_dlss_ready_checks_the_ngx_provider(self):
+        self.assertIn(setup.NGX_FILES[setup.NGX_FRAMEGEN_MODEL_FILE][2], setup._slngx_stamp())
         with mock.patch.object(setup, "IS_WIN", False):
             self.assertFalse(setup.dlss_ready(self.L))
             d = self.install_ngx()
@@ -43,6 +45,9 @@ class DlssLinuxTests(unittest.TestCase):
             (d / setup.NGX_MODEL_FILE).unlink()
             self.assertFalse(setup.dlss_ready(self.L))
             (d / setup.NGX_MODEL_FILE).write_bytes(b"model")
+            (d / setup.NGX_FRAMEGEN_MODEL_FILE).unlink()
+            self.assertFalse(setup.dlss_ready(self.L))
+            (d / setup.NGX_FRAMEGEN_MODEL_FILE).write_bytes(b"framegen model")
             (d / (setup.NGX_LINUX_SO + ".stamp")).write_text("stale\n", encoding="utf-8")
             self.assertFalse(setup.dlss_ready(self.L))
 
@@ -79,6 +84,7 @@ class DlssLinuxTests(unittest.TestCase):
         d = setup.ngx_dir(self.L)
         self.assertTrue((d / setup.NGX_LINUX_SO).is_file())
         self.assertTrue((d / setup.NGX_MODEL_FILE).is_file())
+        self.assertTrue((d / setup.NGX_FRAMEGEN_MODEL_FILE).is_file())
         self.assertTrue((d / "NVIDIA-DLSS-LICENSE.txt").is_file())
         self.assertTrue((d / "sl-ngx.LICENSE").is_file())
         self.assertIn("NVIDIA DLSS SDK", (d / "SOURCE.txt").read_text(encoding="utf-8"))

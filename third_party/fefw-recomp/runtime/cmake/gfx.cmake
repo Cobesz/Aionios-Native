@@ -61,9 +61,10 @@ if(WIN32)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/third_party/renhdrum/renhdrum_recomp_bridge.c" PROPERTIES
         COMPILE_DEFINITIONS "RH_HOST_SDL_SYMBOLS=1" COMPILE_OPTIONS "-w")
 else()
-    # Linux: the Windows-only vendors (RenHDrum, Streamline/DLSS, Media Foundation display queries) are replaced by the
-    # stubs in platform/linux/gfx_stubs_linux.cpp; the FSR/TAAU/NIS upscalers, FSR frame generation and the Vulkan replay
-    # layer are portable. framegen.cpp + framegen_ffx.cpp handle FSR 3/4 on both platforms; DLSS stays Windows-only.
+    # Linux: the Windows-only vendors (RenHDrum, Streamline, Media Foundation display queries) are replaced by the
+    # stubs in platform/linux/gfx_stubs_linux.cpp; the FSR/TAAU/NIS upscalers, frame generation (FSR in framegen_linux.cpp
+    # and DLSS-G through sl-ngx) and the Vulkan replay layer are portable. temporal_dlss_ngx.cpp implements DLSS/DLAA over
+    # the player-built sl-ngx provider.
     list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/extras/(win_display|temporal_dlss|framegen)[.]cpp$")
     list(FILTER NXRT_GFX_SOURCES EXCLUDE REGEX "/src/gfx/hd_rumble[.]cpp$")
     list(APPEND NXRT_GFX_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/platform/linux/gfx_stubs_linux.cpp"

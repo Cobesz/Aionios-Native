@@ -9,10 +9,10 @@
 
 namespace nxrt::extras {
 
-// [dlss] frame_gen: 0 off; 1 (or dlss) DLSS-G, Streamline then also loads DLSS-G, Reflex and PCL; 2 DLSS-G loaded but kept
-// off (A/B test aid); 3 (or fsr, legacy fsr3/fsr4) FSR frame generation, using FSR 4 when the GPU/provider offers it and
-// FSR 3 elsewhere; 4 (or dynamic) DLSS-G that runs only below the target frame rate. Read at start, and updated live
-// when the F1 menu changes frame_gen (or the developer hot file names it).
+// [dlss] frame_gen: 0 off; 1 (or dlss) DLSS-G (Streamline on Windows, sl-ngx on Linux), which then also loads DLSS-G,
+// Reflex and PCL; 2 DLSS-G loaded but kept off (A/B test aid); 3 (or fsr, legacy fsr3/fsr4) FSR frame generation, using FSR 4
+// when the GPU/provider offers it and FSR 3 elsewhere; 4 (or dynamic) DLSS-G that runs only below the target frame rate.
+// Read at start, and updated live when the F1 menu changes frame_gen (or the developer hot file names it).
 int framegen_mode();
 bool framegen_requested();   // mode != 0
 bool framegen_dlss();        // mode 1, 2 or 4: Streamline is needed
@@ -71,5 +71,21 @@ void framegen_shutdown(void* gfx_device);
 
 // sl.interposer.dll's export `name` (temporal_dlss.cpp); null when Streamline was not started.
 void* streamline_proc(const char* name);
+
+#ifndef _WIN32
+// Linux DLSS Frame Generation through sl-ngx's presenter (framegen_linux.cpp). The renderer asks whether to use a
+// presenter-owned swapchain (offscreen targets, no vkQueuePresentKHR), creates/tears it down with the swapchain, and
+// feeds the presenter from end_frame.
+bool framegen_presenter_wanted();
+bool framegen_presenter_active();
+bool framegen_presenter_setup(void* gfx_device, VkSurfaceKHR surface, VkExtent2D extent, VkFormat format, VkColorSpaceKHR color_space);
+void framegen_presenter_teardown();
+void framegen_presenter_pause();
+void framegen_presenter_resume();
+bool framegen_presenter_wait_image(VkImage image);   // before overwriting an offscreen target
+bool framegen_presenter_next_ready(VkSemaphore* semaphore, uint64_t* value);
+bool framegen_presenter_evaluate(VkCommandBuffer cb, VkImage real, VkImageView real_view, VkFormat format, VkExtent2D extent);
+void framegen_presenter_handover(VkImage real, VkImageView real_view, VkFormat format, VkExtent2D extent);
+#endif
 
 }  // namespace nxrt::extras

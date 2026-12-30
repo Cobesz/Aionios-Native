@@ -218,7 +218,7 @@ function showAdvanced() {
   }
 }
 
-// Options the device cannot run (DLSS / DLSS Frame Generation off Windows NVIDIA cards) are hidden instead of shown
+// Options the device cannot run (DLSS / DLSS Frame Generation off non-NVIDIA cards) are hidden instead of shown
 // as choices that would silently fall back. The runtime F1 menu applies the same rule.
 function choiceAllowed(choice) {
   if (!choice.requires) return true;

@@ -1078,9 +1078,7 @@ UpscaleCaps upscale_caps_impl() {
     const gfx::Device* dev = gpu::device_if_up();
     if (dev && dev->properties().vendorID == 0x10DE) {   // NVIDIA PCI vendor id
         c.dlss = true;
-#ifdef _WIN32
-        c.dlss_framegen = true;
-#endif
+        c.dlss_framegen = true;   // Windows: Streamline; Linux: sl-ngx presenter (prepared on the player's PC)
     }
     return c;
 }

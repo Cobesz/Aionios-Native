@@ -1018,7 +1018,9 @@ bool ffx_fg_wanted() {
         return true;
 #else
         // On Linux FSR frame generation is built into the runtime (linked provider). Install the replacement swapchain
-        // even while frame_gen is off so the F1 menu can turn generation on and off live without a restart.
+        // even while frame_gen is off so the F1 menu can turn generation on and off live without a restart. When DLSS
+        // Frame Generation is selected in nxrt.ini, sl-ngx owns presentation instead, so do not wrap the swapchain.
+        if (framegen_dlss()) return false;
         (void)mode;
         return true;
 #endif

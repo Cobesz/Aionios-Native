@@ -1416,16 +1416,17 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             const char* shown = g_zh ? opts[static_cast<size_t>(fidx)].zh : opts[static_cast<size_t>(fidx)].en;
             const bool live = extras::framegen_live_available();
             const int st = draw_card_raw("frame_gen", tr("帧生成", "Frame generation"), shown,
-                                         tr("帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 Windows 与 RTX 40 系或更新的显卡（其他设备不显示此选项）；"
+                                         tr("帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 RTX 40 系或更新的显卡（其他设备不显示此选项），"
+                                            "Windows 使用 Streamline，Linux 使用 sl-ngx；"
                                             "AMD FSR 帧生成在 Windows 与 Linux 上可用，自动在支持的显卡上使用 FSR 4、否则使用 FSR 3。"
                                             "所需文件由启动器或首次运行时准备。可与预设的快速（mailbox）垂直同步和自动低延迟配合使用；切换帧生成不会使预设变为「自定义」。"
                                             "在已加载的后端之间切换实时生效，否则保存后下次启动生效。",
                                             "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS "
-                                            "needs Windows and an RTX 40 or newer card (hidden on other devices); AMD FSR frame generation works "
-                                            "on Windows and Linux, using FSR 4 automatically where supported and FSR 3 elsewhere. The launcher "
-                                            "or first use prepares the files. Works with the preset defaults: Fast (mailbox) V-sync and Auto low "
-                                            "latency. Changing it never switches the preset to Custom. Switching between loaded backends applies "
-                                            "live; otherwise it is saved for the next start."),
+                                            "needs an RTX 40 or newer card (hidden on other devices): Streamline on Windows, sl-ngx on Linux; "
+                                            "AMD FSR frame generation works on Windows and Linux, using FSR 4 automatically where supported "
+                                            "and FSR 3 elsewhere. The launcher or first use prepares the files. Works with the preset "
+                                            "defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to "
+                                            "Custom. Switching between loaded backends applies live; otherwise it is saved for the next start."),
                                          fn > 1, !live, live, false, false);
             if (st != 0 && fn > 1) {
                 const int next = st == -1 ? (fidx + fn - 1) % fn : (fidx + 1) % fn;

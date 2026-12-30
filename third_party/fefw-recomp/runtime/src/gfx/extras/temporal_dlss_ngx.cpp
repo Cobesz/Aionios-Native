@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
@@ -88,6 +89,9 @@ struct Sl {
     bool loaded = false;       // sl-ngx loaded and slInit returned eOk
     bool started = false;      // same meaning as the Windows path: provider initialised before the Vulkan instance
     bool device_ready = false; // slSetVulkanInfo with the VkDevice succeeded and NGX started on it
+    bool dlssg_supported = false; // slIsFeatureSupported(kFeatureDLSS_G) on the current device
+    bool fg_queue_ok = false;     // a second graphics queue was created for the sl-ngx presenter
+    uint32_t fg_queue_family = 0, fg_queue_index = 0;
     PFun_slInit* init = nullptr;
     PFun_slIsFeatureSupported* supported = nullptr;
     PFun_slGetNewFrameToken* token = nullptr;
@@ -155,7 +159,9 @@ bool load_provider() {
     plugin_dir.assign(dir.begin(), dir.end());
     static const wchar_t* paths[1];
     paths[0] = plugin_dir.c_str();
-    static const sl::Feature features[] = {sl::kFeatureDLSS};
+    static const sl::Feature features_dlss[] = {sl::kFeatureDLSS};
+    static const sl::Feature features_dlss_fg[] = {sl::kFeatureDLSS, sl::kFeatureDLSS_G, sl::kFeatureReflex, sl::kFeaturePCL};
+    const bool fg = framegen_dlss();
     sl::Preferences pref;
     pref.showConsole = false;
     pref.logLevel = config_get_bool("dlss", "verbose", false) ? sl::LogLevel::eVerbose : sl::LogLevel::eDefault;
@@ -164,8 +170,8 @@ bool load_provider() {
     pref.pathToLogsAndData = nullptr;
     pref.logMessageCallback = &on_log;
     pref.flags = sl::PreferenceFlags::eUseManualHooking;
-    pref.featuresToLoad = features;
-    pref.numFeaturesToLoad = 1;
+    pref.featuresToLoad = fg ? features_dlss_fg : features_dlss;
+    pref.numFeaturesToLoad = fg ? 4 : 1;
     pref.engine = sl::EngineType::eCustom;
     pref.engineVersion = "1.0";
     pref.projectId = "5a1f0c2e-8f3b-4e61-9d4c-7b2e6a90c3d5";
@@ -497,7 +503,7 @@ bool dlss_startup_wanted() {
     if (m == UpscaleMode::Dlss || m == UpscaleMode::Dlaa) return true;
     std::string u = config_get_str("dlss", "upscaler", "taau");
     for (char& c : u) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return u == "dlss" || (u == "auto" && temporal_dlss_available());
+    return u == "dlss" || (u == "auto" && temporal_dlss_available()) || framegen_dlss();
 }
 
 PFN_vkGetInstanceProcAddr streamline_preinit() {
@@ -509,15 +515,24 @@ bool dlss_ngx_instance_extensions(std::vector<const char*>& out) {
     if (!dlss_startup_wanted()) return false;
     Sl& s = sl_state();
     if (!load_provider()) return false;
-    sl::FeatureRequirements req{};
-    const sl::Result r = s.requirements(sl::kFeatureDLSS, req);
-    if (r != sl::Result::eOk) {
-        NXLOG_W(kTag, "slGetFeatureRequirements(DLSS) failed (%d)", static_cast<int>(r));
-        return false;
+    bool any = false;
+    const sl::Feature feats[] = {sl::kFeatureDLSS, sl::kFeatureDLSS_G};
+    for (sl::Feature f : feats) {
+        if (f == sl::kFeatureDLSS_G && !framegen_dlss()) continue;
+        sl::FeatureRequirements req{};
+        const sl::Result r = s.requirements(f, req);
+        if (r != sl::Result::eOk) {
+            NXLOG_W(kTag, "slGetFeatureRequirements(%d) failed (%d)", static_cast<int>(f), static_cast<int>(r));
+            continue;
+        }
+        any = true;
+        for (uint32_t i = 0; i < req.vkNumInstanceExtensions; ++i) {
+            const char* e = req.vkInstanceExtensions ? req.vkInstanceExtensions[i] : nullptr;
+            if (!e || !*e) continue;
+            if (std::find(out.begin(), out.end(), e) == out.end()) out.push_back(e);
+        }
     }
-    for (uint32_t i = 0; i < req.vkNumInstanceExtensions; ++i)
-        if (req.vkInstanceExtensions && req.vkInstanceExtensions[i]) out.push_back(req.vkInstanceExtensions[i]);
-    return true;
+    return any;
 }
 
 bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, std::vector<const char*>& out) {
@@ -531,18 +546,28 @@ bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, 
         NXLOG_W(kTag, "slSetVulkanInfo(instance/physical) failed (%d)", static_cast<int>(r));
         return false;
     }
-    sl::FeatureRequirements req{};
-    r = s.requirements(sl::kFeatureDLSS, req);
-    if (r != sl::Result::eOk) {
-        NXLOG_W(kTag, "slGetFeatureRequirements(DLSS device) failed (%d)", static_cast<int>(r));
-        return false;
+    bool any = false;
+    const sl::Feature feats[] = {sl::kFeatureDLSS, sl::kFeatureDLSS_G};
+    for (sl::Feature f : feats) {
+        if (f == sl::kFeatureDLSS_G && !framegen_dlss()) continue;
+        sl::FeatureRequirements req{};
+        r = s.requirements(f, req);
+        if (r != sl::Result::eOk) {
+            NXLOG_W(kTag, "slGetFeatureRequirements(%d device) failed (%d)", static_cast<int>(f), static_cast<int>(r));
+            continue;
+        }
+        any = true;
+        for (uint32_t i = 0; i < req.vkNumDeviceExtensions; ++i) {
+            const char* e = req.vkDeviceExtensions ? req.vkDeviceExtensions[i] : nullptr;
+            if (!e || !*e) continue;
+            if (std::find(out.begin(), out.end(), e) == out.end()) out.push_back(e);
+        }
     }
-    for (uint32_t i = 0; i < req.vkNumDeviceExtensions; ++i)
-        if (req.vkDeviceExtensions && req.vkDeviceExtensions[i]) out.push_back(req.vkDeviceExtensions[i]);
-    return true;
+    return any;
 }
 
-bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index) {
+bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index,
+                             uint32_t fg_queue_index) {
     Sl& s = sl_state();
     if (!s.loaded || !s.set_vulkan_info) return false;
     sl::VulkanInfo info{};
@@ -560,11 +585,40 @@ bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkD
         return false;
     }
     s.device_ready = true;
+    s.fg_queue_ok = fg_queue_index != UINT32_MAX;
+    s.fg_queue_family = queue_family;
+    s.fg_queue_index = fg_queue_index;
     NXLOG_I(kTag, "NVIDIA NGX started on the Vulkan device");
+    if (framegen_dlss()) {
+        if (!s.fg_queue_ok) {
+            NXLOG_W(kTag, "DLSS Frame Generation needs a second graphics queue in family %u for its presenter: ordinary presentation", queue_family);
+            return true;
+        }
+        sl::AdapterInfo ai;
+        ai.vkPhysicalDevice = reinterpret_cast<void*>(physical);
+        const sl::Result sup = s.supported(sl::kFeatureDLSS_G, ai);
+        if (sup == sl::Result::eOk) {
+            s.dlssg_supported = true;
+            NXLOG_I(kTag, "NVIDIA NGX DLSS Frame Generation available through sl-ngx");
+        } else {
+            NXLOG_W(kTag, "DLSS Frame Generation is not supported here (slIsFeatureSupported %d): ordinary presentation", static_cast<int>(sup));
+        }
+    }
     return true;
 }
 
-bool streamline_framegen_available() { return false; }
+bool dlss_ngx_framegen_queue(uint32_t* family, uint32_t* index) {
+    Sl& s = sl_state();
+    if (!s.loaded || !s.device_ready || !s.dlssg_supported || !s.fg_queue_ok) return false;
+    if (family) *family = s.fg_queue_family;
+    if (index) *index = s.fg_queue_index;
+    return true;
+}
+
+bool streamline_framegen_available() {
+    Sl& s = sl_state();
+    return framegen_dlss() && s.started && s.device_ready && s.dlssg_supported && s.fg_queue_ok;
+}
 void streamline_check_framegen(VkPhysicalDevice) {}
 
 void streamline_shutdown() {
@@ -574,7 +628,7 @@ void streamline_shutdown() {
         const sl::Result r = s.shutdown();
         if (r != sl::Result::eOk) NXLOG_W(kTag, "slShutdown failed (%d)", static_cast<int>(r));
     }
-    s.started = s.device_ready = false;
+    s.started = s.device_ready = s.dlssg_supported = s.fg_queue_ok = false;
     s.loaded = false;
     s.tried = true;
 }

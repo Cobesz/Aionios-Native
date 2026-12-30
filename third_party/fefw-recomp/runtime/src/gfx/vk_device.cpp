@@ -1171,6 +1171,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     qcis[0].queueCount = 1;
     qcis[0].pQueuePriorities = prio;
     uint32_t qci_count = 1;
+#ifndef _WIN32
+    // Linux DLSS Frame Generation: the sl-ngx presenter owns a second graphics queue of the family that writes the images.
+    uint32_t ngx_fg_queue_index = UINT32_MAX;
+    if (!headless && extras::framegen_dlss()) {
+        uint32_t nfam = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
+        std::vector<VkQueueFamilyProperties> fams(nfam);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, fams.data());
+        if (queue_family_ < nfam && fams[queue_family_].queueCount >= 2) {
+            qcis[0].queueCount = 2;
+            ngx_fg_queue_index = 1;
+            NXLOG_I(kTag, "DLSS Frame Generation: second graphics queue %u in family %u for the sl-ngx presenter", 1u, queue_family_);
+        } else {
+            NXLOG_W(kTag, "DLSS Frame Generation needs a second graphics queue in family %u: none; frame generation off", queue_family_);
+        }
+    }
+#endif
     if (!headless && extras::ffx_fg_extra_queues(1)) {
         uint32_t nfam = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
@@ -1246,7 +1263,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     cmd_thread_install();
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 #ifndef _WIN32
-    extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0);
+    extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0, ngx_fg_queue_index);
 #endif
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues, fg_family, fg_first);
 
@@ -1304,7 +1321,13 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
 }
 
 Device::~Device() {
+#ifndef _WIN32
+    extras::framegen_presenter_pause();
+#endif
     if (device_) vkDeviceWaitIdle(device_);
+#ifndef _WIN32
+    extras::framegen_presenter_resume();
+#endif
     if (impl_) {
         if (impl_->once_fence) { vkDestroyFence(device_, impl_->once_fence, nullptr); vk_gauge_fences().sub(1); }
         if (impl_->once_pool) { vkDestroyCommandPool(device_, impl_->once_pool, nullptr); vk_gauge_command_pools().sub(1); }
@@ -1643,10 +1666,17 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
 void Device::wait_idle() {
     if (!device_ || device_lost()) return;
     VkResult r = VK_SUCCESS;
+#ifndef _WIN32
+    // The sl-ngx presenter has its own queue and thread; pause it around a whole-device wait.
+    extras::framegen_presenter_pause();
+#endif
     {
         std::lock_guard<std::mutex> ql(queue_mutex_);
         r = vkDeviceWaitIdle(device_);
     }
+#ifndef _WIN32
+    extras::framegen_presenter_resume();
+#endif
     note_device_lost(r, "Device::wait_idle");
 }
 

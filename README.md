@@ -85,9 +85,9 @@ and, for the graphical launcher only, `webkit2gtk-4.1`/GTK 3; FUSE 2/3 for AppIm
 `--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, AMD FSR temporal upscaling and frame generation
 (one FSR choice: FSR 3.1 built in, FSR 4 built on first use from AMD's SDK DLL and used automatically on cards that
 support it, FSR 3 elsewhere), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1 overlay and the setup engine;
-NVIDIA DLSS/DLAA is available on Windows (Streamline) and on Linux NVIDIA GPUs through a player-built NGX provider
-(`sl-ngx`); NVIDIA DLSS frame generation, HD Rumble and Media Foundation remain Windows-only, and options the device
-cannot run are hidden. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
+NVIDIA DLSS/DLAA and DLSS Frame Generation are available on Windows (Streamline) and on Linux NVIDIA GPUs through a
+player-built NGX provider (`sl-ngx`, with its presenter for frame generation; hardware validation on an RTX card is
+pending); HD Rumble and Media Foundation remain Windows-only, and options the device cannot run are hidden. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
 
 Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
 and press **Play**. It runs the same setup. On Linux the release ships the AppImage with an embedded
@@ -241,7 +241,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [Three-Dola / RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble support (MIT or Apache-2.0) |
 | [auz466/fsr4up-vk](https://github.com/auz466/fsr4up-vk) (MIT) | Linux FSR 4.1.2 upscaler provider sources, built on the player's PC from AMD's FidelityFX DLL |
 | [auz466/fsr4fg-vk](https://github.com/auz466/fsr4fg-vk) (MIT) | Linux FSR 4.0.2 frame generation provider sources, built on the player's PC from AMD's FidelityFX DLL |
-| [Aurora-Viewer/sl-ngx](https://github.com/Aurora-Viewer/sl-ngx) (MIT) | Linux Vulkan DLSS/DLAA provider sources over NVIDIA NGX, built on the player's PC from NVIDIA's DLSS SDK |
+| [Aurora-Viewer/sl-ngx](https://github.com/Aurora-Viewer/sl-ngx) (MIT) | Linux Vulkan DLSS/DLAA/DLSS-G provider sources over NVIDIA NGX, built on the player's PC from NVIDIA's DLSS SDK |
 | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | FidelityFX SDK v2.4.0 sources for the built-in Linux FSR 3.1 upscaling and FSR 3 frame generation and the Windows DLLs |
 | [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrappers and shader permutation generators |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |

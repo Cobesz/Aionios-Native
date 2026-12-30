@@ -84,13 +84,15 @@ chosen and the files are missing; if the download fails the runtime falls back t
 With `[dlss] frame_gen = 1` (the launcher's Frame generation) two more files come from the same release:
 `sl.dlss_g` and `nvngx_dlssg` (about 8 MB, checked against `DLSSG_FILES`). `dlss` and `play` fetch them only then.
 
-On Linux, `dlss` prepares NVIDIA DLSS/DLAA through NVIDIA NGX with the MIT `sl-ngx` provider instead of Streamline:
-it downloads the v310.9.16 DLSS SDK Linux headers, `libnvsdk_ngx.a` and `libnvidia-ngx-dlss.so.310.9.16` from
-NVIDIA's DLSS repository into `<data>/cache/ngx` (NVIDIA RTX SDKs License; never in the repository), checks their
-SHA-256 checksums, and builds `libsl_ngx.so` with the player's Zig compiler into `<data>/bin/upscalers/ngx/` beside the
-model library. `play` does the same first when `[dlss] upscaler = dlss` or `[upscale] mode = dlss/dlaa` is selected,
-and `status` reports `dlss: true` once the provider is ready. The runtime loads `libsl_ngx.so` for NVIDIA GPUs on
-Linux (`temporal_dlss_ngx.cpp`); non-NVIDIA devices hide DLSS. DLSS Frame Generation remains Windows-only.
+On Linux, `dlss` prepares NVIDIA DLSS/DLAA and DLSS Frame Generation through NVIDIA NGX with the MIT `sl-ngx`
+provider instead of Streamline: it downloads the v310.9.16 DLSS SDK Linux headers, `libnvsdk_ngx.a` and the
+`libnvidia-ngx-dlss.so.310.9.16` / `libnvidia-ngx-dlssg.so.310.9.16` models from NVIDIA's DLSS repository into
+`<data>/cache/ngx` (NVIDIA RTX SDKs License; never in the repository), checks their SHA-256 checksums, and builds
+`libsl_ngx.so` with the player's Zig compiler into `<data>/bin/upscalers/ngx/` beside the model libraries. `play` does
+the same first when `[dlss] upscaler = dlss`, `[upscale] mode = dlss/dlaa` or `[dlss] frame_gen = 1/dynamic` is
+selected, and `status` reports `dlss: true` once the provider is ready. The runtime loads `libsl_ngx.so` for NVIDIA
+GPUs on Linux (`temporal_dlss_ngx.cpp`, and `framegen_linux.cpp` for DLSS-G's presenter); non-NVIDIA devices hide
+DLSS.
 
 ## AMD FSR
 

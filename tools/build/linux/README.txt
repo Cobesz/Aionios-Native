@@ -45,8 +45,8 @@ What is in the image
 Notes
 -----
 - The lifted game code is built on your PC into <data>/bin/xc3_boot against libxc3_rt.so; no game code is in the image.
-- On Linux NVIDIA, DLSS/DLAA is built on the PC from NVIDIA's DLSS SDK and the MIT sl-ngx provider when chosen;
-  DLSS Frame Generation remains Windows-only. One AMD FSR choice is offered for upscaling and frame generation.
+- On Linux NVIDIA, DLSS/DLAA and DLSS Frame Generation (RTX 40+, SDR output) are built on the PC from NVIDIA's DLSS
+  SDK and the MIT sl-ngx provider when chosen. One AMD FSR choice is offered for upscaling and frame generation.
   FSR 3.1 upscaling and FSR 3 frame generation are
   built into the runtime; FSR 4.1.2 upscaling and FSR 4.0.2 frame generation are built on this PC from AMD's
   SHA-256-checked FidelityFX SDK DLLs when FSR is first chosen (FSR 4 frame generation needs a Radeon RX 9000 card;

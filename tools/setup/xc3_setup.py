@@ -1968,14 +1968,15 @@ DLSSG_FILES = {  # DLSS Frame Generation, fetched only when [dlss] frame_gen ask
 # ---- NVIDIA DLSS on Linux: NGX through the MIT sl-ngx interface -------------------------------------------------
 # Linux has no NVIDIA Streamline runtime, but NVIDIA's DLSS SDK ships the Vulkan NGX libraries for Linux_x86_64.
 # sl-ngx (MIT, third_party/sl-ngx) implements the Streamline interface over NGX and is built on the player's PC with Zig.
-# The SDK headers, static NGX archive and DLSS model library are downloaded from NVIDIA's own DLSS repository on demand
-# (NVIDIA RTX SDKs License; not in this repository or the release package), checked against pinned SHA-256 values, and
-# built into <data>/bin/upscalers/ngx/libsl_ngx.so together with the model library sl-ngx loads beside it.
+# The SDK headers, static NGX archive and DLSS/DLSS-G model libraries are downloaded from NVIDIA's own DLSS repository on
+# demand (NVIDIA RTX SDKs License; not in this repository or the release package), checked against pinned SHA-256 values,
+# and built into <data>/bin/upscalers/ngx/libsl_ngx.so together with the model libraries sl-ngx loads beside it.
 NGX_TAG = "v310.9.16"
 NGX_URL = "https://raw.githubusercontent.com/NVIDIA/DLSS/%s/" % NGX_TAG
 SLNGX_COMMIT = "98a6421027b796405045d7510efba380c1059e82"
 NGX_LINUX_SO = "libsl_ngx.so"
 NGX_MODEL_FILE = "libnvidia-ngx-dlss.so.310.9.16"
+NGX_FRAMEGEN_MODEL_FILE = "libnvidia-ngx-dlssg.so.310.9.16"
 NGX_FILES = {
     "include/nvsdk_ngx.h": ("include/nvsdk_ngx.h", 40289, "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848"),
     "include/nvsdk_ngx_defs.h": ("include/nvsdk_ngx_defs.h", 44313, "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e"),
@@ -2002,6 +2003,7 @@ NGX_FILES = {
     "include/nvsdk_ngx_vk.h": ("include/nvsdk_ngx_vk.h", 38382, "2d364ce7132881eb669e9498fd570d74cba563b1fbebc82c235f8e1ad2dd8b6d"),
     "libnvsdk_ngx.a": ("lib/Linux_x86_64/libnvsdk_ngx.a", 89002, "d3c50bb0d9624fc35e502a8e929b8fc1e2b505017ebdb84c0d5b627e11a235df"),
     "libnvidia-ngx-dlss.so.310.9.16": ("lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16", 59481944, "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6"),
+    "libnvidia-ngx-dlssg.so.310.9.16": ("lib/Linux_x86_64/rel/libnvidia-ngx-dlssg.so.310.9.16", 7391232, "574839cae01c835de4d5845c36ca9cf75361f8160bd52397142c36a24e29e6f7"),
     "NVIDIA-DLSS-LICENSE.txt": ("LICENSE.txt", 26620, "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0"),
 }
 
@@ -2029,7 +2031,7 @@ def sha256_file(p):
 def dlss_ready(L):
     if not IS_WIN:
         d = ngx_dir(L)
-        return _lib_ready(d / NGX_LINUX_SO, _slngx_stamp()) and (d / NGX_MODEL_FILE).is_file()
+        return _lib_ready(d / NGX_LINUX_SO, _slngx_stamp()) and (d / NGX_MODEL_FILE).is_file() and (d / NGX_FRAMEGEN_MODEL_FILE).is_file()
     d = dlss_dir(L)
     return all((d / n).is_file() for n in dlss_files(L))
 
@@ -2098,7 +2100,8 @@ def _sl_ngx_source():
 
 def _slngx_stamp():
     model = NGX_FILES.get(NGX_MODEL_FILE, ("", 0, ""))[2]
-    return NGX_TAG + "\n" + SLNGX_COMMIT + "\n" + model + "\n"
+    fg_model = NGX_FILES.get(NGX_FRAMEGEN_MODEL_FILE, ("", 0, ""))[2]
+    return NGX_TAG + "\n" + SLNGX_COMMIT + "\n" + model + "\n" + fg_model + "\n"
 
 
 def _dlss_dll_override(L):
@@ -2220,7 +2223,8 @@ def _build_sl_ngx(L, r):
     d = ngx_dir(L)
     d.mkdir(parents=True, exist_ok=True)
     os.replace(tmp_lib, d / NGX_LINUX_SO)
-    shutil.copy2(work / NGX_MODEL_FILE, d / NGX_MODEL_FILE)
+    for model_file in (NGX_MODEL_FILE, NGX_FRAMEGEN_MODEL_FILE):
+        shutil.copy2(work / model_file, d / model_file)
     for source, dst_name in ((work / "NVIDIA-DLSS-LICENSE.txt", "NVIDIA-DLSS-LICENSE.txt"),
                              (src / "LICENSE", "sl-ngx.LICENSE"),
                              (src / "include" / "sl" / "LICENSE-Streamline.txt", "LICENSE-Streamline.txt")):
@@ -2228,7 +2232,7 @@ def _build_sl_ngx(L, r):
             shutil.copy2(source, d / dst_name)
         except OSError:
             pass
-    _ngx_add_source_line(L, "NVIDIA DLSS SDK %s, Linux_x86_64 NGX core and DLSS model, taken unmodified from %s (NVIDIA RTX SDKs License; see NVIDIA-DLSS-LICENSE.txt)" % (NGX_TAG, NGX_URL))
+    _ngx_add_source_line(L, "NVIDIA DLSS SDK %s, Linux_x86_64 NGX core and DLSS/DLSS-G models, taken unmodified from %s (NVIDIA RTX SDKs License; see NVIDIA-DLSS-LICENSE.txt)" % (NGX_TAG, NGX_URL))
     _ngx_add_source_line(L, "sl-ngx (MIT) at commit %s: https://github.com/Aurora-Viewer/sl-ngx (see sl-ngx.LICENSE, LICENSE-Streamline.txt)" % SLNGX_COMMIT)
     (d / (NGX_LINUX_SO + ".stamp")).write_text(_slngx_stamp(), encoding="utf-8")
     r.raw_progress(1.0, "NVIDIA DLSS ready")

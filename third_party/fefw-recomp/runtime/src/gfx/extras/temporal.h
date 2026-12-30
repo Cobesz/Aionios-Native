@@ -114,7 +114,9 @@ void streamline_shutdown();   // after swapchains/resources, before destroying t
 // Linux NGX (sl-ngx) provider hooks: called by vk_device.cpp before/after Vulkan instance and device creation.
 bool dlss_ngx_instance_extensions(std::vector<const char*>& out);
 bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, std::vector<const char*>& out);
-bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index);
+bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index,
+                             uint32_t fg_queue_index);
+bool dlss_ngx_framegen_queue(uint32_t* family, uint32_t* index);
 #endif
 
 }  // namespace nxrt::extras
