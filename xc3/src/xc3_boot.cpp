@@ -1340,6 +1340,7 @@ int main(int argc, char **argv) {
     // To the console as well, like the card and its driver (gfx/vk_device.cpp): what a player sends is often a copy of the console, which
     // otherwise gets warnings and errors only.
     NXLOG_I("boot", "Aionios Native %s", XC2_BUILD_STAMP);
+    nxrt::log_report(nxrt::ReportField::Build, "Aionios Native %s", XC2_BUILD_STAMP);
     std::fprintf(stderr, "Aionios Native %s\n", XC2_BUILD_STAMP);
 
     // The watchdog can query VRAM as soon as the NVN backend exists, even during

@@ -581,6 +581,8 @@ void prewarm_init() {
         const int64_t want = config_get_int("nvn", "prewarm_threads", std::clamp<int64_t>(hw / 6, 1, 4));
         for (int64_t i = 0; i < want; ++i) g_workers.emplace_back(worker_main);
         g_saver = std::thread(saver_main);
+        log_report(ReportField::Prewarm, "prewarm at boot %zu recorded %zu queued %zu workers",
+                   g_recs.size(), g_queue.size(), g_workers.size());
         NXLOG_I(kTag, "prewarm: %zu recorded pipelines from %s, %zu worker threads; %zu queued from boot in the order they were first used, the others wait until the game "
                       "sets their shaders (%zu of them the driver has compiled before)",
                 g_recs.size(), g_path.c_str(), g_workers.size(), g_queue.size(), ready.size());

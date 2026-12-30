@@ -432,7 +432,12 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     vk_gauge_memory_bytes().add(static_cast<int64_t>(size));
     r = vkBindBufferMemory(dev.device(), c.buffer, c.mem, 0);
     if (r != VK_SUCCESS) dev.memory_snapshot("pool bind", r);
-    else if (large) dev.large_import_finished();
+    else if (large) {
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - tm0).count();
+        log_report(ReportField::Import, "imported %.2f MiB type %u heap %u %s %.2f ms",
+                   double(size) / (1u << 20), ty, props->memoryTypes[ty].heapIndex, prefetch ? "prefetch" : "on demand", ms);
+        dev.large_import_finished();
+    }
     if (r != VK_SUCCESS) {
         NXLOG_E(kTag, "buffer over pool %p %s %zu of %zu failed (%d)", static_cast<void*>(g->base), what, index, count, static_cast<int>(r));
         c.failed = true;

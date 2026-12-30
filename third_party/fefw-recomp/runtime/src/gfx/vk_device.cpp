@@ -846,6 +846,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     vkGetPhysicalDeviceProperties2(physical_, &drv2);
     NXLOG_I(kTag, "using GPU %zu: %s%s, driver %s %s", pick, gpus_[pick].name.c_str(), gpu_want.empty() ? " (default rule)" : " (override)",
             drv.driverName, drv.driverInfo);
+    log_report(ReportField::Adapter, "GPU %s driver %s %s (raw %u)", gpus_[pick].name.c_str(),
+               drv.driverName, drv.driverInfo, drv2.properties.driverVersion);
     // Also on the console, which gets warnings and errors only: a player's report often is a copy of that.
     std::fprintf(stderr, "graphics card: %s (%.1f GiB), driver %s %s\n", gpus_[pick].name.c_str(),
                  static_cast<double>(gpus_[pick].vram_bytes) / (1024.0 * 1024.0 * 1024.0), drv.driverName, drv.driverInfo);
@@ -1119,6 +1121,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         NXLOG_I(kTag, "memory limits: buffer %llu bytes allocation %llu bytes count %u host alignment %llu",
                 (unsigned long long)p13.maxBufferSize, (unsigned long long)p11.maxMemoryAllocationSize,
                 props_.limits.maxMemoryAllocationCount, (unsigned long long)limits_.min_imported_host_alignment);
+        log_report(ReportField::Limits, "max buffer %llu B allocation %llu B count %u host alignment %llu B",
+                   (unsigned long long)p13.maxBufferSize, (unsigned long long)p11.maxMemoryAllocationSize,
+                   props_.limits.maxMemoryAllocationCount, (unsigned long long)limits_.min_imported_host_alignment);
         limits_.min_subgroup_size = p13.minSubgroupSize;
         limits_.max_subgroup_size = p13.maxSubgroupSize;
         limits_.max_compute_workgroup_subgroups = p13.maxComputeWorkgroupSubgroups;
@@ -1626,17 +1631,37 @@ void Device::memory_snapshot(const char* where, VkResult result) {
         limit = U(pi.CommitLimit) * pi.PageSize;
     }
 #endif
+    const auto imports = (long long)vk_gauge_memory_allocs().get();
+    const auto bytes = (long long)vk_gauge_memory_bytes().get();
+    const auto compiling = vk_pipeline_compiles().load(std::memory_order_relaxed);
+    const U process = memguard_footprint();
     NXLOG_I(kTag, "memory snapshot %s rc %d: pool imports %lld bytes %lld, compiling %d, process commit %llu, system commit %llu limit %llu (0 unavailable)",
-            where, int(result), (long long)vk_gauge_memory_allocs().get(), (long long)vk_gauge_memory_bytes().get(),
-            vk_pipeline_compiles().load(std::memory_order_relaxed), U(memguard_footprint()), commit, limit);
+            where, int(result), imports, bytes, compiling, process, commit, limit);
+    char usage[384]{};
+    size_t used = 0;
+    U allocations = 0;
+    constexpr U mib = 1u << 20;
     for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
         const auto& heap = props.memoryProperties.memoryHeaps[i];
         const auto& stats = heaps[i].statistics;
+        allocations += stats.allocationCount;
+        if (features_.memory_budget && used < sizeof usage) {
+            const int n = std::snprintf(usage + used, sizeof usage - used, " %u=%llu/%llu", i,
+                                        U(budget.heapUsage[i]) / mib, U(budget.heapBudget[i]) / mib);
+            if (n > 0) used += size_t(n);
+        }
         NXLOG_I(kTag, "memory %s heap %u flags %#x size %llu usage %llu budget %llu (%s), VMA blocks %u bytes %llu allocations %u bytes %llu",
                 where, i, heap.flags, U(heap.size), U(budget.heapUsage[i]), U(budget.heapBudget[i]),
                 features_.memory_budget ? "driver" : "unavailable", stats.blockCount, U(stats.blockBytes),
                 stats.allocationCount, U(stats.allocationBytes));
     }
+    const bool oom = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+    log_report(oom ? ReportField::FirstOOM : ReportField::Memory,
+               "%s %s rc %d, imports %lld MiB (%lld) VMA allocs %llu compiling %d process %llu MiB system %llu/%llu MiB "
+               "(0 commit unavailable) heaps usage/budget MiB%s",
+               oom ? "first OOM" : "memory sample", where, int(result), bytes / (1ll << 20), imports, allocations,
+               compiling, process / mib, commit / mib, limit / mib, features_.memory_budget ? usage : " unavailable");
+    if (oom) log_flush();
 }
 
 void Device::large_import_finished() {
@@ -1650,6 +1675,7 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
         memory_snapshot(where);
     VkResult r = vkQueueSubmit2(queue_, 1, &info, fence);
     if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
+    log_report(ReportField::FirstRefusal, "first refused submit %s rc %d", where, int(r));
     NXLOG_W(kTag, "%s: submission refused (%d), checking queue progress", where, int(r));
     memory_snapshot(where, r);
     // Vulkan leaves commands, resources and synchronization untouched on submit OOM.
@@ -1661,7 +1687,11 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
         if (health == VK_ERROR_DEVICE_LOST || (health == VK_SUCCESS && value == UINT64_MAX))
             return VK_ERROR_DEVICE_LOST;
         if (health == VK_SUCCESS && !device_lost()) {
+            const VkResult refused = r;
             r = vkQueueSubmit2(queue_, 1, &info, fence);
+            log_report(ReportField::Retry, "submit retry %s rc %d -> %d prior timeline %llu",
+                       where, int(refused), int(r), (unsigned long long)value);
+            log_flush();
             NXLOG_W(kTag, "%s: single retry returned %d, prior timeline %llu", where, int(r), (unsigned long long)value);
             if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
         }
@@ -1675,6 +1705,8 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
             NXLOG_E(kTag, "queue drain failed (%d), cannot confirm completion of prior work", int(idle));
         if (idle == VK_SUCCESS) {
             impl_->queue_stopped.store(true, std::memory_order_release);
+            log_report(ReportField::QueueStop, "queue stopped %s rc %d", where, int(r));
+            log_flush();
             NXLOG_E(kTag, "graphics queue stopped after submission memory exhaustion (%d)", int(r));
         }
     }
@@ -1692,6 +1724,8 @@ bool Device::note_device_lost(VkResult r, const char* where) {
         // Querying the driver can take seconds. Preserve the first observer even if the query stalls.
         const auto detected = std::chrono::steady_clock::now();
         NXLOG_E(kTag, "first device loss detected at %s, collecting fault data", where ? where : "(unknown)");
+        log_report(ReportField::DeviceLoss, "device loss %s rc %d", where ? where : "(unknown)", int(r));
+        log_flush();
         memory_snapshot(where ? where : "device loss", r);
         const std::string why = query_device_fault();
         const std::string cps = query_checkpoints();

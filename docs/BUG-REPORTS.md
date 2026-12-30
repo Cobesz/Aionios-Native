@@ -7,6 +7,17 @@ have to be made restorable first.
 
 What travels until then is everything needed to stand in the same place again and see the same thing.
 
+## Reading a shortened play log
+
+If RecompLauncher includes only the end of a play log, look for `report: @`. The number after
+`@` is when the game recorded that fact, in seconds from the start of the log. Repeated lines with the same
+sample time describe the same event. Heap usage and budgets are snapshots, so check the time before comparing
+them with a crash. A Vulkan retry shows the original result followed by the retry result. Zero means success.
+
+At the default log level, the game repeats the build, GPU, driver and available graphics and memory details
+about every 96 KiB of output. It keeps the first out-of-memory sample, the first and latest submission retries,
+and any queue stop or device loss. This writes to the existing log on your PC. It sends nothing automatically.
+
 ## Making one
 
 1. When something looks wrong in the game, press **F8**. It keeps a screenshot and what every thread was doing at that

@@ -409,6 +409,7 @@ void aux_map(const Region& a, float per_img_w, float per_img_h, float base[2], f
 const char* fmt_name(Texture* t) { return t && t->fmt ? t->fmt->name : "?"; }
 
 void log_first(const DlssEval& e, const Region& c, const Region& o, Upscaler u) {
+    log_report(ReportField::Upscaler, "first evaluation %s %dx%d -> %dx%d", upscaler_name(u), c.w, c.h, o.w, o.h);
     NXLOG_I(kTag, "network %u: first evaluation, %s: colour %s %ux%u region %d,%d %dx%d -> output %s %ux%u region %d,%d %dx%d; depth %s, motion %s "
                   "(scale %g %g), mask %s, jitter %+.3f %+.3f, reset %d, index %d, pre-exposure %g, flags 0x%x",
             e.net->id, upscaler_name(u), fmt_name(e.color.get()), e.color->b.width, e.color->b.height, c.x, c.y, c.w, c.h, fmt_name(e.output.get()),

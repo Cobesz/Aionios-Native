@@ -39,6 +39,18 @@ uint64_t log_count(LogLevel l);        // lines written at exactly this level
 using LogSink = void (*)(LogLevel level, const char* line, void* user);
 void log_set_sink(LogSink sink, void* user);
 
+// Cache selected facts for reports that include only the end of the log. File only, Info and up.
+// Use fixed labels and diagnostic values only. Never pass paths, user text or entire log lines.
+enum class ReportField {
+    Build, Adapter, Limits, Prewarm, Display, Upscaler, FrameTime, Memory, FirstOOM,
+    FirstRefusal, Retry, QueueStop, DeviceLoss, Import, Count
+};
+void log_report(ReportField field, const char* fmt, ...)
+#if defined(__GNUC__) || defined(__clang__)
+    __attribute__((format(printf, 2, 3)))
+#endif
+    ;
+
 void logv(LogLevel l, const char* tag, const char* fmt, va_list ap);
 void logf(LogLevel l, const char* tag, const char* fmt, ...)
 #if defined(__GNUC__) || defined(__clang__)

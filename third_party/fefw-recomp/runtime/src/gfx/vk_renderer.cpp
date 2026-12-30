@@ -583,6 +583,8 @@ struct Renderer::Impl {
         dirty = false;
         st.swapchain_creates++;
         const char* note = active != requested ? (present_fallback ? " (FIFO throttled: automatic fallback)" : " (requested mode not available)") : "";
+        log_report(ReportField::Display, "display %ux%u %s present %s", ext.width, ext.height,
+                   extras::output_kind_name(kind), present_mode_name(active));
         NXLOG_I(kTag, "swapchain %ux%u, %u images, format %d, color space %d (%s), present mode %s%s", ext.width, ext.height, count, static_cast<int>(format),
                 static_cast<int>(color_space), extras::output_kind_name(kind), present_mode_name(active), note);
         return true;

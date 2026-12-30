@@ -256,6 +256,8 @@ void monitor_run(double summary_s) {
                     const double age = static_cast<double>(hitch_ticks() - fe) / static_cast<double>(qpc_freq());
                     if (age >= 0.0 && age <= 120.0) snprintf(film, sizeof film, "  [film ended %.1f s before this window]", age);
                 }
+                log_report(ReportField::FrameTime, "frames %.1fs mean %.1f fps 1%% low %.1f fps worst %.1f ms",
+                           st.span_s, st.mean_fps, st.low1_fps, st.worst_ms);
                 NXLOG_I("hitch", "%llu frames in %.1f s: mean %.1f fps, 1%% low %.1f fps, worst %.1f ms, %zu over 2x the median (%.1f ms)%s",
                         (unsigned long long)window_frames, st.span_s, st.mean_fps, st.low1_fps, st.worst_ms, st.over2x, st.median_ms, film);
                 // Where the average frame of the window went. The slow-frame lines above describe the tail; this is what an
