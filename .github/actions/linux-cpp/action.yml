@@ -1,0 +1,126 @@
+name: Linux C++ build
+description: Build the release runtime, run all runtime unit tests, or do both.
+inputs:
+  target:
+    description: One of tests, runtime or both
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Validate build target
+      shell: bash
+      env:
+        TARGET: ${{ inputs.target }}
+      run: '[[ "$TARGET" == tests || "$TARGET" == runtime || "$TARGET" == both ]]'
+
+    - name: Install Linux build and test packages
+      shell: bash
+      run: |
+        set -eux
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
+        # apt-cache show returns 0 even when a package is unknown, so check for a real candidate.
+        if ! apt-cache policy clang-18 2>/dev/null | grep -Eq 'Candidate: [0-9]'; then
+          sudo install -d -m 0755 /etc/apt/keyrings
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list >/dev/null
+          sudo apt-get update
+        fi
+        sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config git ccache \
+          clang-18 lld-18 tzdata libvorbis-dev libogg-dev libvpx-dev zlib1g-dev \
+          libasound2-dev libpulse-dev libpipewire-0.3-dev \
+          libudev-dev libusb-1.0-0-dev \
+          libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+          libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev
+        if ! command -v cmake >/dev/null || [ "$(cmake --version | head -1 | awk '{print $3}')" = "3.22.1" ]; then
+          curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
+          sudo tar -C /usr/local --strip-components=1 -xzf /tmp/cmake.tar.gz
+        fi
+
+    - name: Restore FetchContent sources
+      uses: actions/cache/restore@v4
+      id: sources
+      with:
+        path: work/deps
+        key: aionios-linux-cpp-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake') }}
+
+    # Cache objects, never the build tree. Keep the compiler's normal input checks.
+    - name: Restore compiled objects from main
+      id: objects
+      uses: actions/cache/restore@v4
+      with:
+        path: work/ccache
+        key: linux-clang18-v1-${{ github.sha }}
+        restore-keys: linux-clang18-v1-
+
+    - name: Configure compiler cache
+      shell: bash
+      run: |
+        echo "CCACHE_DIR=$GITHUB_WORKSPACE/work/ccache" >> "$GITHUB_ENV"
+        echo "CCACHE_MAXSIZE=450M" >> "$GITHUB_ENV"
+        echo "CCACHE_COMPILERCHECK=content" >> "$GITHUB_ENV"
+        echo "CMAKE_C_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+        echo "CMAKE_CXX_COMPILER_LAUNCHER=ccache" >> "$GITHUB_ENV"
+
+    - name: Configure runtime and tests (Linux)
+      if: inputs.target != 'runtime'
+      shell: bash
+      run: |
+        cmake -S third_party/fefw-recomp/runtime -B xc3/build/linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+          -DNXRT_BUILD_TESTS=ON -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_GAMES=ON -DNXRT_ASTC2BC7=OFF \
+          -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" \
+          -DNXRT_RECOMP_INCLUDE="$GITHUB_WORKSPACE/third_party/fefw-recomp/recomp/include" \
+          -DNXRT_TEST_GAME=xc3ns2
+
+    - name: Build and run nxrt_tests (Linux)
+      if: inputs.target != 'runtime'
+      shell: bash
+      run: |
+        cmake --build xc3/build/linux-tests --target nxrt_tests -j"$(nproc)"
+        xc3/build/linux-tests/nxrt_tests --all
+
+    - name: Configure xc3_rt (Linux shared library)
+      if: inputs.target != 'tests'
+      shell: bash
+      run: |
+        cmake -S xc3/release -B xc3/build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
+          -DXC2_BUILD_STAMP="$(git describe --tags --always --dirty)" \
+          -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" -DNXRT_ASTC2BC7=OFF \
+          -DXC3_LTO=OFF -DXC3_PGO=off
+
+    - name: Build xc3_rt (Linux)
+      if: inputs.target != 'tests'
+      shell: bash
+      run: cmake --build xc3/build/linux-release --target xc3_rt -j"$(nproc)"
+
+    - name: Report compiler cache hits
+      shell: bash
+      run: ccache --show-stats
+
+    # Releases and PRs can reuse main's cache, but never populate it. Leave
+    # space for existing caches and skip new saves if usage is unavailable.
+    - name: Check cache headroom
+      id: space
+      if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        if used=$(gh api "repos/$GITHUB_REPOSITORY/actions/cache/usage" --jq .active_caches_size_in_bytes) &&
+           [[ "$used" =~ ^[0-9]+$ ]] && (( used < 7000000000 )); then
+          echo "save=true" >> "$GITHUB_OUTPUT"
+        fi
+
+    - uses: actions/cache/save@v4
+      if: steps.space.outputs.save == 'true' && steps.sources.outputs.cache-hit != 'true'
+      with:
+        path: work/deps
+        key: ${{ steps.sources.outputs.cache-primary-key }}
+
+    - uses: actions/cache/save@v4
+      if: steps.space.outputs.save == 'true' && steps.objects.outputs.cache-hit != 'true'
+      with:
+        path: work/ccache
+        key: ${{ steps.objects.outputs.cache-primary-key }}
