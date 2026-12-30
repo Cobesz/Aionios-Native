@@ -5,9 +5,9 @@
 // it is updated 30 times a second, whether it shows or not. A press of ours takes the way a press there takes, minus the page: the same question
 // whether a menu may open now, the same two about the row (known yet, usable here), the same sound if not, and the same step that opens it. So a
 // page the story has not given yet, or one that is closed in a fight, stays as it is under ZL.
-// With a menu open that page rests, and the open menu's own step notices the press. The port then presses B until the menu is gone, as a player
-// would: every page knows how to leave that way, and a question is answered with No. Then it opens the page. The page that a press opened is
-// closed by the same press.
+// With a menu open, the menu's own step notices the press. B leaves the old page normally and answers questions with No.
+// Before the field resumes, ask the menu controller to open the next eligible page. The same shortcut closes its own page.
+// The quest route and any switch the controller cannot take here still go through the field's shortcuts page.
 // Nothing here needs a lifter site: both steps are called through a table and are wrapped in it.
 #include "xc3_shortcuts.h"
 
@@ -18,6 +18,7 @@
 
 #include "nxrt/abi.h"
 #include "nxrt/dispatch.h"
+#include "nxrt/frame_limiter.h"
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/play.h"
@@ -36,6 +37,7 @@ constexpr uint64_t kCloses   = 0x710066bd80ull;   // (&world, id): the shortcuts
 constexpr uint64_t kClose    = 0x7100b650a0ull;   // (page)
 constexpr uint64_t kNoSound  = 0x710073d660ull;   // (world)
 constexpr uint64_t kOpenStep = 0x7100b65160ull, kStepCall = 0x7100b657f0ull;      // the page's next step, and what calls such a step
+constexpr uint64_t kOpenMenu = 0x7100635a90ull; // (world, command, a, b) from the menu entry step
 constexpr uint64_t kMenuStep = 0x7100e2f810ull, kMenuWorld = 0x7100e1cef0ull;     // (menu): is it gone yet, 30 times a second; its world
 constexpr uint64_t kFieldFlags = 0x7100f93220ull;               // (&world): +0xe8, what the field is busy with
 constexpr uint32_t kMenuFlag = 0x2000;                          // there: the main menu or a page of it is open
@@ -127,9 +129,10 @@ struct {
     const Page* shown = nullptr;        // opened by a press of ours, with `shown_seen` once its menu was there; null when that is gone
     bool shown_seen = false;
     int64_t shown_at = 0;
+    unsigned transition = 0;
 } g_want;
 
-// `page`: the shortcuts page, 0 from the open menu's step (which only closes).
+// `page`: the shortcuts page, 0 from the open menu's step.
 void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
     auto& w = g_want;
     const int64_t now = ms();
@@ -154,6 +157,10 @@ void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
             else w.page = nullptr;
         }
         if (w.closing) { w.until = now + kCloseMs; w.next_b = now; }
+        if (menu) {
+            w.transition = 0;
+            nxrt::set_menu_transition(w.closing && w.page && w.page->act != nxrt::play::Act::ShowQuestRoute);
+        }
     }
     if (w.closing) {
         if (menu && now < w.until) {
@@ -161,6 +168,7 @@ void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
             return;
         }
         w.closing = false;
+        nxrt::set_menu_transition(false);
         g_b_until = 0;                          // up again before the field listens: B jumps there
         if (menu) NXLOG_I("xc3", "shortcut: the open menu did not close");
         if (now >= w.until) w.page = nullptr;
@@ -190,10 +198,46 @@ void update(Ctx* c) {
     if (page) run(c, kWorld, page, page);
 }
 
+// Keep the field's menu state alive between pages. The old page has finished
+// its normal close, so no modal or page can still own the menu controller.
+void next_page(Ctx* c, uint64_t menu) {
+    auto& w = g_want;
+    if (!(c->x[0] & 1) || !w.closing || !w.page || ms() >= w.until) return;
+    if (w.page->act == nxrt::play::Act::ShowQuestRoute) return;
+    Ctx saved;
+    std::memcpy(&saved, c, sizeof saved);
+    const uint64_t world = call(c, kMenuWorld, menu);
+    const uint32_t flags = world ? field_flags(c, world) : 0;
+    if ((flags & (kMenuFlag | kOtherFlags)) == kMenuFlag &&
+        (call(c, kMayOpen, world, 1, 1, 1) & 1) && usable_row(c, world, *w.page)) {
+        g_b_until = 0;
+        call(c, kOpenMenu, world, w.page->command, 0, 0);
+        NXLOG_I("xc3", "shortcut %s: switched in menu", nxrt::play::act_info(w.page->act).name);
+        w.shown = w.page;
+        w.shown_seen = true;
+        w.page = nullptr;
+        w.closing = false;
+        // Until the destination draws its background, the field camera is
+        // still visible underneath. Keep the outgoing picture during those
+        // first eight 30 Hz menu steps. Always expire if the menu stops.
+        w.transition = 8;
+        nxrt::set_menu_transition(true);
+        saved.x[0] = 0;
+    } else {
+        nxrt::set_menu_transition(false);
+    }
+    std::memcpy(c, &saved, sizeof saved);
+}
+
 void menu_step(Ctx* c) {
     const uint64_t menu = c->x[0];
     if (menu) run(c, kMenuWorld, menu, 0);
     g_menu_step(c);
+    if (g_want.transition && ((c->x[0] & 1) || --g_want.transition == 0)) {
+        g_want.transition = 0;
+        nxrt::set_menu_transition(false);
+    }
+    if (menu) next_page(c, menu);
 }
 }  // namespace
 

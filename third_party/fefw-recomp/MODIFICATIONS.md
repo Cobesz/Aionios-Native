@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/include/nxrt/frame_limiter.h`, `runtime/src/gfx/nvn/nvn_present.cpp` | 2026-12-30 | Keep the outgoing menu picture during a shortcut switch while continuing to pace frames and submit work. Expire the hold if the menu stops. |
 | `runtime/src/gfx/nvn/{nvn_pipeline.cpp,nvn_pipeline.h,nvn_prewarm.cpp}`, `runtime/tests/gfx/test_nvn_prewarm.cpp` | 2026-12-30 | Batch small background additions to large Vulkan caches, skip unchanged snapshots and retain the previous file on write failure. Cover batching and unchanged or missing files. |
 | `runtime/src/gfx/nvn/{nvn_gpl.cpp,nvn_spirv_blur_history.h}`, `runtime/tests/gfx/test_blur_history.cpp`, `runtime/docs/CONFIG.md` | 2026-12-30 | Fade the previous frame across the moving margins of the two cutscene depth-of-field shaders. Refresh prepared pipelines and test the shader changes after NaN handling. |
 | `runtime/include/nxrt/log.h`, `runtime/src/diag/{log,gauge,watchdog}.cpp`, `runtime/src/gfx/{vk_device,vk_renderer}.cpp`, `runtime/src/gfx/nvn/{api_dlss_replay,nvn_gpu_pool,nvn_prewarm}.cpp`, `runtime/tests/test_log_config.cpp` | 2026-12-30 | Repeat timestamped graphics and memory diagnostics in shortened play logs. Test clipping, session reset and level filtering. |
