@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_support_scales.h`, `runtime/tests/gfx/test_support_scales.cpp` | 2026-12-30 | Compare the full scale layout when reusing support buffers. Test colliding layouts that caused a grid across battle effects at scaled resolutions (#91). |
 | `runtime/src/gfx/nvn/nvn_spirv_dither.h`, `runtime/src/gfx/nvn/nvn_gpl.cpp`, `runtime/tests/gfx/test_dither_per_pixel.cpp`, `runtime/tests/gfx/effect_fade_spirv.inc`, `runtime/docs/CONFIG.md` | 2026-12-30 | Use rendered pixel centres for the 4 x 4 battle effect fade in XC3. Refresh the preparation key and cover the pattern with an original test shader. |
 | `runtime/src/gfx/nvn/api_dlss_replay.cpp`, `runtime/src/gfx/nvn/nvn_gpu_texture.cpp`, `runtime/tests/gfx/test_nvn_texgpu.cpp` | 2026-12-30 | Size the capture image for both sides of the upscale. Copy depth and stencil separately when tracing draws. Test both combined formats. |
 | `runtime/src/gfx/play/play_report.{cpp,h}, play.cpp, play_ui.cpp`, `runtime/src/gfx/overlay.cpp, platform.cpp`, `runtime/tests/gfx/test_play_report.cpp` | 2026-12-30 | Optional private report preview and consent in F1, with flushed SDL event diagnostics and headless tests. |
