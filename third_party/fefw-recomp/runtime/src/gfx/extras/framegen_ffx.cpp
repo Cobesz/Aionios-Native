@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "extras/ffx_memory.h"
+#include "extras/fsr1_spatial.h"
 #include "extras/framegen.h"
 #include "nxrt/config.h"
 #include "nxrt/gfx.h"
@@ -193,6 +194,11 @@ struct Ffx {
     int next = -1;
     uint64_t armed_at = 0;
     int dumps = 0;
+    // Generated frames lose high-frequency detail to the optical-flow interpolation; an RCAS pass on generated frames only
+    // restores it so they match the real frames (instead of alternating sharp/soft at twice the game's frame rate).
+    Fsr1Spatial* sharpen = nullptr;
+    bool sharpen_tried = false;
+    std::vector<std::pair<VkImage, VkImageView>> sharpen_views;
 };
 Ffx& g() {
     static Ffx f;
@@ -207,9 +213,67 @@ struct ScopedFfxCall {
     ~ScopedFfxCall() { --g_in_ffx; }
 };
 
+void clear_sharpen_views(Ffx& f) {
+    if (f.dev) {
+        for (auto& v : f.sharpen_views)
+            if (v.second) vkDestroyImageView(f.dev->device(), v.second, nullptr);
+    }
+    f.sharpen_views.clear();
+}
+
 void reset_ffx(Ffx& f) {
+    clear_sharpen_views(f);
+    if (f.sharpen) {
+        f.sharpen->shutdown();
+        delete f.sharpen;
+    }
     f = Ffx();
     f.effect = &f.primary;
+}
+
+bool sdr8_frame_format(VkFormat fmt) {
+    return fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_R8G8B8A8_UNORM || fmt == VK_FORMAT_A8B8G8R8_UNORM_PACK32;
+}
+
+float frame_gen_sharpen_amount() {
+    static const float v = std::clamp(static_cast<float>(config_get_double("dlss", "frame_gen_sharpen", 0.18)), 0.0f, 1.0f);
+    return v;
+}
+
+VkImageView sharpen_view(Ffx& f, VkImage img) {
+    for (auto& v : f.sharpen_views)
+        if (v.first == img) return v.second;
+    VkImageViewCreateInfo vi = {VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = img;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = f.format;
+    vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkImageView view = VK_NULL_HANDLE;
+    if (vkCreateImageView(f.dev->device(), &vi, nullptr, &view) != VK_SUCCESS) return VK_NULL_HANDLE;
+    f.sharpen_views.push_back({img, view});
+    return view;
+}
+
+void ensure_sharpen(Ffx& f) {
+    if (f.sharpen_tried) return;
+    f.sharpen_tried = true;
+    const float amount = frame_gen_sharpen_amount();
+    if (amount <= 0.001f || !f.dev || !sdr8_frame_format(f.format)) return;
+    VkFormatProperties src_fp{}, dst_fp{};
+    vkGetPhysicalDeviceFormatProperties(f.dev->physical(), VK_FORMAT_R16G16B16A16_SFLOAT, &src_fp);
+    vkGetPhysicalDeviceFormatProperties(f.dev->physical(), f.format, &dst_fp);
+    if (!(src_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) || !(dst_fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
+        NXLOG_W(kTag, "frame generation sharpening off: this device cannot blit the RGBA16F RCAS result to swapchain format %d", static_cast<int>(f.format));
+        return;
+    }
+    f.sharpen = new Fsr1Spatial();
+    if (!f.sharpen->init(*f.dev)) {
+        delete f.sharpen;
+        f.sharpen = nullptr;
+        NXLOG_W(kTag, "frame generation sharpening off: the RCAS pipeline did not initialise");
+        return;
+    }
+    NXLOG_I(kTag, "frame generation sharpening: RCAS %.2f on generated frames (SDR 8-bit swapchain)", static_cast<double>(amount));
 }
 
 bool load_provider(Provider& p, const Path& path, std::string* err) {
@@ -481,28 +545,45 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
     auto dst = static_cast<VkImage>(d->outputSwapChainBuffer.resource);
     const VkImageLayout sl = layout_of(d->currentBackBuffer.state), dl = layout_of(d->outputSwapChainBuffer.state);
     const uint32_t w = d->currentBackBuffer.description.width, h = d->currentBackBuffer.description.height;
-    img_barrier(cb, src, sl, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    img_barrier(cb, dst, dl, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    VkImageCopy r = {};
-    r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    r.extent = {std::min(w, d->outputSwapChainBuffer.description.width), std::min(h, d->outputSwapChainBuffer.description.height), 1};
-    vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    bool sharpened = false;
+    if (d->isGeneratedFrame) ensure_sharpen(f);
+    if (d->isGeneratedFrame && f.sharpen && w >= 32 && h >= 32) {
+        VkImageView view = sharpen_view(f, src);
+        if (view) {
+            img_barrier(cb, src, sl, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            img_barrier(cb, dst, dl, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            sharpened = f.sharpen->sharpen_to(cb, view, {w, h}, frame_gen_sharpen_amount(), dst);
+            img_barrier(cb, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, sl);
+            if (!sharpened) img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dl);
+        }
+    }
+    if (!sharpened) {
+        img_barrier(cb, src, sl, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        img_barrier(cb, dst, dl, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+        VkImageCopy r = {};
+        r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        r.extent = {std::min(w, d->outputSwapChainBuffer.description.width), std::min(h, d->outputSwapChainBuffer.description.height), 1};
+        vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+    }
+    // The presented picture is in dst now (TRANSFER_DST_OPTIMAL): the optional debug dump reads it from there.
     const int k = f.next;
     const bool want_generated = k == 1;
     if (k >= 0 && k < 3 && d->isGeneratedFrame == want_generated && f.slot[k].buf.buffer &&
         static_cast<VkDeviceSize>(w) * h * 4 <= f.slot[k].buf.size) {
+        img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         VkBufferImageCopy bc = {};
         bc.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         bc.imageExtent = {w, h, 1};
-        vkCmdCopyImageToBuffer(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.slot[k].buf.buffer, 1, &bc);
+        vkCmdCopyImageToBuffer(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, f.slot[k].buf.buffer, 1, &bc);
+        img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dl);
         f.slot[k].w = w;
         f.slot[k].h = h;
         f.slot[k].frame = d->frameID;
         f.slot[k].generated = d->isGeneratedFrame;
         f.next = k + 1;
+    } else {
+        img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dl);
     }
-    img_barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sl);
-    img_barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, dl);
     return FFX_API_RETURN_OK;
 }
 
@@ -642,6 +723,7 @@ void destroy_effect_contexts(Ffx& f) {
 void destroy_swapchain_all(Ffx& f, VkDevice device, const VkAllocationCallbacks* alloc) {
     destroy_effect_contexts(f);
     wait_for_presents(f);
+    clear_sharpen_views(f);
     {
         ScopedFfxCall in_ffx;
         if (f.sc_ctx && f.primary.destroy) f.primary.destroy(&f.sc_ctx, nullptr);
@@ -786,6 +868,7 @@ VKAPI_ATTR VkResult VKAPI_CALL hook_create(VkDevice d, const VkSwapchainCreateIn
         // context stays, the effects cache views of the swapchain images and are recreated on the next frame.
         destroy_effect_contexts(f);
         wait_for_presents(f);
+        clear_sharpen_views(f);
         VkSwapchainKHR same = f.sc;
         VkResult r;
         {
@@ -1021,7 +1104,7 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
     c.swapChain = reinterpret_cast<void*>(f.sc);
     c.frameGenerationCallback = gen ? &fg_dispatch : nullptr;
     c.frameGenerationCallbackUserContext = &f.fg_ctx;
-    if (dump_every() > 0) {
+    if (dump_every() > 0 || frame_gen_sharpen_amount() > 0.001f) {
         c.presentCallback = &compose;
         c.presentCallbackUserContext = nullptr;
     }
