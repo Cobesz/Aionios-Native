@@ -64,7 +64,7 @@ NXTEST(a_range_that_crosses_a_stride_boundary_still_fits) {
 
 NXTEST(a_range_past_the_chunk_tail_escapes_as_too_big) {
     // 30 MiB + 12 MiB = 42 MiB, past the 32 + 8 MiB the first chunk covers.
-    CHECK_EQ(bind(30 * MiB, 12 * MiB).escape, BindEscape::TooBig);
+    CHECK_EQ(bind(30 * MiB, 12 * MiB).escape, BindEscape::CrossChunk);
 }
 
 NXTEST(the_second_chunk_starts_one_granule_later) {
@@ -77,11 +77,9 @@ NXTEST(the_second_chunk_starts_one_granule_later) {
 }
 
 NXTEST(a_binding_past_the_cap_or_the_chunk_stays_in_the_pool) {
-    // Both of these are kEscBig in the runtime, so the counter cannot tell them apart: 64 MiB is
-    // exactly the page cap (16384 pages) and escapes because it is past the chunk it starts in,
-    // while one page more escapes at the cap itself. Two different reasons, one counter - worth
-    // knowing before reading the number as "bindings too large for a chunk".
-    CHECK_EQ(bind(0, 64 * MiB).escape, BindEscape::TooBig);
+    // Exactly at the page cap, only the chunk boundary rejects this binding.
+    // One page more and the page cap rejects it first.
+    CHECK_EQ(bind(0, 64 * MiB).escape, BindEscape::CrossChunk);
     CHECK_EQ(bind(0, 64 * MiB + kPage).escape, BindEscape::TooBig);
     // Just under the cap still fits the chunk, so the cap alone never fires for a 32 MiB granule.
     CHECK_EQ(bind(0, kGranule + kOverlap).escape, BindEscape::None);
@@ -138,7 +136,7 @@ NXTEST(four_k_nv12_ssbo_crossing_32mib_fits_with_12mib_overlap) {
     const uint64_t sz = 0xBDD800ull;
 
     const BindPlan esc = plan_bind(off, sz, 0, pool_114m, pages_114m, kPage, kGranule, 8 * MiB, kMaxPages, AllChunks{});
-    CHECK_EQ(esc.escape, BindEscape::TooBig);
+    CHECK_EQ(esc.escape, BindEscape::CrossChunk);
 
     const BindPlan fit = plan_bind(off, sz, 0, pool_114m, pages_114m, kPage, kGranule, 12 * MiB, kMaxPages, AllChunks{});
     CHECK_EQ(static_cast<int>(fit.escape), static_cast<int>(BindEscape::None));

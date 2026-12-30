@@ -15,9 +15,10 @@ namespace nxrt::nvn {
 enum class BindEscape : uint8_t {
     None = 0,
     NoPool,     // no pool covered the address, or the size resolved to zero
-    TooBig,     // past the page cap, or the range runs past the chunk it starts in
+    TooBig,     // past the page cap
     NoMirror,   // the pool has no copy, or the range runs past its pages
     NoChunk,    // the chunk covering the first page has no buffer yet
+    CrossChunk, // within the cap but outside the first chunk and its overlap
 };
 
 struct BindPlan {
@@ -71,7 +72,7 @@ inline BindPlan plan_bind(uint64_t poff, uint64_t requested_size, uint64_t avail
     if (!has_chunk(p.first_page)) { p.escape = BindEscape::NoChunk; return p; }
     p.chunk = bind_plan_chunk_of(p.first_page, page_bytes, granule);
     bind_chunk_bounds(p.chunk, granule, pool_bytes, overlap, &p.chunk_lo, &p.chunk_hi);
-    if (poff < p.chunk_lo || poff + p.size > p.chunk_hi) { p.escape = BindEscape::TooBig; return p; }
+    if (poff < p.chunk_lo || poff + p.size > p.chunk_hi) { p.escape = BindEscape::CrossChunk; return p; }
     p.offset = poff - p.chunk_lo;
     p.avail = p.chunk_hi - poff;
     p.escape = BindEscape::None;

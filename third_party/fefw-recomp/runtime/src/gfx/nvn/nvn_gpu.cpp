@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <cstdio>
 #include <condition_variable>
 #include <cstring>
 #include <deque>
@@ -37,6 +38,7 @@
 #include "api_dlss.h"
 #include "nvn_gpu_internal.h"
 #include "nvn_submission_cache.h"
+#include "nvn_slow_gpu.h"
 #include "nvn_impl.h"
 #include "nvn_pipeline.h"
 #include "nvn_present_pass.h"
@@ -65,6 +67,8 @@ constexpr const char* kTag = "nvn.gpu";
 constexpr uint32_t kSlots = 72;                  // about six frames of submissions (the game submits ~11 times a frame): with fewer, recording waits on
                                                  // the GPU for a submission of a recent frame and the CPU cannot get frames ahead. 36 wrapped on XC2 NS2's
                                                  // heavy frames (texture streaming): slot.acquire waited 22 ms for the GPU in the middle of a replay
+constexpr uint32_t kSampleSlots = 4;
+constexpr uint32_t kSampleQueries = 4096;
 constexpr uint32_t kGpMax = 8192;      // GPU pass profiler: timestamps per submission
 constexpr VkDeviceSize kUploadBytes = 16ull << 20;  // per slot; larger uploads get their own staging buffer (made and freed per submission: the
                                                     // replay-time snapshots of [nvn] mirror_cpu_snapshot / snapshot_instances need 10-25 MiB a frame)
@@ -99,6 +103,8 @@ struct Slot {
     bool stamped = false;                 // the submission held timestamp reports of the game (note_stamped)
     uint64_t cpu_t0 = 0;
     uint64_t sets_live = 0;               // descriptor sets allocated from this slot's pools since the last reset (vk.descriptor_sets)
+    uint32_t gp_base = 0;
+    bool sampled = false;
     uint32_t gp_n = 0;                    // GPU pass profiler: timestamps written by the submission
     std::vector<std::pair<std::string, uint32_t>> gp_labels;   // label and argument of each interval (stamp i closes interval i)
     // [nvn] tex_prologue (Frame::prologue): command buffers allocated from `pool` and reused after its reset; the open one, and the ended one
@@ -156,6 +162,11 @@ struct Gpu {
     std::vector<gfx::Buffer> upload_pool;   // render-thread pool of reusable kUploadBytes chunks (eliminates per-frame vkAllocateMemory/vkFreeMemory)
     VkQueryPool qpool = VK_NULL_HANDLE;   // frame trace: two timestamps per slot
     uint64_t stamped_ns = 0;              // the card's time for the last finished submission with timestamp reports (render thread)
+    std::atomic<uint64_t> next_sample_ms{0};
+    std::atomic<bool> slow_present{false}, slow_record{false};
+    bool automatic = false, measuring = false; // render thread
+    unsigned sample_left = 0, sample_pending = 0;
+    double sample_peak_ms = 0;
     VkQueryPool gpool = VK_NULL_HANDLE;   // GPU pass profiler ([prof] gpu_passes): kGpMax timestamps per slot
     uint32_t next_slot = 0;
     Counters ctr;
@@ -492,6 +503,34 @@ void wait_serial_blocking(uint64_t serial, Timeline which = Timeline::Render) {
     completed();
 }
 
+// Read after normal slot retirement. Never wait for diagnostic queries.
+// Keep the heaviest submission in the short report and all four in the log.
+void report_sample(const Slot& s, const std::vector<uint64_t>& ts, double period) {
+    std::map<std::string, double> totals;
+    double total = 0;
+    for (size_t i = 1; i < s.gp_n; ++i) {
+        if (ts[i] < ts[i - 1]) return;
+        const double ms = (ts[i] - ts[i - 1]) * period / 1e6;
+        const auto& label = s.gp_labels[i].first;
+        totals[label == "dlss" ? "upscaler" : label] += ms;
+        total += ms;
+    }
+    std::vector<std::pair<std::string, double>> top(totals.begin(), totals.end());
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    char msg[480];
+    std::snprintf(msg, sizeof msg, "GPU stall sample submit %llu: %.2f ms%s, upscaler %.2f ms, top groups",
+                  (unsigned long long)s.serial, total, s.gp_n == kSampleQueries ? " (partial)" : "", totals["upscaler"]);
+    for (size_t i = 0; i < std::min<size_t>(top.size(), 4); ++i) {
+        const auto used = std::strlen(msg);
+        std::snprintf(msg + used, sizeof msg - used, " | %.60s %.2f", top[i].first.c_str(), top[i].second);
+    }
+    NXLOG_I(kTag, "%s", msg);
+    if (total >= g->sample_peak_ms) {
+        g->sample_peak_ms = total;
+        log_report(ReportField::SlowPass, "%s", msg);
+    }
+}
+
 Slot& acquire_slot() {
     NXFT_MIN("slot.acquire", 20000);
     Slot& s = g->slots[g->next_slot];
@@ -518,12 +557,14 @@ Slot& acquire_slot() {
         static std::vector<uint64_t> ts;
         const uint32_t n = std::min(s.gp_n, kGpMax);
         ts.resize(n);
-        const uint32_t base = static_cast<uint32_t>(&s - g->slots) * kGpMax;
+        const uint32_t base = s.gp_base;
         if (vkGetQueryPoolResults(g->dev->device(), g->gpool, base, n, sizeof(uint64_t) * n, ts.data(), sizeof(uint64_t), VK_QUERY_RESULT_64_BIT) == VK_SUCCESS) {
             static std::map<std::string, uint16_t> zones;
             const double period = g->dev->properties().limits.timestampPeriod;
             uint64_t t = s.cpu_t0;
-            if (ft::on()) {
+            if (s.sampled) {
+                report_sample(s, ts, period);
+            } else if (ft::on()) {
                 for (uint32_t i = 1; i < n && i < s.gp_labels.size(); i++) {
                     const uint64_t d = ts[i] >= ts[i - 1] ? static_cast<uint64_t>(static_cast<double>(ts[i] - ts[i - 1]) * period) : 0;
                     auto it = zones.find(s.gp_labels[i].first);
@@ -573,6 +614,10 @@ Slot& acquire_slot() {
                 }
             }
         }
+    }
+    if (s.sampled) {
+        --g->sample_pending;
+        s.sampled = false;
     }
     s.gp_n = 0;
     s.gp_labels.clear();
@@ -837,13 +882,13 @@ void run_on_render_thread(const std::function<void()>& fn) {
     cv.wait(lk, [&] { return done; });
 }
 
-bool gpass_on() { return g && g->gpool != VK_NULL_HANDLE; }
+bool gpass_on() { return g && g->measuring; }
 
 void gpass_stamp(Frame& f, const char* label, uint32_t arg) {
-    if (!g || !g->gpool || !f.slot) return;
+    if (!gpass_on() || !f.slot) return;
     Slot& s = *static_cast<Slot*>(f.slot);
-    if (s.gp_n >= kGpMax) return;
-    vkCmdWriteTimestamp2(f.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g->gpool, static_cast<uint32_t>(&s - g->slots) * kGpMax + s.gp_n);
+    if (s.gp_n >= (s.sampled ? kSampleQueries : kGpMax)) return;
+    vkCmdWriteTimestamp2(f.cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, g->gpool, s.gp_base + s.gp_n);
     s.gp_labels.emplace_back(label, arg);
     s.gp_n++;
 }
@@ -1045,8 +1090,37 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
     bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vkBeginCommandBuffer(s.cb, &bi);
     const uint32_t qi = static_cast<uint32_t>(&s - g->slots) * 2;
-    if (g->gpool) {
-        vkCmdResetQueryPool(s.cb, g->gpool, static_cast<uint32_t>(&s - g->slots) * kGpMax, kGpMax);
+    // Only allocate the smaller automatic query pool after a sustained
+    // slowdown. Do not reuse its ranges until every sampled slot retires.
+    if (g->automatic && !g->sample_pending && !g->sample_left &&
+        g->slow_record.load(std::memory_order_relaxed) && g->slow_record.exchange(false)) {
+        if (!g->gpool) {
+            VkQueryPoolCreateInfo info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+            info.queryType = VK_QUERY_TYPE_TIMESTAMP;
+            info.queryCount = kSampleSlots * kSampleQueries;
+            if (vkCreateQueryPool(g->dev->device(), &info, nullptr, &g->gpool) == VK_SUCCESS) {
+                vk_gauge_query_pools().add(1);
+            } else {
+                g->gpool = VK_NULL_HANDLE;
+                g->automatic = false;
+                NXLOG_W(kTag, "GPU stall timing unavailable");
+            }
+        }
+        if (g->gpool) {
+            g->sample_left = kSampleSlots;
+            g->sample_peak_ms = 0;
+        }
+    }
+    g->measuring = g->gpool && (!g->automatic || g->sample_left);
+    if (g->measuring) {
+        s.sampled = g->automatic;
+        if (s.sampled) {
+            s.gp_base = --g->sample_left * kSampleQueries;
+            ++g->sample_pending;
+        } else {
+            s.gp_base = static_cast<uint32_t>(&s - g->slots) * kGpMax;
+        }
+        vkCmdResetQueryPool(s.cb, g->gpool, s.gp_base, s.sampled ? kSampleQueries : kGpMax);
         s.gp_n = 0;
         s.gp_labels.clear();
         gpass_stamp(f, "(start)", 0);
@@ -1077,7 +1151,8 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         s.gp_labels.clear();
         aborted = true;
     }
-    if (g->gpool && !aborted) gpass_stamp(f, "tail", 0);
+    if (g->measuring && !aborted) gpass_stamp(f, "tail", 0);
+    g->measuring = false;
     if (g->qpool && !aborted) vkCmdWriteTimestamp(s.cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, g->qpool, qi + 1);
     vkEndCommandBuffer(s.cb);
     s.pro_final = end_prologue(s);
@@ -1420,6 +1495,17 @@ bool wait_serial(uint64_t serial, uint64_t timeout_ns) {
     w_age_n[age].fetch_add(1, std::memory_order_relaxed);
     w_age_us[age].fetch_add(us_w, std::memory_order_relaxed);
     const uint64_t now_ms = static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(tw1.time_since_epoch()).count());
+    if (kind == 1 && r == VK_SUCCESS && us_w >= 20000) {
+        thread_local SlowGpuWindow window;
+        uint64_t next = g->next_sample_ms.load(std::memory_order_relaxed);
+        if (now_ms >= next && window.observe(now_ms, us_w) &&
+            g->next_sample_ms.compare_exchange_strong(next, now_ms + 20000)) {
+            NXLOG_I(kTag, "GPU stall: 8 GPU waits >=20 ms within 1 s, latest %.1f ms", us_w / 1000.0);
+            log_report(ReportField::SlowWait, "GPU stall: 8 GPU waits >=20 ms within 1 s, latest %.1f ms", us_w / 1000.0);
+            g->slow_present.store(true);
+            g->slow_record.store(true);
+        }
+    }
     uint64_t last = w_last_ms.load(std::memory_order_relaxed);
     if (!last) w_last_ms.compare_exchange_strong(last, now_ms);
     else if (now_ms - last >= 10000 && w_last_ms.compare_exchange_strong(last, now_ms)) {
@@ -1466,7 +1552,8 @@ void present(Window* window, int index) {
     if (!g || !window) return;
     NXFT("present.call");
     nxrt::hitch_note_game_present();
-    gpu::vram_log_periodic();
+    const bool slow = g->slow_present.load(std::memory_order_relaxed) && g->slow_present.exchange(false);
+    gpu::vram_log_periodic(slow);
     {
         std::lock_guard<std::mutex> lk(g->pmu);
         g->last_window = Ref<Window>::share(window);
@@ -1679,7 +1766,9 @@ bool bring_up(gfx::Device& dev, gfx::Renderer* rend, FrameLimiter* limiter, bool
     }
     // [prof] gpu_passes alone is enough: without the frame trace the intervals are summarised per second instead of
     // going into ft::event (2026-11-16: the open plain is GPU-bound, so the pass times are what we need to see).
+    gp->automatic = !ft::on() && dev.timestamps_supported() && !config_has("prof", "gpu_passes");
     if (config_get_bool("prof", "gpu_passes", false)) {
+        gp->automatic = false;
         VkQueryPoolCreateInfo qi = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
         qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
         qi.queryCount = kSlots * kGpMax;

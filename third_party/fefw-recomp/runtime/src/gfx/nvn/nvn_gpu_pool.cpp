@@ -8,6 +8,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstring>
+#include <cstdio>
 #include <deque>
 #include <mutex>
 #include <memory>
@@ -30,6 +31,9 @@
 #include "nxrt/write_watch.h"
 #include "vk_gauges.h"
 #include "extras/temporal.h"
+#ifdef _WIN32
+#include "extras/win_display.h"
+#endif
 #include "nvn_gpu_internal.h"
 #include "nvn_enums.h"
 #include "nvn_bind_plan.h"
@@ -908,6 +912,11 @@ enum class ChunkMemory : uint8_t { Device, UploadLocal, Host };
 struct Mirror {
     std::vector<gfx::Buffer> chunks;    // the copy, granule_bytes() each (plus overlap when mirror_capture is on); empty until a draw wants a page in it
     std::vector<ChunkMemory> chunk_memory;
+    struct Retirement {
+        uint32_t tick = 0; // seconds + 1 at retirement, zero while allocated
+        bool pressure = false;
+    };
+    std::vector<Retirement> retired;
     std::vector<uint32_t> chunk_used;   // g_chunk_clock at the last binding that took chunks[i]
     std::vector<uint8_t> chunk_only;    // 1 when chunks[i] may hold results of the card that are nowhere else (written without a copy back)
     PoolGpu* pg = nullptr;              // the pool (the copies read its chunk imports, mirror_src)
@@ -1241,6 +1250,7 @@ Mirror* mirror_for(PoolGpu* pg, MemoryPool* mp) {
     m->chunks.resize(nchunks);
     m->chunk_memory.assign(nchunks, ChunkMemory::Device);
     m->chunk_used.assign(nchunks, 0);
+    m->retired.resize(nchunks);
     m->chunk_only.assign(nchunks, 0);
     m->pg = pg;
     m->pool_flags = mp->flags;
@@ -1498,6 +1508,11 @@ TrimMode trim_mode() {
     }();
     return v;
 }
+// Render-thread counters. Retirement queues a free, which may finish later.
+struct ChunkActivity {
+    uint64_t device = 0, upload_local = 0, host = 0, retired = 0, rebuilt = 0;
+    unsigned quick = 0;
+} g_activity;
 uint32_t g_chunk_clock = 0;                      // render thread: seconds, set at the start of a submission
 std::atomic<uint64_t> g_vram_short{0};           // MiB missing at the last look (vram_watch_budget), 0 once acted on
 
@@ -1521,6 +1536,8 @@ uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false)
         c = gfx::Buffer{};                       // its pages stay tracked; mirror_chunk() has them copied again when it is made again
         defer_destroy([old]() mutable { device().destroy_buffer(old); });
         forget_chunk_bytes(g_mirrors[g.mirror]->chunk_memory[g.chunk], old.size);
+        g_mirrors[g.mirror]->retired[g.chunk] = {g_chunk_clock + 1, pressure};
+        g_activity.retired += old.size;
         freed += old.size;
     }
     g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
@@ -1591,6 +1608,25 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
     vmaGetAllocationMemoryProperties(device().allocator(), c.allocation, &props);
     const bool local = (props & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) != 0;
     m.chunk_memory[ci] = !local ? ChunkMemory::Host : use_host ? ChunkMemory::UploadLocal : ChunkMemory::Device;
+    if (!local) g_activity.host += bytes;
+    else if (use_host) g_activity.upload_local += bytes;
+    else g_activity.device += bytes;
+    const auto retired = m.retired[ci];
+    if (retired.tick) {
+        const unsigned age = g_chunk_clock + 1 - retired.tick;
+        m.retired[ci] = {};
+        g_activity.rebuilt += bytes;
+        if (age <= 10) ++g_activity.quick;
+        if (bytes >= (16u << 20)) {
+            const char* placement = !local ? "nonlocal" : use_host ? "upload-local" : "device";
+            char msg[192];
+            std::snprintf(msg, sizeof msg, "pool %llu chunk %zu rebuilt %llu MiB %s %u s after retirement (%s)",
+                          (unsigned long long)m.cap_id, ci, (unsigned long long)(bytes >> 20), placement, age,
+                          retired.pressure ? "pressure" : trim_mode() == TrimMode::Always ? "always" : "pool limit");
+            NXLOG_I(kTag, "%s", msg);
+            log_report(ReportField::ChunkReuse, "%s", msg);
+        }
+    }
     if (use_host && local) {
         static int reports = 0;
         if (reports++ < 8)
@@ -1661,7 +1697,7 @@ struct CapWrite { Mirror* m; uint64_t lo, hi, serial; };     // pool offsets [lo
 std::vector<CapWrite> g_cap_wr;          // render thread: writes not known to be complete (their write-back may not have run)
 std::vector<CapWrite> g_cap_wb;          // render thread: the submission's writes, copied back to the pool at its end
 VkCommandBuffer g_cap_pc = VK_NULL_HANDLE;   // the prologue the last first-use copy went into
-enum CapEsc { kEscNoPool, kEscBig, kEscNoMirror, kEscNoChunk, kEscUntracked, kEscNoFrame, kEscUpload, kEscCount };
+enum CapEsc { kEscNoPool, kEscBig, kEscNoMirror, kEscNoChunk, kEscUntracked, kEscNoFrame, kEscUpload, kEscCrossChunk, kEscCount };
 int64_t g_cap_esc[kEscCount] = {};       // render thread: bindings served from the pool's live bytes, by reason
 int64_t g_cap_pool_writes = 0;
 int64_t g_cap_again = 0;
@@ -1673,12 +1709,24 @@ void cap_log() {
     static auto last = std::chrono::steady_clock::now();
     const auto now = std::chrono::steady_clock::now();
     if (now - last < std::chrono::seconds(10)) return;
+    const double interval = std::chrono::duration<double>(now - last).count();
     last = now;
+    const auto a = g_activity;
+    g_activity = {};
+    if (a.device || a.upload_local || a.host || a.retired) {
+        char msg[256];
+        std::snprintf(msg, sizeof msg, "chunk activity over %.1f s, MiB: device %llu upload-local %llu nonlocal %llu retired %llu rebuilt %llu (%u within 10 s)", interval,
+                      (unsigned long long)(a.device >> 20), (unsigned long long)(a.upload_local >> 20),
+                      (unsigned long long)(a.host >> 20), (unsigned long long)(a.retired >> 20),
+                      (unsigned long long)(a.rebuilt >> 20), a.quick);
+        NXLOG_I(kTag, "%s", msg);
+        log_report(ReportField::ChunkActivity, "%s", msg);
+    }
     NXLOG_I(kTag, "mirror_capture, last 10 s: binds %lld (writes %lld); first-use copies %lld KiB; CPU writes captured %lld KiB, in-flight GPU bytes left out %lld KiB; "
-            "written back %lld KiB in %lld ranges (vb-subpage %lld KiB); GPU writes to the pool itself %lld; LIVE reads (escapes): no pool %lld, >64 MiB %lld, no mirror %lld, no chunk %lld, untracked %lld, no frame %lld, no upload %lld",
+            "written back %lld KiB in %lld ranges (vb-subpage %lld KiB); GPU writes to the pool itself %lld; LIVE reads (escapes): no pool %lld, over page cap %lld, no mirror %lld, no chunk %lld, untracked %lld, no frame %lld, no upload %lld, cross chunk %lld",
             (long long)g_cap_binds, (long long)g_cap_wbinds, (long long)(g_cap_first >> 10), (long long)(g_cap_poll >> 10), (long long)(g_cap_excl >> 10),
             (long long)(g_cap_wbb >> 10), (long long)g_cap_wbn, (long long)(g_cap_vb_subpage_wb >> 10), (long long)g_cap_pool_writes, (long long)g_cap_esc[0], (long long)g_cap_esc[1], (long long)g_cap_esc[2], (long long)g_cap_esc[3],
-            (long long)g_cap_esc[4], (long long)g_cap_esc[5], (long long)g_cap_esc[6]);
+            (long long)g_cap_esc[4], (long long)g_cap_esc[5], (long long)g_cap_esc[6], (long long)g_cap_esc[kEscCrossChunk]);
     uint64_t forgot = 0, pollfail = 0;
     mem::ww::capture_stats(&forgot, &pollfail);
     NXLOG_I(kTag, "mirror_capture diag: first-use pages copied again %lld KiB (new %lld KiB); tracked pages dropped by Map/UnmapPhysicalMemory %llu KiB; "
@@ -1938,6 +1986,7 @@ BufRef mirror_capture_bind(uint64_t gpu_address, uint64_t size, bool write, bool
             case BindEscape::NoPool: g_cap_esc[kEscNoPool]++; break;
             case BindEscape::NoMirror: g_cap_esc[kEscNoMirror]++; break;
             case BindEscape::NoChunk: g_cap_esc[kEscNoChunk]++; break;
+            case BindEscape::CrossChunk: g_cap_esc[kEscCrossChunk]++; break;
             case BindEscape::TooBig: g_cap_esc[kEscBig]++; break;
             case BindEscape::None: break;
         }
@@ -3385,9 +3434,42 @@ void vram_watch_budget() {
     next_ns.store(now_ns + (watch ? 500'000'000LL : 2'000'000'000LL), std::memory_order_release);
 }
 
-void vram_log_periodic() {
+// Sample the OS budget separately from Vulkan's heap totals. An integrated
+// GPU can report no non-local segment. Never infer eviction from either.
+static void report_segments(bool slow) {
+    const auto vi = vram_live_info_impl();
+    char msg[384];
+    std::snprintf(msg, sizeof msg, "%s Vulkan used/budget %llu/%llu MiB, local pool copies %llu MiB",
+                  slow ? "GPU stall" : "memory sample", (unsigned long long)vi.vram_used_mb,
+                  (unsigned long long)vi.vram_budget_mb, (unsigned long long)vi.pool_copy_mb);
+#ifdef _WIN32
+    VkPhysicalDeviceIDProperties id{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES};
+    VkPhysicalDeviceProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2, &id};
+    vkGetPhysicalDeviceProperties2(device().physical(), &props);
+    extras::SegmentUsage seg{};
+    if (id.deviceLUIDValid && id.deviceNodeMask) {
+        unsigned node = 0;
+        while (!(id.deviceNodeMask & (1u << node))) ++node;
+        if (extras::query_segment_usage(id.deviceLUID, node, &seg)) {
+            const size_t len = std::strlen(msg);
+            std::snprintf(msg + len, sizeof msg - len, ", DXGI local %llu/%llu nonlocal %llu/%llu MiB",
+                          (unsigned long long)(seg.local >> 20), (unsigned long long)(seg.local_budget >> 20),
+                          (unsigned long long)(seg.nonlocal >> 20), (unsigned long long)(seg.nonlocal_budget >> 20));
+        }
+    }
+#endif
+    NXLOG_I(kTag, "%s", msg);
+    log_report(slow ? ReportField::SlowMemory : ReportField::SegmentUse, "%s", msg);
+}
+
+void vram_log_periodic(bool slow) {
     if (!counters_if()) return;
     vram_watch_budget();
+    static std::atomic<int64_t> next_sample{0};
+    const auto seconds = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    int64_t sample = next_sample.load(std::memory_order_relaxed);
+    if (slow || (seconds >= sample && next_sample.compare_exchange_strong(sample, seconds + 10)))
+        report_segments(slow);
     static std::atomic<int64_t> next_log_ns{0};
     const int64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
                                std::chrono::steady_clock::now().time_since_epoch())

@@ -9145,6 +9145,7 @@ void run_list(const CmdList& list, int depth, const CounterCaller* caller,
             case Op::ResolveDepth: note_unsupported("ResolveDepthBuffer"); break;
             case Op::EvaluateDlss:                                                    // the host upscaler (api_dlss_replay.cpp) binds its own compute state
                 end_pass();
+                gstamp("before upscaler");
                 dlss_replay(*F, r.payload<P_EvaluateDlss>().eval);
                 g_dirty = kAllDirty;
                 gstamp("dlss");

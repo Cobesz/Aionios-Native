@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/include/nxrt/log.h`, `runtime/src/gfx/extras/win_display.{cpp,h}`, `runtime/src/gfx/nvn/{nvn_gpu.cpp,nvn_gpu_internal.h,nvn_gpu_pool.cpp,nvn_bind_plan.h,nvn_replay.cpp,nvn_slow_gpu.h}`, `runtime/tests/{gfx/test_nvn_bind_plan.cpp,test_log_config.cpp}`, `runtime/docs/CONFIG.md` | 2026-12-30 | Sample GPU passes after sustained waits, report Windows video memory and pool copy reuse, distinguish page limits from chunk crossings and preserve diagnostics in short logs. |
 | `runtime/include/nxrt/frame_limiter.h`, `runtime/src/gfx/nvn/nvn_present.cpp` | 2026-12-30 | Keep the outgoing menu picture during a shortcut switch while continuing to pace frames and submit work. Expire the hold if the menu stops. |
 | `runtime/src/gfx/nvn/{nvn_pipeline.cpp,nvn_pipeline.h,nvn_prewarm.cpp}`, `runtime/tests/gfx/test_nvn_prewarm.cpp` | 2026-12-30 | Batch small background additions to large Vulkan caches, skip unchanged snapshots and retain the previous file on write failure. Cover batching and unchanged or missing files. |
 | `runtime/src/gfx/nvn/{nvn_gpl.cpp,nvn_spirv_blur_history.h}`, `runtime/tests/gfx/test_blur_history.cpp`, `runtime/docs/CONFIG.md` | 2026-12-30 | Fade the previous frame across the moving margins of the two cutscene depth-of-field shaders. Refresh prepared pipelines and test the shader changes after NaN handling. |

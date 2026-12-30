@@ -3,8 +3,15 @@
 // luminance numbers. Windows only. The implementation reads the GDI device name and the HMONITOR, the CCD database for the
 // advanced-colour state and SDR white level, and a fresh DXGI factory for the luminance values. It never throws.
 #pragma once
+#include <cstdint>
 
 namespace nxrt::extras {
+
+// Per-process DXGI segment totals. These do not identify individual evictions.
+struct SegmentUsage {
+    uint64_t local, local_budget, nonlocal, nonlocal_budget;
+};
+bool query_segment_usage(const uint8_t* luid, unsigned node, SegmentUsage* out);
 
 struct DisplayHdrInfo {
     bool valid = false;            // the query found the monitor and answered

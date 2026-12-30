@@ -123,6 +123,12 @@ NXTEST(report_survives_clipping_before_shutdown) {
     log_report(ReportField::Retry, "retry rc -2");
     log_report(ReportField::FirstOOM, "another rc -1");
     log_report(ReportField::Memory, "latest sample");
+    log_report(ReportField::SlowWait, "GPU stall: 8 waits");
+    log_report(ReportField::SlowMemory, "stall DXGI local 6000/6100");
+    log_report(ReportField::SlowPass, "top groups upscaler 2.5");
+    log_report(ReportField::ChunkReuse, "rebuilt 160 MiB");
+    log_report(ReportField::ChunkActivity, "chunk activity 320 MiB");
+    log_report(ReportField::SegmentUse, "later DXGI local 5000/6500");
     NXLOG_I("test", "private path");
     const std::string noise(1000, 'x');
     for (int i = 0; i < 1100; ++i) NXLOG_I("noise", "%s", noise.c_str());
@@ -138,6 +144,12 @@ NXTEST(report_survives_clipping_before_shutdown) {
         CHECK(contains(tail, "retry rc -2"));
         CHECK(!contains(tail, "retry rc -1"));
         CHECK(contains(tail, "latest sample"));
+        CHECK(contains(tail, "GPU stall: 8 waits"));
+        CHECK(contains(tail, "stall DXGI local 6000/6100"));
+        CHECK(contains(tail, "top groups upscaler 2.5"));
+        CHECK(contains(tail, "rebuilt 160 MiB"));
+        CHECK(contains(tail, "chunk activity 320 MiB"));
+        CHECK(contains(tail, "later DXGI local 5000/6500"));
         CHECK(contains(tail, "large pool 2"));
         CHECK(contains(tail, "large pool 5"));
         CHECK(!contains(tail, "large pool 1"));
