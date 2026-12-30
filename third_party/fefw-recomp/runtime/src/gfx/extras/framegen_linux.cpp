@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Frame generation on Linux: AMD FSR 3 / FSR 4 through the FidelityFX API (framegen_ffx.cpp). NVIDIA Streamline/DLSS-G has
-// no native Linux runtime, so its choices are hidden by the launcher and F1 menu there. The public surface is framegen.h;
-// the Windows build keeps its Streamline + FSR implementation in src/gfx/extras/framegen.cpp.
+// Frame generation on Linux: AMD FSR 3 / FSR 4 through the FidelityFX API (framegen_ffx.cpp). NVIDIA DLSS-G still needs
+// its presenter/swapchain integration on Linux (the DLSS/DLAA upscaler itself uses sl-ngx, temporal_dlss_ngx.cpp), so
+// DLSS frame-generation choices stay hidden by the launcher and F1 menu there. The public surface is framegen.h; the
+// Windows build keeps its Streamline + FSR implementation in src/gfx/extras/framegen.cpp.
 #include "extras/framegen.h"
 #include "extras/framegen_ffx.h"
 #include "extras/framegen_words.h"
