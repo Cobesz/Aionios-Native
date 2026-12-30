@@ -31,6 +31,7 @@
 #include "extras/framegen.h"
 #ifdef _WIN32
 #include <windows.h>
+#include <psapi.h>
 #endif
 #include "extras/framegen_ffx.h"
 #include "extras/temporal.h"
@@ -311,6 +312,8 @@ struct Device::Impl {
 
     // sticky device-lost latch + cached VK_EXT_device_fault string + interned NV checkpoint tags
     std::atomic<bool> device_lost{false};
+    std::atomic<bool> queue_stopped{false};  // persistent OOM, older submissions have drained
+    std::atomic<bool> sample_submit{false};
     std::mutex fault_mu;
     std::string fault_text;
     bool fault_queried = false;
@@ -1112,6 +1115,10 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         vkGetPhysicalDeviceProperties2(physical_, &pp);
         limits_.min_imported_host_alignment = features_.external_memory_host ? xh.minImportedHostPointerAlignment : 0;
         limits_.max_buffer_size = p13.maxBufferSize;
+        limits_.max_memory_allocation_size = p11.maxMemoryAllocationSize;
+        NXLOG_I(kTag, "memory limits: buffer %llu bytes allocation %llu bytes count %u host alignment %llu",
+                (unsigned long long)p13.maxBufferSize, (unsigned long long)p11.maxMemoryAllocationSize,
+                props_.limits.maxMemoryAllocationCount, (unsigned long long)limits_.min_imported_host_alignment);
         limits_.min_subgroup_size = p13.minSubgroupSize;
         limits_.max_subgroup_size = p13.maxSubgroupSize;
         limits_.max_compute_workgroup_subgroups = p13.maxComputeWorkgroupSubgroups;
@@ -1572,7 +1579,7 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
     VkResult sr = VK_ERROR_UNKNOWN;
     {
         std::lock_guard<std::mutex> ql(queue_mutex_);
-        sr = vkQueueSubmit(queue_, 1, &si, impl_->once_fence);
+        sr = device_lost() ? VK_ERROR_UNKNOWN : vkQueueSubmit(queue_, 1, &si, impl_->once_fence);
     }
     bool ok = (sr == VK_SUCCESS);
     if (!ok) note_device_lost(sr, "Device::submit_once(vkQueueSubmit)");
@@ -1602,17 +1609,90 @@ void Device::wait_idle() {
     note_device_lost(r, "Device::wait_idle");
 }
 
+// Query the driver budget directly. VMA's fallback budget is an estimate derived from heap size.
+void Device::memory_snapshot(const char* where, VkResult result) {
+    using U = unsigned long long;
+    VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+    VkPhysicalDeviceMemoryProperties2 props{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2,
+                                            features_.memory_budget ? &budget : nullptr};
+    vkGetPhysicalDeviceMemoryProperties2(physical_, &props);
+    VmaBudget heaps[VK_MAX_MEMORY_HEAPS]{};
+    if (vma_) vmaGetHeapBudgets(vma_, heaps);
+    U commit = 0, limit = 0;
+#ifdef _WIN32
+    PERFORMANCE_INFORMATION pi{sizeof(pi)};
+    if (GetPerformanceInfo(&pi, sizeof(pi))) {
+        commit = U(pi.CommitTotal) * pi.PageSize;
+        limit = U(pi.CommitLimit) * pi.PageSize;
+    }
+#endif
+    NXLOG_I(kTag, "memory snapshot %s rc %d: pool imports %lld bytes %lld, compiling %d, process commit %llu, system commit %llu limit %llu (0 unavailable)",
+            where, int(result), (long long)vk_gauge_memory_allocs().get(), (long long)vk_gauge_memory_bytes().get(),
+            vk_pipeline_compiles().load(std::memory_order_relaxed), U(memguard_footprint()), commit, limit);
+    for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
+        const auto& heap = props.memoryProperties.memoryHeaps[i];
+        const auto& stats = heaps[i].statistics;
+        NXLOG_I(kTag, "memory %s heap %u flags %#x size %llu usage %llu budget %llu (%s), VMA blocks %u bytes %llu allocations %u bytes %llu",
+                where, i, heap.flags, U(heap.size), U(budget.heapUsage[i]), U(budget.heapBudget[i]),
+                features_.memory_budget ? "driver" : "unavailable", stats.blockCount, U(stats.blockBytes),
+                stats.allocationCount, U(stats.allocationBytes));
+    }
+}
+
+void Device::large_import_finished() {
+    memory_snapshot("after import");
+    impl_->sample_submit.store(true, std::memory_order_release);
+}
+
+VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemaphore timeline, const char* where) {
+    if (device_lost()) return VK_ERROR_UNKNOWN;   // no driver call, including after a persistent OOM
+    if (impl_->sample_submit.load(std::memory_order_acquire) && impl_->sample_submit.exchange(false))
+        memory_snapshot(where);
+    VkResult r = vkQueueSubmit2(queue_, 1, &info, fence);
+    if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
+    NXLOG_W(kTag, "%s: submission refused (%d), checking queue progress", where, int(r));
+    memory_snapshot(where, r);
+    // Vulkan leaves commands, resources and synchronization untouched on submit OOM.
+    // Keep queue order and retry the exact batch once, never after observed device loss.
+    if (timeline && !device_lost()) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        uint64_t value = 0;
+        const VkResult health = vkGetSemaphoreCounterValue(device_, timeline, &value);
+        if (health == VK_ERROR_DEVICE_LOST || (health == VK_SUCCESS && value == UINT64_MAX))
+            return VK_ERROR_DEVICE_LOST;
+        if (health == VK_SUCCESS && !device_lost()) {
+            r = vkQueueSubmit2(queue_, 1, &info, fence);
+            NXLOG_W(kTag, "%s: single retry returned %d, prior timeline %llu", where, int(r), (unsigned long long)value);
+            if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
+        }
+    }
+    // A refused batch cannot signal its serial or frame fence. Only allow retirement
+    // after all earlier work has drained. This is not VK_EXT_device_fault evidence.
+    if (!device_lost()) {
+        const VkResult idle = vkQueueWaitIdle(queue_);
+        if (idle == VK_ERROR_DEVICE_LOST) return idle;
+        if (idle != VK_SUCCESS)
+            NXLOG_E(kTag, "queue drain failed (%d), cannot confirm completion of prior work", int(idle));
+        if (idle == VK_SUCCESS) {
+            impl_->queue_stopped.store(true, std::memory_order_release);
+            NXLOG_E(kTag, "graphics queue stopped after submission memory exhaustion (%d)", int(r));
+        }
+    }
+    return r;
+}
+
 bool Device::device_lost() const {
-    return impl_ && impl_->device_lost.load(std::memory_order_acquire);
+    return impl_ && (impl_->device_lost.load(std::memory_order_acquire) || impl_->queue_stopped.load(std::memory_order_acquire));
 }
 
 bool Device::note_device_lost(VkResult r, const char* where) {
     if (!impl_) return r == VK_ERROR_DEVICE_LOST;
-    if (r != VK_ERROR_DEVICE_LOST) return impl_->device_lost.load(std::memory_order_acquire);
+    if (r != VK_ERROR_DEVICE_LOST || impl_->queue_stopped.load()) return device_lost();
     if (!impl_->device_lost.exchange(true, std::memory_order_acq_rel)) {
         // Querying the driver can take seconds. Preserve the first observer even if the query stalls.
         const auto detected = std::chrono::steady_clock::now();
         NXLOG_E(kTag, "first device loss detected at %s, collecting fault data", where ? where : "(unknown)");
+        memory_snapshot(where ? where : "device loss", r);
         const std::string why = query_device_fault();
         const std::string cps = query_checkpoints();
         const double query_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - detected).count();
@@ -1646,7 +1726,7 @@ bool Device::note_device_lost(VkResult r, const char* where) {
 std::string Device::query_device_fault() const {
     // The watchdog can ask for a report on a healthy device. VK_EXT_device_fault is
     // only valid after loss, and querying early can cache an empty report.
-    if (!device_lost() || !features_.device_fault || !device_) return {};
+    if (!impl_ || !impl_->device_lost.load() || !features_.device_fault || !device_) return {};
     std::unique_lock<std::mutex> lk(impl_->fault_mu, std::try_to_lock);
     if (!lk.owns_lock()) return {};
     if (impl_->fault_queried && !impl_->fault_text.empty()) return impl_->fault_text;

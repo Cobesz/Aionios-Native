@@ -372,3 +372,148 @@ NXTEST(same_host_va_pool_reimport_succeeds_without_dummy_fallback) {
     teardown(r);
     free_page_aligned(mem);
 }
+
+NXTEST(pool_budget_only_defers_speculative_integrated_radeon_imports) {
+    constexpr auto apu = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    CHECK(gpu::pool_defer_prefetch(0x1002, apu, 640 * MiB, 4725374976ull, 5374587904ull));
+    CHECK(!gpu::pool_defer_prefetch(0x1002, apu, 640 * MiB, 3651633152ull, 5374587904ull));
+    CHECK(!gpu::pool_defer_prefetch(0x1002, apu, 512, 512, 1024));
+    CHECK(!gpu::pool_defer_prefetch(0x1002, apu, 512, 512, 0));
+    CHECK(gpu::pool_defer_prefetch(0x1002, apu, 1, 2048, 1024));
+    CHECK(!gpu::pool_defer_prefetch(0x10de, apu, 512, 1024, 1024));
+    CHECK(!gpu::pool_defer_prefetch(0x1002, VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU, 512, 1024, 1024));
+}
+
+NXTEST(host_import_checks_both_masks_and_excludes_special_types) {
+    VkPhysicalDeviceMemoryProperties props{};
+    props.memoryTypeCount = 5;
+    props.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_PROTECTED_BIT;
+    props.memoryTypes[1].propertyFlags = VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD;
+    CHECK_EQ(gpu::pool_host_type(props, 0x1b, 0xf), 3u);
+    CHECK_EQ(gpu::pool_host_type(props, 0x7, 0xb), UINT32_MAX);
+    CHECK_EQ(gpu::pool_host_type(props, 0, 0xf), UINT32_MAX);
+    CHECK_EQ(gpu::pool_host_type(props, 0xaaaa, 0xa), 3u);
+    props.memoryTypes[0].propertyFlags = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT;
+    CHECK_EQ(gpu::pool_host_type(props, 0xf, 0xf), 0u);
+    CHECK_EQ(gpu::pool_import_limit(2048 * MiB, 4096 * MiB, 4096), 2048 * MiB);
+    CHECK_EQ(gpu::pool_import_limit(0, 2048 * MiB + 4095, 4096), 2048 * MiB);
+    CHECK_EQ(gpu::pool_import_limit(0, 0, 4096), UINT64_MAX);
+}
+
+NXTEST(oversized_pool_keeps_prefix_and_last_page) {
+    Rig r;
+    if (!bring_up(r)) { CHECK(false); return; }
+    if (!r.dev->features().external_memory_host || r.dev->limits_ext().min_imported_host_alignment > 4096) {
+        teardown(r);
+        nxtest::skip("requires 4 KiB host import alignment");
+        return;
+    }
+    // Model the hardware cap at a small size. Actual buffer creation, imports and writes use the driver.
+    auto& limits = const_cast<nxrt::gfx::DeviceLimitsExt&>(r.dev->limits_ext());
+    const auto saved = limits.max_buffer_size;
+    constexpr uint64_t prefix = 2 * MiB, bytes = prefix + 65536;
+    void* mem = alloc_page_aligned(bytes);
+    CHECK(mem != nullptr);
+    if (!mem) { teardown(r); return; }
+    limits.max_buffer_size = prefix;
+    Ref<MemoryPool> p(new MemoryPool());
+    const auto addr = reinterpret_cast<uint64_t>(mem);
+    p->base = static_cast<uint8_t*>(mem);
+    p->gpu_base = addr;
+    p->size = bytes;
+    p->flags = NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED | NVN_MEMORY_POOL_FLAGS_GPU_CACHED;
+    pool_register(p.get());
+    gpu::BufRef a, b, last, across;
+    gpu::run_on_render_thread([&] {
+        a = gpu::resolve_buffer(addr, prefix);
+        b = gpu::resolve_buffer(addr + prefix, 4096);
+        last = gpu::resolve_buffer(addr + bytes - 4096, 4096);
+        across = gpu::resolve_buffer(addr + prefix - 4096, 8192);
+    });
+    CHECK(a.ok && b.ok && last.ok);
+    CHECK(a.buffer != b.buffer && b.buffer == last.buffer);
+    CHECK_EQ(a.avail, prefix);
+    CHECK_EQ(last.avail, 4096ull);
+    CHECK_EQ(last.offset, 61440ull);
+    CHECK(!across.ok && across.avail == 4096);
+    if (a.ok && b.ok && last.ok) {
+        CHECK(r.dev->submit_once([&](VkCommandBuffer cmd) {
+            vkCmdFillBuffer(cmd, a.buffer, prefix - 4, 4, 11);
+            vkCmdFillBuffer(cmd, b.buffer, 0, 4, 22);
+            vkCmdFillBuffer(cmd, last.buffer, last.offset + 4092, 4, 33);
+            VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+            barrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+            vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &barrier, 0, nullptr, 0, nullptr);
+        }));
+        auto* words = static_cast<uint32_t*>(mem);
+        CHECK_EQ(words[prefix / 4 - 1], 11u);
+        CHECK_EQ(words[prefix / 4], 22u);
+        CHECK_EQ(words[bytes / 4 - 1], 33u);
+    }
+    limits.max_buffer_size = saved;
+    pool_unregister(p.get());
+    p->dead.store(true);
+    p = Ref<MemoryPool>();
+    teardown(r);
+    free_page_aligned(mem);
+}
+
+NXTEST(submit_memory_failure_retries_once_without_losing_the_signal) {
+    DeviceDesc desc;
+    desc.validation = 1;
+    desc.headless = 1;
+    std::string err;
+    auto dev = Device::create(desc, &err);
+    CHECK(dev != nullptr);
+    if (!dev) return;
+    VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO, &type};
+    VkSemaphore timeline = VK_NULL_HANDLE;
+    CHECK(vkCreateSemaphore(dev->device(), &sci, nullptr, &timeline) == VK_SUCCESS);
+    if (!timeline) return;
+    VkSemaphoreSubmitInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+    signal.semaphore = timeline;
+    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    signal.value = 1;
+    VkSubmitInfo2 info{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
+    info.signalSemaphoreInfoCount = 1;
+    info.pSignalSemaphoreInfos = &signal;
+    // No render worker in this test. Refuse before the call reaches Vulkan, then let the real driver signal.
+    static PFN_vkQueueSubmit2 real;
+    static int calls;
+    static VkResult refusal;
+    real = vkQueueSubmit2;
+    const auto submit = [&](VkResult result, bool persistent) {
+        calls = 0;
+        refusal = result;
+        vkQueueSubmit2 = [](VkQueue q, uint32_t count, const VkSubmitInfo2* submits, VkFence fence) -> VkResult {
+            if (++calls == 1 || submits->pSignalSemaphoreInfos->value == 2) return refusal;
+            return real(q, count, submits, fence);
+        };
+        signal.value = persistent ? 2 : 1;
+        std::lock_guard<std::mutex> lock(dev->queue_mutex());
+        VkResult rc = dev->submit_locked(info, VK_NULL_HANDLE, timeline, "test");
+        vkQueueSubmit2 = real;
+        return rc;
+    };
+    CHECK(submit(VK_ERROR_DEVICE_LOST, false) == VK_ERROR_DEVICE_LOST);
+    CHECK_EQ(calls, 1);
+    CHECK(submit(VK_ERROR_OUT_OF_DEVICE_MEMORY, false) == VK_SUCCESS);
+    CHECK_EQ(calls, 2);
+    dev->wait_idle();
+    uint64_t value = 0;
+    CHECK(vkGetSemaphoreCounterValue(dev->device(), timeline, &value) == VK_SUCCESS);
+    CHECK_EQ(value, 1ull);
+    CHECK(submit(VK_ERROR_OUT_OF_HOST_MEMORY, true) == VK_ERROR_OUT_OF_HOST_MEMORY);
+    CHECK_EQ(calls, 2);
+    CHECK(dev->device_lost());
+    CHECK(dev->query_device_fault().empty());
+    CHECK(submit(VK_ERROR_OUT_OF_DEVICE_MEMORY, true) != VK_SUCCESS);
+    CHECK_EQ(calls, 0);
+    CHECK(vkGetSemaphoreCounterValue(dev->device(), timeline, &value) == VK_SUCCESS);
+    CHECK_EQ(value, 1ull);
+    vkDestroySemaphore(dev->device(), timeline, nullptr);
+    CHECK_EQ(dev->validation_stats().errors, 0ull);
+}

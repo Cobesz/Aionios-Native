@@ -429,7 +429,7 @@ void flush_batch() {
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
         if (!g->dev->device_lost()) {
             submitted = true;
-            r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+            r = g->dev->submit_locked(si, VK_NULL_HANDLE, g->timeline, "NVN submit");
         }
     }
     if (submitted && r != VK_SUCCESS) {
@@ -1105,7 +1105,7 @@ uint64_t submit_on_render_thread(const std::function<void(Frame&)>& record, uint
         const uint64_t tl = nxrt::hitch_ticks();
         std::unique_lock<std::mutex> lk(g->dev->queue_mutex());
         nxrt::hitch_phase_add(nxrt::kHpRenderLockWait, nxrt::hitch_ticks() - tl);
-        r = g->dev->device_lost() ? VK_ERROR_DEVICE_LOST : vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        r = g->dev->device_lost() ? VK_ERROR_DEVICE_LOST : g->dev->submit_locked(si, VK_NULL_HANDLE, g->timeline, "NVN submit");
         if (r == VK_SUCCESS) vkQueueWaitIdle(g->dev->queue());   // nothing else tells when it is done
         else {
             lk.unlock();
@@ -1152,7 +1152,7 @@ bool split_flush(Frame& f) {
         nxrt::HitchTimer ht(nxrt::kHpRenderSubmit);
         std::lock_guard<std::mutex> lk(g->dev->queue_mutex());
         if (g->dev->device_lost()) return false;
-        r = vkQueueSubmit2(g->dev->queue(), 1, &si, VK_NULL_HANDLE);
+        r = g->dev->submit_locked(si, VK_NULL_HANDLE, g->timeline, "NVN submit");
     }
     g->batch_wait_present = 0;
     if (r != VK_SUCCESS) {

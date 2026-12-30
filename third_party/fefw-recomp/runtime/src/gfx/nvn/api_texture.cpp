@@ -341,6 +341,10 @@ NVNboolean nvnTextureInitialize(NVNtexture* texture, const NVNtextureBuilder* bu
     t->block_linear = L.block_linear;
     t->block_height_gobs = L.block_linear ? L.layout.levels[0].gob_blocks_y : 0;
     t->is_display = (info.flags & NVN_TEXTURE_FLAGS_DISPLAY) != 0;
+    // A display image has its own Vulkan storage. Leave its pool unpinned unless
+    // a buffer or a real host access needs it. This only affects prefetch timing.
+    if (pool->prefetch_on_texture.load(std::memory_order_relaxed) && pool->prefetch_on_texture.exchange(false) &&
+        !t->is_display && gpu::active()) gpu::prefetch_pool(pool);
     t->cpu_coherent = t->mem && (pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_UNCACHED) && !(pool->flags & NVN_MEMORY_POOL_FLAGS_CPU_NO_ACCESS);
     t->levels = L.levels;
     t->layers = L.layers;

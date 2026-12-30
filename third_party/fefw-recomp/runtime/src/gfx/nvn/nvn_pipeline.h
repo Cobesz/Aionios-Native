@@ -15,6 +15,7 @@
 #include <volk.h>
 
 #include "nxrt/gauge.h"
+#include "vk_gauges.h"
 #include "nxrt/nvn_backend.h"
 
 #include "nvn_core.h"
@@ -302,8 +303,7 @@ size_t pipeline_count();
 // Pipelines being compiled right now, on any thread (a frame that ran long while this was non-zero was waiting on, or competing with, a compile): the
 // hitch log shows it. Every vkCreateGraphicsPipelines of the back end goes through the wrapper.
 inline std::atomic<int>& compiles_in_flight() {
-    static std::atomic<int> n{0};
-    return n;
+    return vk_pipeline_compiles();
 }
 void configure_guest_subgroup(VkPipelineShaderStageCreateInfo& stage,
                               VkPipelineShaderStageRequiredSubgroupSizeCreateInfo& size);

@@ -10,6 +10,11 @@
 
 namespace nxrt {
 
+inline std::atomic<int>& vk_pipeline_compiles() {
+    static std::atomic<int> count{0};
+    return count;
+}
+
 nxrt::GaugeCounter& vk_gauge_images();                  // vk.images            VkImage (Device::create_image / destroy_image)
 nxrt::GaugeCounter& vk_gauge_image_views();             // vk.image_views       VkImageView (every owner)
 nxrt::GaugeCounter& vk_gauge_buffers();                 // vk.buffers           VkBuffer (Device::create_buffer / destroy_buffer, pools)

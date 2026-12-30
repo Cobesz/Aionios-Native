@@ -28,7 +28,7 @@ void present(Window*, int) {}
 void destroy_texture_gpu(TexGpu*) {}
 void destroy_pool_gpu(PoolGpu*) {}
 void release_texture_gpu(Texture*) {}
-void prefetch_pool(MemoryPool*) {}
+void prefetch_pool(MemoryPool*, bool) {}
 void prewarm_program_shaders(const ShaderInfo* const*) {}
 void program_bound(const ShaderInfo* const*) {}
 void mark_texture_cpu_dirty(Texture*) {}

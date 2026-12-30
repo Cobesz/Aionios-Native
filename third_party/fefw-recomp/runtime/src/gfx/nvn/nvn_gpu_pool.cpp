@@ -31,6 +31,7 @@
 #include "vk_gauges.h"
 #include "extras/temporal.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_enums.h"
 #include "nvn_bind_plan.h"
 #include "nvn_idle_copies.h"
 #include "nvn_mirror_cap.h"
@@ -138,7 +139,6 @@ uint64_t import_stride() {
 }
 uint64_t import_overlap() { return import_stride() / 4; }
 
-#ifndef _WIN32
 VkBufferUsageFlags pool_buffer_usage(const gfx::Device& dev) {
     return VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
@@ -147,6 +147,7 @@ VkBufferUsageFlags pool_buffer_usage(const gfx::Device& dev) {
                                                  VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
 }
 
+#ifndef _WIN32
 struct DmabufImportSupport {
     bool available = false;
     bool dedicated_only = false;
@@ -287,7 +288,7 @@ DmabufImportResult dmabuf_import_chunk(gfx::Device& dev, PoolChunk& c, uint64_t 
 #endif
 
 // Imports pool bytes [off, off + size) of g into c. False (c.failed) when it cannot.
-bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const char* what, size_t index, size_t count) {
+bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const char* what, size_t index, size_t count, bool prefetch = false) {
     c.tried = true;
     c.off = off;
     c.size = size;
@@ -331,17 +332,73 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
         }
     }
 
+    const uint64_t host_align = std::max<uint64_t>(1, dev.limits_ext().min_imported_host_alignment);
+    if ((reinterpret_cast<uintptr_t>(import_ptr) | size) & (host_align - 1)) {
+        NXLOG_E(kTag, "host import not aligned to %llu bytes", (unsigned long long)host_align);
+        c.failed = true;
+        return false;
+    }
     VkMemoryHostPointerPropertiesEXT hp = {VK_STRUCTURE_TYPE_MEMORY_HOST_POINTER_PROPERTIES_EXT};
     VkResult r;
     const auto tm0 = std::chrono::steady_clock::now();
     { NXFT("pool.hostprops"); r = vkGetMemoryHostPointerPropertiesEXT(dev.device(), VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT, import_ptr, &hp); }
     if (r != VK_SUCCESS || !hp.memoryTypeBits) {
+        dev.memory_snapshot("pool host pointer", r);
         NXLOG_E(kTag, "vkGetMemoryHostPointerPropertiesEXT failed (%d) for %p (%s %zu of %zu)", static_cast<int>(r), reinterpret_cast<void*>(start), what, index, count);
         c.failed = true;
         return false;
     }
-    uint32_t ty = 0;
-    while (!(hp.memoryTypeBits & (1u << ty))) ++ty;
+    // The host pointer and this particular buffer must agree on the type. Query before pinning pages.
+    VkExternalMemoryBufferCreateInfo ebi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
+    ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
+    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ebi};
+    bci.size = size;
+    bci.usage = pool_buffer_usage(dev);
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    r = vkCreateBuffer(dev.device(), &bci, nullptr, &c.buffer);
+    if (r != VK_SUCCESS) {
+        c.buffer = VK_NULL_HANDLE;
+        NXLOG_E(kTag, "creating host import buffer failed (%d)", static_cast<int>(r));
+        dev.memory_snapshot("pool buffer", r);
+        c.failed = true;
+        return false;
+    }
+    vk_gauge_buffers().add(1);
+    VkMemoryRequirements req{};
+    vkGetBufferMemoryRequirements(dev.device(), c.buffer, &req);
+    const VkPhysicalDeviceMemoryProperties* props = nullptr;
+    vmaGetMemoryProperties(dev.allocator(), &props);
+    const uint32_t ty = pool_host_type(*props, hp.memoryTypeBits, req.memoryTypeBits);
+    // Binding offset zero satisfies req.alignment. Never round the allocation past the owned pages.
+    if (ty == UINT32_MAX || req.size > size) {
+        NXLOG_E(kTag, "incompatible host import: host mask %#x buffer mask %#x, required %llu of %llu bytes",
+                hp.memoryTypeBits, req.memoryTypeBits, (unsigned long long)req.size, (unsigned long long)size);
+        c.failed = true;
+        return false;
+    }
+    const bool large = size >= (256ull << 20);
+    if (large) {
+        NXLOG_I(kTag, "host import: bytes %llu host mask %#x buffer mask %#x type %u flags %#x heap %u host alignment %llu buffer alignment %llu",
+                (unsigned long long)size, hp.memoryTypeBits, req.memoryTypeBits, ty, props->memoryTypes[ty].propertyFlags,
+                props->memoryTypes[ty].heapIndex, (unsigned long long)host_align, (unsigned long long)req.alignment);
+        // A large pool can be registered long before the first GPU access. The import
+        // charges the host heap, which may be smaller than the device-local heap on an APU.
+        if (prefetch && dev.features().memory_budget && dev.properties().vendorID == 0x1002 &&
+            dev.properties().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) {
+            VkPhysicalDeviceMemoryBudgetPropertiesEXT budget{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT};
+            VkPhysicalDeviceMemoryProperties2 live{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2, &budget};
+            vkGetPhysicalDeviceMemoryProperties2(dev.physical(), &live);
+            const uint32_t heap = props->memoryTypes[ty].heapIndex;
+            if (pool_defer_prefetch(dev.properties().vendorID, dev.properties().deviceType, size,
+                                    budget.heapUsage[heap], budget.heapBudget[heap])) {
+                NXLOG_I(kTag, "deferring speculative import of %llu bytes until first use: heap %u usage %llu budget %llu",
+                        (unsigned long long)size, heap, (unsigned long long)budget.heapUsage[heap],
+                        (unsigned long long)budget.heapBudget[heap]);
+                return false; // worker destroys the unbound buffer and publishes no import
+            }
+        }
+        dev.memory_snapshot("before import");
+    }
     VkImportMemoryHostPointerInfoEXT imp = {VK_STRUCTURE_TYPE_IMPORT_MEMORY_HOST_POINTER_INFO_EXT};
     imp.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
     imp.pHostPointer = import_ptr;
@@ -359,6 +416,7 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
         }
     }
     if (r != VK_SUCCESS) {
+        dev.memory_snapshot("pool allocation", r);
         if (r == VK_ERROR_INVALID_EXTERNAL_HANDLE && !on_render_thread()) {
             NXLOG_W(kTag, "deferring pool %p %s %zu of %zu import to render thread after VK_ERROR_INVALID_EXTERNAL_HANDLE",
                     static_cast<void*>(g->base), what, index, count);
@@ -372,20 +430,9 @@ bool import_range(PoolGpu* g, PoolChunk& c, uint64_t off, uint64_t size, const c
     }
     vk_gauge_memory_allocs().add(1);
     vk_gauge_memory_bytes().add(static_cast<int64_t>(size));
-    VkExternalMemoryBufferCreateInfo ebi = {VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_BUFFER_CREATE_INFO};
-    ebi.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_HOST_ALLOCATION_BIT_EXT;
-    VkBufferCreateInfo bci = {VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO, &ebi};
-    bci.size = size;
-    bci.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-                VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-                VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
-                (device().features().transform_feedback ? (VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
-                                                                                  VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
-    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    r = vkCreateBuffer(dev.device(), &bci, nullptr, &c.buffer);
-    if (r == VK_SUCCESS) vk_gauge_buffers().add(1);
-    else c.buffer = VK_NULL_HANDLE;
-    if (r == VK_SUCCESS) r = vkBindBufferMemory(dev.device(), c.buffer, c.mem, 0);
+    r = vkBindBufferMemory(dev.device(), c.buffer, c.mem, 0);
+    if (r != VK_SUCCESS) dev.memory_snapshot("pool bind", r);
+    else if (large) dev.large_import_finished();
     if (r != VK_SUCCESS) {
         NXLOG_E(kTag, "buffer over pool %p %s %zu of %zu failed (%d)", static_cast<void*>(g->base), what, index, count, static_cast<int>(r));
         c.failed = true;
@@ -432,7 +479,7 @@ void drain_imports(uint64_t addr, uint64_t size);
 
 // The Vulkan side of a pool. A pool no larger than one chunk (every pool, with [nvn] pool_import_chunk_mb = 0) is imported here, whole; a
 // larger one only gets its chunk table here, and its chunks are imported as they are touched (pool_chunk).
-PoolGpu* import_pool(MemoryPool* p) {
+PoolGpu* import_pool(MemoryPool* p, bool prefetch = false) {
     auto* g = new PoolGpu();
     g->flags = p->flags;
     gfx::Device& dev = device();
@@ -460,11 +507,17 @@ PoolGpu* import_pool(MemoryPool* p) {
     const uint64_t ov = (!viewed && mirror_capture_on()) ? 0 : import_overlap();
     // Chunks overlap on viewed pools (private views); unviewed pools under mirror_capture stay disjoint (0 overlap) so two
     // chunks never import the same host virtual pages concurrently with in-flight GPU work.
+    const uint64_t limit = pool_import_limit(dev.limits_ext().max_buffer_size, dev.limits_ext().max_memory_allocation_size, align);
+    if (!limit) {
+        NXLOG_E(kTag, "device import limit is below host alignment");
+        g->failed = true;
+        return g;
+    }
     const bool chunked = (viewed || chunk_unviewed()) && stride && size > stride + ov;
-    if (!chunked && size > dev.limits_ext().max_buffer_size && dev.limits_ext().max_buffer_size) {
-        NXLOG_W(kTag, "pool of 0x%llx bytes is larger than maxBufferSize 0x%llx: the tail is not reachable by the GPU",
-                static_cast<unsigned long long>(size), static_cast<unsigned long long>(dev.limits_ext().max_buffer_size));
-        size = dev.limits_ext().max_buffer_size & ~(align - 1);
+    const bool limited = size > limit && (!chunked || stride + ov > limit);
+    if (limited) {
+        NXLOG_I(kTag, "pool of %llu bytes exceeds device limit %llu: keeping the prefix and importing the remainder on demand",
+                (unsigned long long)size, (unsigned long long)limit);
     }
     g->base = reinterpret_cast<uint8_t*>(start);
     g->size = size;
@@ -478,7 +531,7 @@ PoolGpu* import_pool(MemoryPool* p) {
             return nullptr;
         }
     }
-    if (chunked) {
+    if (chunked && !limited) {
         g->stride = stride;
         g->clen = stride + ov;
         g->chunks.resize(static_cast<size_t>((size + stride - 1) / stride));
@@ -486,11 +539,10 @@ PoolGpu* import_pool(MemoryPool* p) {
                 static_cast<void*>(g->base), static_cast<unsigned long long>(size >> 20), static_cast<unsigned>(p->flags), g->chunks.size(),
                 static_cast<unsigned long long>(g->clen >> 20), static_cast<unsigned long long>(ov >> 20));
     } else {
-        g->stride = size;
-        g->clen = size;
-        g->chunks.resize(1);
-        if (!import_range(g, g->chunks[0], 0, size, "whole", 0, 1)) {
-            if (!on_render_thread()) {
+        g->stride = g->clen = limited ? limit : size;
+        g->chunks.resize(1 + (size - 1) / g->stride);
+        if (!import_range(g, g->chunks[0], 0, g->clen, limited ? "prefix" : "whole", 0, g->chunks.size(), prefetch)) {
+            if (prefetch) {
                 destroy_chunk(g->chunks[0]);
                 delete g;
                 return nullptr;
@@ -526,7 +578,8 @@ PoolChunk* pool_span(PoolGpu* g, uint64_t off, uint64_t size) {
         if (off >= s.off && off < s.off + s.size && size <= s.off + s.size - off) return s.failed || !s.buffer ? nullptr : &s;   // a failed span is not tried again
     const uint64_t s0 = off / g->stride * g->stride;
     const uint64_t s1 = std::min<uint64_t>((off + size + g->stride - 1) / g->stride * g->stride, g->size);
-    const uint64_t maxb = device().limits_ext().max_buffer_size;
+    const auto& limits = device().limits_ext();
+    const uint64_t maxb = pool_import_limit(limits.max_buffer_size, limits.max_memory_allocation_size, 1);
     if (s1 <= s0 || (maxb && s1 - s0 > maxb)) return nullptr;
     // Disjoint unviewed chunks on non-NVIDIA GPUs must not overlap an already-imported chunk or span in host VA space (AMD returns -1000072003).
     if (pool_span_overlaps_disjoint_chunk(g->viewed, g->clen, g->stride, device().properties().vendorID, s0, s1,
@@ -599,7 +652,7 @@ void prefetch_loop() {
             g_pf_active = p.get();
         }
         PoolGpu* g = nullptr;
-        if (!p->dead.load()) g = import_pool(p.get());
+        if (!p->dead.load()) g = import_pool(p.get(), true);
         {
             std::lock_guard<std::mutex> lk(g_pf_mu);
             p->prefetched.store(g);
@@ -629,9 +682,19 @@ void make_dummy() {
 
 }  // namespace
 
-void prefetch_pool(MemoryPool* p) {
+void prefetch_pool(MemoryPool* p, [[maybe_unused]] bool at_init) {
     static const bool enabled = config_get_bool("nvn", "pool_prefetch", true);   // [nvn] pool_prefetch = false: import on first use only
     if (!enabled || !p || p->is_virtual || !p->base || !p->size || !active()) return;
+#ifdef _WIN32
+    // On integrated Radeon, wait for a real resource before pinning a large
+    // compressible reservation. Some pools never back a host buffer at all.
+    if (at_init && (p->flags & NVN_MEMORY_POOL_FLAGS_COMPRESSIBLE) && p->size >= (256ull << 20) &&
+        device().properties().vendorID == 0x1002 && device().properties().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU &&
+        !mirror_capture_on()) {
+        p->prefetch_on_texture.store(true);
+        return;
+    }
+#endif
     // A pool larger than one chunk is imported chunk by chunk as the render thread touches it (pool_chunk), never whole - but only a pool in
     // the heap's primary view is chunked (import_pool: unviewed pools are imported whole). XC2 NS2's 500 MiB - 2.5 GiB pools are MapPhysicalMemory
     // pages at their own address: skipped here, each was imported whole on the render thread at its first draw (65-390 ms load-in stalls).
@@ -674,10 +737,12 @@ BufRef resolve_in_pool(uint64_t gpu_address, uint64_t size, MemoryPool** pool_ou
     if (hit.pool) {
         if (!hit.pool->gpu) {
             MemoryPool* mp = hit.pool;
-            int expect = 1;
-            if (mp->prefetch.load() == 1 && mp->prefetch.compare_exchange_strong(expect, 4)) {
-                // still queued: import it here and now rather than behind the pools queued before it
-            } else if (mp->prefetch.load() == 3) {
+            // A buffer or texture can request prefetch after the first resolution.
+            // Claim even an unqueued pool so the worker cannot pin the same pages again.
+            int expect = 0;
+            if (!mp->prefetch.compare_exchange_strong(expect, 4) && expect == 1)
+                mp->prefetch.compare_exchange_strong(expect, 4);
+            if (mp->prefetch.load() == 3) {
                 NXFT("pool.wait");
                 nxrt::HitchTimer ht(nxrt::kHpRenderLockWait);
                 std::unique_lock<std::mutex> lk(g_pf_mu);

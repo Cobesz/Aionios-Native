@@ -784,6 +784,8 @@ bool Renderer::begin_frame(FrameInfo* out) {
             s.dirty = true;     // finish this frame, rebuild before the next
             s.st.out_of_date++;
         } else if (r != VK_SUCCESS) {
+            if (r == VK_ERROR_OUT_OF_DEVICE_MEMORY || r == VK_ERROR_OUT_OF_HOST_MEMORY)
+                s.dev->memory_snapshot("acquire image", r);
             s.dev->note_device_lost(r, "Renderer::begin_frame(vkAcquireNextImageKHR)");
             NXLOG_E(kTag, "vkAcquireNextImageKHR failed (%d)", static_cast<int>(r));
             s.st.skipped++;
@@ -958,7 +960,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         if (!skip_submit) {
             std::lock_guard<std::mutex> lk(s.dev->queue_mutex());
             skip_submit = s.dev->device_lost();
-            if (!skip_submit) submit_r = vkQueueSubmit2(s.dev->queue(), 1, &si, slot.fence);
+            if (!skip_submit) {
+                const VkSemaphore timeline = prefix ? (prefix->timeline ? prefix->timeline : prefix->wait) : VK_NULL_HANDLE;
+                submit_r = s.dev->submit_locked(si, slot.fence, timeline, "frame submit");
+            }
         }
         if (!skip_submit && submit_r != VK_SUCCESS) {
             s.dev->note_device_lost(submit_r, "Renderer::end_frame(vkQueueSubmit2)");

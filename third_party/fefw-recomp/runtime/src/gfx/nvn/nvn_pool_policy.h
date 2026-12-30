@@ -5,8 +5,31 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <vulkan/vulkan_core.h>
 
 namespace nxrt::nvn::be::gpu {
+
+// Preserve the original contiguous prefix, even when the device cannot address the whole pool.
+inline uint64_t pool_import_limit(uint64_t buffer, uint64_t allocation, uint64_t align) {
+    const uint64_t limit = buffer && allocation ? std::min(buffer, allocation) : (buffer ? buffer : allocation);
+    return limit ? limit & ~(align - 1) : UINT64_MAX;
+}
+
+// A budget is advisory. Only postpone speculative pinning, never reject a real binding.
+inline bool pool_defer_prefetch(uint32_t vendor, VkPhysicalDeviceType type, uint64_t size, uint64_t used, uint64_t budget) {
+    return vendor == 0x1002 && type == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU && budget &&
+           (used >= budget || size > budget - used);
+}
+
+inline uint32_t pool_host_type(const VkPhysicalDeviceMemoryProperties& props, uint32_t host, uint32_t buffer) {
+    for (uint32_t i = 0; i < props.memoryTypeCount; ++i) {
+        if (!(host & buffer & (1u << i))) continue;
+        // No protected resources or deviceCoherentMemory feature on this device.
+        const auto flags = props.memoryTypes[i].propertyFlags;
+        if (!(flags & (VK_MEMORY_PROPERTY_PROTECTED_BIT | VK_MEMORY_PROPERTY_DEVICE_COHERENT_BIT_AMD))) return i;
+    }
+    return UINT32_MAX;
+}
 
 constexpr uint32_t kVendorNvidia = 0x10DE;
 

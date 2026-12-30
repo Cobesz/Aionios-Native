@@ -167,6 +167,7 @@ struct DeviceFeatures {
 struct DeviceLimitsExt {
     uint64_t min_imported_host_alignment = 0;   // VK_EXT_external_memory_host (0: not available)
     uint64_t max_buffer_size = 0;
+    uint64_t max_memory_allocation_size = 0;
     uint32_t subgroup_size = 0, subgroup_ops = 0;
     uint32_t min_subgroup_size = 0, max_subgroup_size = 0;
     uint32_t max_compute_workgroup_subgroups = 0;
@@ -222,8 +223,13 @@ public:
     // Runs fn on a command buffer of a transient pool, submits it and waits for it (uploads, tests).
     bool submit_once(const std::function<void(VkCommandBuffer)>& fn);
     void wait_idle();
+    // Called with queue_mutex held. Only retry a rejected submission with a healthy timeline.
+    VkResult submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemaphore timeline, const char* where);
+    void memory_snapshot(const char* where, VkResult result = VK_SUCCESS);
+    void large_import_finished();
 
-    // Sticky device-lost state shared across NVN and Renderer. The first VK_ERROR_DEVICE_LOST logs fault info (if VK_EXT_device_fault is enabled).
+    // Sticky stop shared across NVN and Renderer, also set after draining a queue
+    // that repeatedly refused work. Only actual device loss enables fault queries.
     bool device_lost() const;
     bool note_device_lost(VkResult r, const char* where);
     std::string query_device_fault() const;
