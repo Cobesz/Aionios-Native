@@ -66,6 +66,7 @@
 #include "play_types.h"
 #include "play_vpad.h"
 #include "play_ui.h"
+#include "play_report.h"
 #include "prompts.h"
 #include "pad_map.h"
 #include "pad_orient.h"
@@ -1154,7 +1155,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
     st.overlay_was_visible = overlay_visible;
 
     if (st.window) {
-        platform::set_text_input(st.overlay && st.overlay->keyboard_open());   // typed text for the on-screen keyboard only
+        platform::set_text_input(st.overlay && (st.overlay->keyboard_open() || (overlay_visible && report_typing())));
         const bool want = st.capture_mouse && platform::focused() && !platform::minimized() && !overlay_visible && playing &&
                           st.capture_state.load() == 0 && !hid::jc2_mouse_wants_pointer() &&
                           !g_external_mouse.load(std::memory_order_relaxed);
@@ -1269,7 +1270,7 @@ void keyboard_service() {
             if (platform::relative_mouse()) platform::set_relative_mouse(false);
             platform::set_cursor_visible(true);
         } else if (st.overlay) {
-            platform::set_text_input(false);
+            platform::set_text_input(st.overlay->blocks_game() && report_typing());
             if (st.overlay->blocks_game()) {
                 if (platform::relative_mouse()) platform::set_relative_mouse(false);
                 platform::set_cursor_visible(true);

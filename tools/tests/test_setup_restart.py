@@ -49,6 +49,30 @@ class RestartTests(unittest.TestCase):
         self.assertEqual(codes, [])
         return rc
 
+    def test_report_names_and_abnormal_exit(self):
+        layout = setup.Layout(self.args)
+        layout.logs.mkdir(parents=True, exist_ok=True)
+        old = layout.logs / "play-20261230-100000.log"
+        old.write_text("previous")
+        (layout.logs / "play-other.log").write_text("unrelated")
+
+        def popen(argv, cwd, env):
+            log = Path(argv[argv.index("--log") + 1])
+            self.assertEqual(env["AIONIOS_LOG_PREV"], old.name)
+            self.assertEqual(env["AIONIOS_LOG_NOW"], log.name)
+            self.assertNotEqual(log, old)
+            log.write_text("SDL event: focus lost")
+            self.new_log = log
+            p = mock.Mock()
+            p.wait.return_value = -11
+            return p
+
+        with mock.patch.object(setup.subprocess, "Popen", popen), mock.patch.object(setup, "convert_mods", lambda *a, **k: None), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(setup.cmd_play(self.args), -11)
+        self.assertIn("signal 11" if setup.os.name == "posix" else "0xfffffff5", self.new_log.read_text())
+        self.assertEqual(old.read_text(), "previous")
+
     def test_quitting_ends_it(self):
         self.assertEqual(self.play([0]), 0)
         self.assertEqual(self.envs[0]["NXRT_PLAY_RESTART_CODE"], str(setup.RESTART_CODE))

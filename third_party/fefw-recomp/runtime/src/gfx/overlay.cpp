@@ -28,6 +28,7 @@
 #include <vector>
 
 #include <imgui.h>
+#include "play/play_report.h"
 #include <imgui_impl_vulkan.h>
 
 #include "nxrt/config.h"
@@ -900,6 +901,7 @@ void Overlay::set_visible(bool v) {
         ImGuiIO& io = ImGui::GetIO();   // drop pressed keys and buttons so nothing stays latched
         io.ClearInputKeys();
         io.ClearInputMouse();
+        play::leave_report();  // discard unconfirmed reports even if the overlay stays hidden
         ImGui::SetCurrentContext(prev);
     }
     NXLOG_I(kTag, "overlay %s", v ? "shown" : "hidden");

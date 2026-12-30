@@ -1,0 +1,98 @@
+"""F1 uses private pipes only. All requests in this suite use a mock transport."""
+import gzip
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "setup"))
+import game_report as report
+
+
+class ReportTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()
+        self.prev = "play-20261230-100000.log"
+        self.now = "play-20261230-100100.log"
+        self.logs = self.root / "logs"
+        self.logs.mkdir()
+        (self.logs / self.prev).write_text("SDL event: focus lost\nlauncher: game process ended with signal 11\n")
+        (self.logs / self.now).write_text("current\nF8: BUG MARK reports/marks/mark-20261230-100130 (test)\n")
+        self.mark = self.root / "reports" / "marks" / "mark-20261230-100130"
+        self.mark.parent.mkdir(parents=True)
+        self.mark.with_suffix(".txt").write_text("mark text\n")
+        self.mark.with_suffix(".png").write_bytes(b"\x89PNG\r\n\x1a\nTESTIEND\xaeB\x60\x82")
+        self.enterContext(patch.object(Path, "cwd", return_value=self.root))
+        self.enterContext(patch.dict(os.environ, AIONIOS_LOG_NOW=self.now, AIONIOS_LOG_PREV=self.prev))
+        self.http = self.enterContext(patch.object(report.http.client, "HTTPSConnection")).return_value
+        self.http.getresponse.return_value.status = 201
+        self.http.getresponse.return_value.read.return_value = b'{"id":"0123456789abcdef0123456789abcdef"}'
+
+    def process(self, data):
+        out = io.BytesIO()
+        report.run(io.BytesIO(data), out)
+        return out.getvalue()
+
+    def test_preview_cancel_or_inexact_consent_never_connects(self):
+        for command in (b"", b"send\n", b"SEND", b"YES\n"):
+            preview = self.process(b"3 2 test\n" + command)
+            self.assertIn(b"focus lost", preview)
+            self.assertIn(b"signal 11", preview)
+            self.assertIn(b"current", preview)
+            self.assertNotIn(b"mark text", preview)
+        report.http.client.HTTPSConnection.assert_not_called()
+
+    def test_both_logs_only_after_approval(self):
+        result = self.process(b"3 2 overlay\nSEND\n")
+        self.assertIn(b"sent 0123456789abcdef0123456789abcdef", result)
+        verb, route, body, headers = self.http.request.call_args.args
+        self.assertEqual((verb, route, headers["Content-Encoding"]), ("POST", report.ROUTE, "gzip"))
+        obj = json.loads(gzip.decompress(body))
+        self.assertEqual(set(obj), {"previousLog", "currentLog", "consent", "title", "description"})
+        for key in ("currentLog", "previousLog", "title", "description"):
+            self.assertIn(obj[key].encode(), result)
+
+    def test_previous_only(self):
+        self.process(b"1 1 \nSEND\n")
+        self.assertNotIn("currentLog", json.loads(gzip.decompress(self.http.request.call_args.args[2])))
+
+    def test_first_launch_and_separate_mark_consent(self):
+        for flags in (2, 6, 10, 14):
+            view, body = report.prepare(self.root, self.now, "", flags, 0, "")
+            obj = json.loads(gzip.decompress(body))
+            self.assertNotIn("previousLog", obj)
+            self.assertEqual("markText" in obj, bool(flags & 4))
+            self.assertEqual("screenshotPng" in obj, bool(flags & 8))
+            self.assertEqual("screenshotConsent" in obj, bool(flags & 8))
+            self.assertEqual(b".png" in view, bool(flags & 8))
+
+    def test_unrelated_marks_and_unsafe_names(self):
+        (self.logs / self.now).write_text("no marks this run\n")
+        for flags in (0, 6, 10):
+            self.assertIn(b"error", self.process(("%d 0 \nSEND\n" % flags).encode()))
+        with self.assertRaises(ValueError):
+            report.prepare(self.root, self.now, "../save/file", 1, 0, "")
+        report.http.client.HTTPSConnection.assert_not_called()
+
+    def test_privacy_and_truncation(self):
+        sample = "C:\\Users\\someone\\data\n/home/someone/test\nuser@example.org\nBearer xyz\n192.0.2.1\n"
+        (self.logs / self.now).write_text("first\n" + sample + "noise\n"*300000 + "last\n")
+        preview, body = report.prepare(self.root, self.now, "", 2, 0, "http://example.org")
+        for content in (preview, gzip.decompress(body)):
+            for secret in (b"example.org", b"someone", b"192.0.2.1", b"xyz"):
+                self.assertNotIn(secret, content)
+            for item in (b"first", b"middle omitted", b"last"):
+                self.assertIn(item, content)
+
+    def test_no_retry_or_redirect(self):
+        for status in (301, 413, 429, 503):
+            self.http.reset_mock()
+            self.http.getresponse.return_value.status = status
+            self.assertIn(("error %d" % status).encode(), self.process(b"2 0 \nSEND\n"))
+            self.http.request.assert_called_once()

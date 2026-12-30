@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/play/play_report.{cpp,h}, play.cpp, play_ui.cpp`, `runtime/src/gfx/overlay.cpp, platform.cpp`, `runtime/tests/gfx/test_play_report.cpp` | 2026-12-30 | Optional private report preview and consent in F1, with flushed SDL event diagnostics and headless tests. |
 | `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_banner.h`, `runtime/tests/gfx/test_nvn_banner.cpp` | 2026-12-30 | Match the wind inputs in the Colony 9 banner depth pass to the colour pass for the affected 40-byte vertex layout (#90). |
 | `runtime/include/nxrt/log.h`, `runtime/src/gfx/extras/win_display.{cpp,h}`, `runtime/src/gfx/nvn/{nvn_gpu.cpp,nvn_gpu_internal.h,nvn_gpu_pool.cpp,nvn_bind_plan.h,nvn_replay.cpp,nvn_slow_gpu.h}`, `runtime/tests/{gfx/test_nvn_bind_plan.cpp,test_log_config.cpp}`, `runtime/docs/CONFIG.md` | 2026-12-30 | Sample GPU passes after sustained waits, report Windows video memory and pool copy reuse, distinguish page limits from chunk crossings and preserve diagnostics in short logs. |
 | `runtime/include/nxrt/frame_limiter.h`, `runtime/src/gfx/nvn/nvn_present.cpp` | 2026-12-30 | Keep the outgoing menu picture during a shortcut switch while continuing to pace frames and submit work. Expire the hold if the menu stops. |

@@ -5,6 +5,7 @@
 // Two-pane card-row interaction & layout adapted from totk-pc-recomp (runtime/ui/option_rows.cpp & menu.cpp,
 // MIT License, https://github.com/valentderah/totk-pc-recomp) and SavageWindRecomp (MIT License).
 #include "play_ui.h"
+#include "play_report.h"
 
 #include <algorithm>
 #include <cctype>
@@ -2542,6 +2543,7 @@ void draw_category_tabs(Page& p) {
         {"界面与快捷键", "Overlay"},
         {"Iris", "Iris"},
         {"金手指", "Cheats"},
+        {"报告", "Report"},
     };
     constexpr int kTabCount = static_cast<int>(sizeof kTabs / sizeof kTabs[0]);
     // the Cheats tab asks first, every time until the player agrees (a "Not now" leaves the current tab as it is)
@@ -2632,7 +2634,9 @@ void draw_settings_page(UiHost& host) {
     Page& p = page;
     static int last_frame = -2;
     const int frame = ImGui::GetFrameCount();
-    if (frame != last_frame + 1) {
+    const bool just_opened = frame != last_frame + 1;
+    if (just_opened) {
+        leave_report();
         g_pane.focus_first = true;
         refresh_cheats();   // the menu has just opened: read the cheats again (a mod may have been added or changed)
     }
@@ -2647,7 +2651,15 @@ void draw_settings_page(UiHost& host) {
     poll_capture(host, p);
     const LiveStatus live = host.status();
 
+    constexpr int kReportTab = 8;
+    const int old_tab = p.active_tab;
     draw_category_tabs(p);
+    if (p.active_tab == kReportTab) {
+        g_pane.rows_focused = false;
+        draw_report(g_zh, old_tab != kReportTab || just_opened);
+        return;
+    }
+    if (old_tab == kReportTab) leave_report();
     ImGui::Dummy(ImVec2(0.0f, px(6.0f)));
 
     const float bottom_h = px(56.0f);

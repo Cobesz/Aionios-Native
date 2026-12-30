@@ -2859,11 +2859,28 @@ def play_once(a, seconds):
         ensure_dlss(L, Reporter(L.logs / "setup.log"))
     if (wants_fsr(L) or wants_fsr_framegen(L)) and not fsr_ready(L):
         ensure_fsr(L, Reporter(L.logs / "setup.log"))
-    log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S"))
+    # Do not overwrite the failed launch if restarted in the same second.
+    stamp = int(time.time())
+    log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S", time.localtime(stamp)))
+    while os.path.lexists(log):
+        stamp += 1
+        log = L.logs / ("play-%s.log" % time.strftime("%Y%m%d-%H%M%S", time.localtime(stamp)))
     argv = [str(L.exe), "--exefs", str(L.code_exefs()), "--link", "host", "--gfx", "headless" if a.headless else "window",
             "--log", str(log)]
     env = game_env(L, a.headless)
     env["NXRT_PLAY_RESTART_CODE"] = str(RESTART_CODE)
+    # Pin the two launch names before the game starts, even if another instance starts later.
+    previous = []
+    for path in L.logs.glob("play-*.log"):
+        if re.fullmatch(r"play-[0-9]{8}-[0-9]{6}\.log", path.name):
+            try:
+                previous.append((path.lstat().st_mtime_ns, path.name))
+            except OSError:
+                pass
+    env["AIONIOS_LOG_NOW"] = log.name
+    env["AIONIOS_LOG_PREV"] = max(previous)[1] if previous else ""
+    env["AIONIOS_REPORT_PYTHON"] = str(L.python.resolve())
+    env["AIONIOS_REPORT_HELPER"] = str(Path(__file__).with_name("game_report.py").resolve())
     if not a.vault:
         combat_environment(L, env)
     configure_ffmpeg(L, env, Reporter(L.logs / "setup.log").log)
@@ -2890,6 +2907,14 @@ def play_once(a, seconds):
         p.kill()
         p.wait()
         rc = 0
+    # A native signal may bypass the game's crash handler. Record it while the launcher survives.
+    if rc not in (0, RESTART_CODE) and log.is_file() and not log.is_symlink():
+        try:
+            reason = "signal %d" % -rc if rc < 0 and os.name == "posix" else "exit code %d (0x%08x)" % (rc, rc & 0xffffffff)
+            with log.open("ab") as stream:
+                stream.write(("\nlauncher: game process ended with " + reason + "\n").encode())
+        except OSError:
+            pass
     keep_device_loss(L, log, wall)
     # Logs are kept for the last 20 runs.
     runs = sorted(L.logs.glob("play-*.log"))

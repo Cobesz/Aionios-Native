@@ -5,7 +5,30 @@ its registers alone; this port's translator turns each game function into a C fu
 thread's place is also held in the Windows stack, and the runtime keeps its graphics objects in the driver. Both would
 have to be made restorable first.
 
-What travels until then is everything needed to stand in the same place again and see the same thing.
+## Optional private reports in F1
+
+Open **F1** or press **Minus and Plus together** with the default bindings. Choose **Report**.
+From Display, the left shoulder button goes straight to Report. No GitHub login is needed.
+Reporting is optional. Opening this page or pressing F8 sends nothing.
+
+- After a crash, relaunch once and select **Previous launch log**. For a Steam overlay crash, choose
+  **Steam button / overlay crash**. The description is optional, so a controller is enough.
+- For an issue in progress, select **Current launch log**. F8 records a local screenshot and thread details.
+  You can attach those separately from the latest mark in this launch. Screenshots are unredacted.
+- You can select both logs. **Review report** prepares a local snapshot with the category, note, chosen
+  log text and optional F8 details. The preview identifies any screenshot by name and size.
+  Long logs keep the beginning and end. Some private lines are filtered, but logs can still include
+  identifying details, mod names, game events, build, hardware and driver information.
+- Check the preview. Go back or close the menu to cancel. Only checking the consent box and choosing
+  **Send report** transfers the snapshot over HTTPS to the project maintainer's private inbox at puddz.org.
+  The service uses the source IP for rate limiting. Reports expire after seven days. It returns a reference ID.
+  This form excludes save files, raw memory dumps, shader files and settings files.
+- If an attachment is too large, omit it and preview again. The combined upload limit is 5 MiB compressed.
+  There is no automatic retry. A missing receipt can also mean the response was lost.
+
+The log can show focus, window and controller changes before a crash. When the launcher survives
+the game process it also records abnormal exit codes or signals. An abrupt shutdown may leave no
+diagnosis. The launcher ZIP described below is a separate, more extensive local export.
 
 ## Reading a shortened play log
 
