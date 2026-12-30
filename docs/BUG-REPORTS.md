@@ -19,10 +19,16 @@ Reporting is optional. Opening this page or pressing F8 sends nothing.
   log text and optional F8 details. The preview identifies any screenshot by name and size.
   Long logs keep the beginning and end. Some private lines are filtered, but logs can still include
   identifying details, mod names, game events, build, hardware and driver information.
+- **Include version, platform and build fingerprint** is off by default. It adds the installed version,
+  package platform and one SHA-256 digest calculated from the report helper, setup script and runtime
+  library. The preview shows all three values. A match can help identify a build but cannot prove its origin.
 - Check the preview. Go back or close the menu to cancel. Only checking the consent box and choosing
   **Send report** transfers the snapshot over HTTPS to the project maintainer's private inbox at puddz.org.
   The service uses the source IP for rate limiting. Reports expire after seven days. It returns a reference ID.
   This form excludes save files, raw memory dumps, shader files and settings files.
+- The inbox scans reports privately for malware. It rejects reports it cannot check. It rebuilds
+  accepted PNG screenshots from their pixels and discards the original. Visible personal details remain.
+  An integrity check protects stored reports against changes before review.
 - If an attachment is too large, omit it and preview again. The combined upload limit is 5 MiB compressed.
   There is no automatic retry. A missing receipt can also mean the response was lost.
 

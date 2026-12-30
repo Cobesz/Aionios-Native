@@ -16,7 +16,7 @@ enum class Stage { Edit, Preparing, Review, Sending, Done, Failed };
 struct Report {
     SDL_Process* child = nullptr;
     Stage stage = Stage::Edit;
-    bool initialized = false, previous = false, current = false, dump = false, screenshot = false, agree = false;
+    bool initialized = false, previous = false, current = false, dump = false, screenshot = false, build_info = false, agree = false;
     int category = 0;
     char note[512]{};
     std::string message;
@@ -53,7 +53,7 @@ struct Report {
         child = SDL_CreateProcessWithProperties(props);
         SDL_DestroyProperties(props);
         const int flags = (previous ? 1 : 0) | (current ? 2 : 0) | (current && dump ? 4 : 0) |
-                          (current && screenshot ? 8 : 0);
+                          (current && screenshot ? 8 : 0) | (build_info ? 16 : 0);
         std::string text(note);
         for (char& c : text) if (c == '\r' || c == '\n') c = ' ';
         if (!child || !write(std::to_string(flags) + " " + std::to_string(category) + " " + text + "\n"))
@@ -148,6 +148,9 @@ void draw_report(bool zh, bool entering) {
         ImGui::Checkbox(t("本次最近的 F8 线程信息","Latest F8 thread details from this launch"), &r.dump);
         ImGui::Checkbox(t("允许附上本次最近的 F8 截图","Allow the latest F8 screenshot from this launch"), &r.screenshot);
         ImGui::EndDisabled();
+        ImGui::Checkbox(t("附上版本、平台和程序文件指纹","Include version, platform and build fingerprint"), &r.build_info);
+        if (r.build_info)
+            ImGui::TextWrapped("%s", t("指纹只来自报告工具、安装脚本和运行库。","The fingerprint covers only the report helper, setup script and runtime library."));
         ImGui::Spacing();
         ImGui::TextWrapped("%s", t("预览会列出问题类型、说明和选中的数据。较长的日志会省略中间部分。随时关闭即可取消。",
             "Review your category, note and selected data before sending. Long logs omit the middle. Close the menu to cancel."));
@@ -155,9 +158,9 @@ void draw_report(bool zh, bool entering) {
         if (ImGui::Button(t("预览报告","Review report"))) r.prepare();
         ImGui::EndDisabled();
     } else if (r.stage == Stage::Review) {
-        ImGui::TextWrapped("%s", t("提交内容：问题类型、可选说明和下列数据。请检查个人信息。IP 用于限流。关闭或返回不会发送。",
-            "Includes your category, optional note and the data below. Check for personal details. Your IP is used for rate limits. Back or close cancels."));
-        if (r.screenshot) ImGui::TextWrapped("%s", t("包含未经编辑的 F8 截图，可能含个人信息。", "Includes the unredacted F8 screenshot, which may show personal details."));
+        ImGui::TextWrapped("%s", t("私人收件箱会扫描问题类型、说明和所选数据。请检查个人信息。IP 用于限流。关闭或返回不会发送。",
+            "The private inbox scans your category, optional note and selected data for malware. Check for personal details. Your IP is used for rate limits. Back or close cancels."));
+        if (r.screenshot) ImGui::TextWrapped("%s", t("将发送原始 F8 截图，可能含个人信息。服务器仅保留图像像素。", "Sends the unredacted F8 screenshot. Personal details may be visible. The server keeps only the image pixels."));
         ImGui::BeginChild("##preview", ImVec2(0, -3.8f * ImGui::GetFrameHeightWithSpacing()), true,
                           ImGuiWindowFlags_HorizontalScrollbar);
         ImGui::TextUnformatted(r.message.data(), r.message.data() + r.message.size());
@@ -189,6 +192,8 @@ void draw_report(bool zh, bool entering) {
         if (r.message == "mark" || r.message == "empty" || r.message == "missing" || r.message == "prepare")
             why = t("找不到所选日志或 F8 标记。请更改选择。","A log or F8 mark is unavailable. Change the selection and try again.");
         if (r.message == "helper") why = t("请使用启动器启动游戏。","Reporting requires a current launcher package.");
+        if (r.message == "422") why = t("报告未通过检查。请检查内容或移除附件。","Report rejected. Check the text or remove attachments.");
+        if (r.message == "503") why = t("收件箱或安全检查暂不可用。请稍后再试。","Inbox or security checks unavailable. Try again later.");
         if (r.message == "429") why = t("已达到提交上限。请稍后再试。","Submission limit reached. Try again in an hour.");
         ImGui::TextWrapped("%s", why);
         if (ImGui::Button(t("返回修改","Back to edit"))) r.stage = Stage::Edit;

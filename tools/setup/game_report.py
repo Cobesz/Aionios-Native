@@ -2,7 +2,9 @@
 """One F1 preview, one optional send. The preview and upload share an immutable snapshot."""
 import base64
 import gzip
+import hashlib
 import http.client
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -20,19 +22,62 @@ TITLES = ("Game issue", "Crash on previous launch", "Steam button / overlay cras
           "Graphics", "Sound", "Controls", "Performance")
 SENSITIVE = re.compile(
     r"(?i)(?:[a-z]:[\\/]|\\\\|(?:^|[\s=\"'(:])/(?=[^\s/])|https?://|@[\w.-]+\.[\w.-]+"
-    r"|\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:[0-9a-f]{0,4}:){2,}[0-9a-f]+|"
+    r"|\b(?:\d{1,3}\.){3}\d{1,3}\b|"
     r"\b(?:authorization|bearer|password|passwd|cookie|secret|token|api[_-]?key)\b"
     r"|(?:gh[pousr]_|github_pat_)\w+|\b7656119\d{10}\b)"
 )
 
 
+COUNTER = re.compile(r"(?<=\] report: )@\d+\.\d+(?=\s|$)", re.ASCII)
+IPV6 = re.compile(r"(?<![\w:])[a-fA-F0-9:]{2,}(?![\w:])")
+
+
+def private_line(line):
+    # Exempt only the numeric log counter. Still check everything else on that line.
+    if SENSITIVE.search(COUNTER.sub("", line)):
+        return True
+    if line.count(":") >= 2:
+        for token in IPV6.findall(line):
+            if token.count(":") < 2:
+                continue
+            try:
+                ipaddress.IPv6Address(token)
+                return True
+            except ValueError:
+                pass  # C++ scopes and timestamps can also contain multiple colons.
+    return False
+
+
+def build_details(root):
+    """Hash only fixed package components. No game files or generated executables."""
+    platform = "Windows" if os.name == "nt" else "Linux"
+    version = read_file(root / "version.txt", 64, False).decode("ascii").strip()
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("version")
+    runtime = "runtime/xc3_rt.dll" if os.name == "nt" else "runtime/libxc3_rt.so"
+    digest = hashlib.sha256(b"aionios-report-v1\n")
+    for name in ("engine/game_report.py", "engine/xc3_setup.py", runtime):
+        path = root / name
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_size > 256*MIB or path.resolve() != path:
+            raise ValueError("component")
+        component = hashlib.sha256()
+        with path.open("rb") as f:
+            if not os.path.samestat(info, os.fstat(f.fileno())):
+                raise ValueError("component")
+            for chunk in iter(lambda: f.read(MIB), b""):
+                component.update(chunk)
+        digest.update(name.encode("ascii") + b"\0" + component.digest())
+    return {"version": version, "platform": platform, "fingerprint": digest.hexdigest()}
+
+
 def redact(text):
     # Drop whole sensitive lines, including paths with spaces. Never pass terminal control codes.
-    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff]", "", text)
+    text = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\U000e0000-\U000e007f]", "", text)
     user = os.environ.get("USERNAME" if os.name == "nt" else "USER", "")
     if len(user) >= 3:
         text = re.sub(re.escape(user), "[user]", text, flags=re.I)
-    return "\n".join("[private line removed]" if SENSITIVE.search(line) else line
+    return "\n".join("[private line removed]" if private_line(line) else line
                      for line in text.splitlines())
 
 
@@ -80,6 +125,10 @@ def prepare(root, current, previous, flags, category, note):
         preview += ["--- " + field + " / " + name + " ---", text]
     if not flags & 3:
         raise ValueError("missing")
+    if flags & 16:
+        details = build_details(Path(__file__).resolve().parents[1])
+        data.update(details)
+        manifest.extend(key + " / " + value for key, value in details.items())
     if flags & 12:
         if not mark or not flags & 2:
             raise ValueError("mark")

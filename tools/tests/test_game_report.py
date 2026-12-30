@@ -96,3 +96,27 @@ class ReportTest(unittest.TestCase):
             self.http.getresponse.return_value.status = status
             self.assertIn(("error %d" % status).encode(), self.process(b"2 0 \nSEND\n"))
             self.http.request.assert_called_once()
+
+    def test_log_counters_namespaces_and_private_data(self):
+        safe = "[12:34:56] report: @0.146152 frame\nnn::codec movie::AudioDecoder\nnn::audio::detail"
+        self.assertEqual(report.redact(safe), safe)
+        for value in ("[::1]:80", "2001:db8:0:1::", "fe80::abcd%eth0", "::ffff:192.0.2.1",
+                      "a@1.2", "a@example.org", r"\\.\DISPLAY1", "/home/example", "token=abc"):
+            for prefix in ("", "[time] report: @0.123 "):
+                self.assertEqual(report.redact(prefix + value), "[private line removed]")
+
+    def test_optional_build_details(self):
+        for name in ("engine/game_report.py", "engine/xc3_setup.py", "runtime/xc3_rt.dll", "runtime/libxc3_rt.so"):
+            path = self.root / name
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"fixture")
+        (self.root / "version.txt").write_text("1.2.3\n")
+        with patch.object(report, "__file__", str(self.root / "engine/game_report.py")):
+            view, body = report.prepare(self.root, self.now, "", 18, 0, "")
+        data = json.loads(gzip.decompress(body))
+        for key in ("version", "platform", "fingerprint"):
+            self.assertIn(data[key].encode(), view)
+        self.assertEqual(data["version"], "1.2.3")
+        (self.root / "engine/xc3_setup.py").write_bytes(b"changed")
+        self.assertNotEqual(data["fingerprint"], report.build_details(self.root)["fingerprint"])
+        report.http.client.HTTPSConnection.assert_not_called()

@@ -1129,3 +1129,5 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - **Settings and UI** (`runtime/src/gfx/play/play_ui.cpp`, `runtime/src/gfx/overlay.cpp`, `config/keys.tsv`,
   `runtime/docs/CONFIG.md`): F1 and the launcher list FSR 3 and FSR 4 frame generation (`fsr3`, `fsr4`), with FSR 4
   named in the overlay; the launcher prepares the files through the setup engine's `fsr` job. CONFIG.md regenerated.
+- **F1 reports** (runtime/src/gfx/play/play_report.cpp) now offer a per-report build fingerprint,
+  describe private scanning and screenshot processing, and explain failed checks.
