@@ -146,7 +146,7 @@ std::string version_text(uint64_t id) {
 
 struct Ffx {
     gfx::Device* dev = nullptr;
-    int mode = 0;                         // 3 fsr3, 5 fsr4
+    int mode = 0;                         // 3 FSR (FSR 4 when offered, else FSR 3)
     Provider primary, external;           // primary: Windows DLL + Linux linked SDK; external: Linux fsr4fg-vk .so
     Provider* effect = &primary;
     bool primary_loaded = false;
@@ -165,6 +165,7 @@ struct Ffx {
     bool logged_configure = false;
     bool logged_dispatch = false;
     bool logged_prepare = false;
+    bool gen_last = false;                // previous configure had generation on (force a reset on the first frame back)
     VkQueue game_q = VK_NULL_HANDLE, present_q = VK_NULL_HANDLE, acquire_q = VK_NULL_HANDLE, compute_q = VK_NULL_HANDLE;
     uint32_t family = 0;
     uint32_t game_family = 0;
@@ -344,44 +345,46 @@ bool select_versions(Ffx& f) {
     NXLOG_I(kTag, "FSR frame generation: swapchain provider %s (version 0x%x)", best_sc.name.c_str(), static_cast<unsigned>(f.swap_ver));
 
     Provider* effect = &f.primary;
-    bool want4 = f.mode == 5;
-    if (want4) {
+    // One FSR frame-generation choice: ask for the 4.x effect when this device/provider offers it; pick_version falls
+    // back to the newest 3.x automatically (and to the linked Linux 3.x provider when the fsr4fg .so is absent).
+    const bool want4 = true;
+    const bool selected = f.mode == 3;
 #ifndef _WIN32
-        const Path path = provider_path();
-        if (!path.empty() && !f.external_tried) {
-            f.external_tried = true;
-            std::string err;
-            if (load_provider(f.external, path, &err)) {
-                set_global_debug(f.external);
-                std::vector<Version> ext;
-                if (query_versions(f, f.external, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, ext)) {
-                    Version v4;
-                    for (const Version& v : ext)
-                        if (major_of(v.id) >= 4 && (!v4.id || low32(v.id) > low32(v4.id))) v4 = v;
-                    if (v4.id) {
-                        effect = &f.external;
-                        NXLOG_I(kTag, "FSR 4 frame generation: native provider %s offers %s", path.c_str(), v4.name.c_str());
-                    } else {
-                        NXLOG_W(kTag, "FSR 4 frame generation: %s offers no 4.x effect on this GPU (%zu version(s)); using FSR 3", path.c_str(), ext.size());
-                        unload_module(f.external.mod);
-                        f.external = Provider();
-                    }
+    const Path path = provider_path();
+    if (!path.empty() && !f.external_tried) {
+        f.external_tried = true;
+        std::string err;
+        if (load_provider(f.external, path, &err)) {
+            set_global_debug(f.external);
+            std::vector<Version> ext;
+            if (query_versions(f, f.external, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, ext)) {
+                Version v4;
+                for (const Version& v : ext)
+                    if (major_of(v.id) >= 4 && (!v4.id || low32(v.id) > low32(v4.id))) v4 = v;
+                if (v4.id) {
+                    effect = &f.external;
+                    NXLOG_I(kTag, "FSR 4 frame generation: native provider %s offers %s", path.c_str(), v4.name.c_str());
                 } else {
-                    NXLOG_W(kTag, "FSR 4 frame generation: %s could not list effect versions; using FSR 3", path.c_str());
+                    if (selected)
+                        NXLOG_W(kTag, "FSR 4 frame generation: %s offers no 4.x effect on this GPU (%zu version(s)); using FSR 3", path.c_str(), ext.size());
                     unload_module(f.external.mod);
                     f.external = Provider();
                 }
             } else {
-                NXLOG_W(kTag, "FSR 4 frame generation: %s; using FSR 3", err.c_str());
+                if (selected) NXLOG_W(kTag, "FSR 4 frame generation: %s could not list effect versions; using FSR 3", path.c_str());
+                unload_module(f.external.mod);
+                f.external = Provider();
             }
-        } else if (path.empty()) {
-            NXLOG_W(kTag, "FSR 4 frame generation: amd_fidelityfx_framegeneration_vk.so not found (upscalers/fsr3 next to the executable, "
-                          "or [dlss] frame_gen_dll); using FSR 3");
+        } else if (selected) {
+            NXLOG_W(kTag, "FSR 4 frame generation: %s; using FSR 3", err.c_str());
         }
-#else
-        (void)effect;
-#endif
+    } else if (path.empty() && selected) {
+        NXLOG_W(kTag, "FSR 4 frame generation: amd_fidelityfx_framegeneration_vk.so not found (upscalers/fsr3 next to the executable, "
+                      "or [dlss] frame_gen_dll); using FSR 3");
     }
+#else
+    (void)selected;
+#endif
     std::vector<Version> eff_versions;
     if (!query_versions(f, *effect, FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION, eff_versions) || eff_versions.empty()) {
         NXLOG_W(kTag, "FSR frame generation: the effect provider offers no frame-generation version on this GPU");
@@ -397,7 +400,10 @@ bool select_versions(Ffx& f) {
     Version chosen, best3;
     if (!pick_version(eff_versions, want4, &chosen, &best3)) return false;
     f.fsr4 = major_of(chosen.id) >= 4;
-    if (want4 && !f.fsr4) NXLOG_W(kTag, "FSR 4 frame generation is not offered on this GPU: using FSR %s", chosen.name.c_str());
+    if (want4 && !f.fsr4) {
+        if (f.mode == 3) NXLOG_W(kTag, "FSR 4 frame generation is not offered on this GPU: using FSR %s", chosen.name.c_str());
+        else NXLOG_I(kTag, "FSR 4 frame generation is not offered on this GPU: FSR %s is ready for live use", chosen.name.c_str());
+    }
     if (f.fsr4) {
         if (!best3.id && effect != &f.primary) {
             std::vector<Version> pv;
@@ -630,6 +636,7 @@ void destroy_effect_contexts(Ffx& f) {
     f.notify_ctx = nullptr;
     f.fg_display = {};
     f.fg_max = {};
+    f.gen_last = false;
 }
 
 void destroy_swapchain_all(Ffx& f, VkDevice device, const VkAllocationCallbacks* alloc) {
@@ -913,15 +920,25 @@ VKAPI_ATTR void VKAPI_CALL hook_hdr(VkDevice d, uint32_t n, const VkSwapchainKHR
 bool ffx_fg_wanted() {
     static const bool v = [] {
         const int mode = framegen_mode();
-        if (mode != 3 && mode != 5) return false;
 #ifdef _WIN32
+        // Streamline/DLSS-G owns the swapchain when it is the selected backend; do not wrap it with the FidelityFX
+        // swapchain then. With FSR selected (or off, so FSR can be enabled live from the F1 menu), the FidelityFX
+        // swapchain is installed when AMD's provider DLL is present.
+        const bool fsr_or_off = mode == 0 || mode == 3;
+        if (!fsr_or_off) return false;
         if (provider_path().empty()) {
-            NXLOG_W(kTag, "FSR frame generation: amd_fidelityfx_framegeneration_vk.dll not found (FidelityFX SDK v2.4.0 signedbin); "
-                          "put it in upscalers\\fsr3 next to the executable or name it in [dlss] frame_gen_dll");
+            if (mode == 3)
+                NXLOG_W(kTag, "FSR frame generation: amd_fidelityfx_framegeneration_vk.dll not found (FidelityFX SDK v2.4.0 signedbin); "
+                              "put it in upscalers\\fsr3 next to the executable or name it in [dlss] frame_gen_dll");
             return false;
         }
-#endif
         return true;
+#else
+        // On Linux FSR frame generation is built into the runtime (linked provider). Install the replacement swapchain
+        // even while frame_gen is off so the F1 menu can turn generation on and off live without a restart.
+        (void)mode;
+        return true;
+#endif
     }();
     return v;
 }
@@ -959,7 +976,7 @@ void ffx_fg_install(gfx::Device& dev, uint32_t extra_queues, uint32_t family, ui
 #endif
     f.primary_loaded = true;
     if (!select_versions(f)) {
-        NXLOG_W(kTag, "FSR frame generation: no usable provider (%s); frame generation off", f.mode == 5 ? "FSR 4" : "FSR 3");
+        NXLOG_W(kTag, "FSR frame generation: no usable provider; frame generation off");
         return;
     }
     f.game_q = dev.queue();
@@ -992,9 +1009,13 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
         if (!create_effect_contexts(f, fr)) return false;
     } else if (!f.fg_ctx) {
         // Keep the (expensive, especially ML) effect context uncreated until there are real inputs to generate from.
+        f.gen_last = false;
         ++f.frame_id;
         return true;
     }
+    // Generation resuming after being off (F1 switch, loading screen, menu) must reset the interpolation history, or
+    // the first generated frames blend against stale state and flash black (bbhost framegen note; FSR 4 especially).
+    const bool resumed = gen && !f.gen_last;
     ffxConfigureDescFrameGeneration c = {};
     c.header.type = FFX_API_CONFIGURE_DESC_TYPE_FRAMEGENERATION;
     c.swapChain = reinterpret_cast<void*>(f.sc);
@@ -1034,8 +1055,10 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
     if (r != FFX_API_RETURN_OK) {
         if (!f.logged_configure) NXLOG_E(kTag, "FSR %d frame generation: configure failed (%u)", f.fsr4 ? 4 : 3, r);
         f.effect_failed = true;
+        f.gen_last = false;
         return false;
     }
+    f.gen_last = gen;
     if (gen) {
         ffxDispatchDescFrameGenerationPrepareV2 p = {};
         p.header.type = FFX_API_DISPATCH_DESC_TYPE_FRAMEGENERATION_PREPARE_V2;
@@ -1046,7 +1069,7 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
         p.jitterOffset = {fr.jitter[0], fr.jitter[1]};
         p.motionVectorScale = {fr.mv_scale[0], fr.mv_scale[1]};
         p.frameTimeDelta = fr.frame_ms;
-        p.reset = fr.reset;
+        p.reset = fr.reset || resumed;
         p.cameraNear = fr.camera_near > 0.0f ? fr.camera_near : 0.1f;
         p.cameraFar = fr.camera_far > p.cameraNear ? fr.camera_far : 1000.0f;
         p.cameraFovAngleVertical = fr.camera_fov_y > 0.0f ? fr.camera_fov_y : 1.0f;
@@ -1069,6 +1092,7 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
             if (!f.logged_prepare) NXLOG_E(kTag, "FSR %d frame generation: prepare failed (%u)", f.fsr4 ? 4 : 3, dr);
             f.logged_prepare = true;
             f.effect_failed = true;
+            f.gen_last = false;
             configure_off(f);
             return false;
         }
@@ -1091,6 +1115,10 @@ uint64_t ffx_fg_present_count() {
 bool ffx_fg_swapchain_active() {
     Ffx& f = g();
     return f.sc_ctx && f.sc && !f.failed;
+}
+
+bool ffx_fg_is_fsr4() {
+    return g().fsr4;
 }
 
 void ffx_fg_swapchain_reset() {

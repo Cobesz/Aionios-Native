@@ -24,6 +24,7 @@
 #include "nxrt/cheats.h"
 #include "nxrt/config.h"
 #include "nxrt/extras.h"
+#include "extras/framegen.h"
 #include "extras/hdr_pattern.h"
 #include "extras/temporal.h"
 #include "nxrt/frame_limiter.h"
@@ -153,10 +154,10 @@ constexpr int kGameResCount = static_cast<int>(sizeof kModeDlssZh / sizeof kMode
 static_assert(kGameResCount == kRenderQualityCount, "one label per render quality");
 
 // The upscalers XC3 can use, the launcher's list. All of them get the game's own depth, motion vectors and jitter, the ones it hands to the
-// console's DLSS.
-constexpr const char* kGame3dUpKeys[] = {"taau", "dlss", "fsr3", "fsr4", "bilinear"};
-constexpr const char* kGame3dUpZh[] = {"时序 (内置)", "NVIDIA DLSS (RTX 显卡)", "AMD FSR 3.1 (所有显卡)", "AMD FSR 4 (Radeon RX 6000 及更新)", "双线性"};
-constexpr const char* kGame3dUpEn[] = {"Temporal (built in)", "NVIDIA DLSS (RTX cards)", "AMD FSR 3.1 (any card)", "AMD FSR 4 (Radeon RX 6000 and newer)", "Bilinear"};
+// console's DLSS. One FSR choice: FSR 4 on cards the provider offers it for, FSR 3.1 automatically elsewhere.
+constexpr const char* kGame3dUpKeys[] = {"taau", "dlss", "fsr", "bilinear"};
+constexpr const char* kGame3dUpZh[] = {"时序 (内置)", "NVIDIA DLSS (RTX 显卡)", "AMD FSR (优先 4，不支持时 3)", "双线性"};
+constexpr const char* kGame3dUpEn[] = {"Temporal (built in)", "NVIDIA DLSS (RTX cards)", "AMD FSR (4, else 3)", "Bilinear"};
 constexpr int kGame3dUpCount = static_cast<int>(sizeof kGame3dUpKeys / sizeof kGame3dUpKeys[0]);
 
 // DLSS models, the launcher's list. L and M are meant for the Performance modes.
@@ -179,12 +180,6 @@ constexpr extras::UpscaleMode kSpatialUpModes[] = {
     extras::UpscaleMode::Nis,
 };
 constexpr int kSpatialUpCount = static_cast<int>(sizeof kSpatialUpModes / sizeof kSpatialUpModes[0]);
-
-int game3d_up_index(const Game3dSettings& g) {
-    for (int i = 0; i < kGame3dUpCount; ++i)
-        if (g.upscaler == kGame3dUpKeys[i]) return i;
-    return 0;
-}
 
 struct SwitchButton {
     const char* name;
@@ -1277,26 +1272,37 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
 
     card_group("超分与抗锯齿", "Upscaling & Anti-Aliasing");
     {
-        int gidx = game3d_up_index(g3d);
+        const nvn::UpscaleCaps caps = nvn::upscale_caps();
+        std::vector<const char*> up_keys, up_zh, up_en;
+        for (int i = 0; i < kGame3dUpCount; ++i) {
+            if (std::strcmp(kGame3dUpKeys[i], "dlss") == 0 && !caps.dlss) continue;
+            if (std::strcmp(kGame3dUpKeys[i], "fsr") == 0 && !caps.fsr) continue;
+            up_keys.push_back(kGame3dUpKeys[i]);
+            up_zh.push_back(kGame3dUpZh[i]);
+            up_en.push_back(kGame3dUpEn[i]);
+        }
+        int gidx = 0;
+        for (size_t i = 0; i < up_keys.size(); ++i)
+            if (g3d.upscaler == up_keys[i]) gidx = static_cast<int>(i);
         if (card_choice("dlss_up", "超分器", "Upscaler",
-                        "3D 画面使用的超分 / 抗锯齿技术，点「应用并保存」后实时切换并写入 nxrt.ini。内置时序适用于所有显卡；DLSS 需要 NVIDIA RTX 显卡；"
-                        "FSR 3.1 适用于所有显卡；FSR 4 需要 Radeon RX 6000、7000 或 9000 系列显卡（或最新的部分 Ryzen 核显），其他显卡使用 FSR 3.1。",
+                        "3D 画面使用的超分 / 抗锯齿技术，点「应用并保存」后实时切换并写入 nxrt.ini。内置时序适用于所有显卡；DLSS 需要 NVIDIA RTX 显卡（其他显卡不显示此选项）；"
+                        "AMD FSR 为单一选项：显卡和驱动支持 FSR 4 时自动使用 FSR 4，否则自动使用 FSR 3.1。",
                         "How the 3D picture is brought up to the resolution. Temporal is built in and works on every card; DLSS needs an "
-                        "NVIDIA RTX card. AMD FSR 3.1 works on every card; FSR 4 needs a Radeon RX 6000, 7000 or 9000 card (or one of the "
-                        "newest Ryzen chips with built-in graphics), every other card gets FSR 3.1. Switches live when applied.",
-                        &gidx, kGame3dUpZh, kGame3dUpEn, kGame3dUpCount, false, true)) {
-            g3d.upscaler = kGame3dUpKeys[gidx];
+                        "NVIDIA RTX card (hidden on other devices). AMD FSR is one choice: it uses FSR 4 automatically when the card and "
+                        "provider offer it, otherwise FSR 3.1. Switches live when applied.",
+                        &gidx, up_zh.data(), up_en.data(), static_cast<int>(up_keys.size()), false, true)) {
+            g3d.upscaler = up_keys[static_cast<size_t>(gidx)];
             mark(p);
         }
-        const bool is_fsr = g3d.upscaler == "fsr3" || g3d.upscaler == "fsr4";
+        const bool is_fsr = g3d.upscaler == "fsr";
         if (is_fsr) {
             const nvn::DlssLiveInfo now = nvn::dlss_live_info();
             const char* hint = nullptr;
             if (!now.fsr_available)
                 hint = tr("找不到 AMD FSR 文件：可在启动器的「设置 → 超分」中从 AMD 下载。现在使用内置时序。",
                           "AMD's FSR files are missing: the launcher downloads them from AMD (Settings, under Upscaler). Until then the built-in one is used.");
-            else if (g3d.upscaler == "fsr4" && now.upscaler == "fsr4" && now.active_name.rfind("FSR 3", 0) == 0)
-                hint = tr("AMD 不在这张显卡上提供 FSR 4：现在使用 FSR 3.1。", "AMD does not offer FSR 4 on this card: FSR 3.1 is used.");
+            else if (now.upscaler == "fsr" && now.active_name.rfind("FSR 3", 0) == 0)
+                hint = tr("这张显卡未提供 FSR 4：现在自动使用 FSR 3.1。", "FSR 4 is not offered on this card: FSR 3.1 is used automatically.");
             if (hint) {
                 ImGui::PushStyleColor(ImGuiCol_Text, kGold);
                 ImGui::TextWrapped("%s", hint);
@@ -1377,18 +1383,68 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                             "media", "hwdec", "off", modes, zh, en, 2);
         }
         {   // [dlss] frame_gen in nxrt.ini, the launcher's Frame generation
-            static constexpr const char* kFg[] = {"0", "1", "dynamic", "fsr3", "fsr4"};
-            static constexpr const char* kFgZh[] = {"关闭", "开启 (RTX 40 及更新)", "需要时 (RTX 40 及更新)", "AMD FSR 3 帧生成", "AMD FSR 4 帧生成 (Radeon RX 9000)"};
-            static constexpr const char* kFgEn[] = {"Off", "On (RTX 40 and newer)", "When needed (RTX 40 and newer)", "AMD FSR 3 Frame Generation", "AMD FSR 4 Frame Generation (Radeon RX 9000)"};
-            card_ini_choice(p, "frame_gen", "帧生成", "Frame generation",
-                            "帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 Windows 与 RTX 40 系或更新的显卡；"
-                            "AMD FSR 3 在 Windows 与 Linux 上可用；AMD FSR 4 需要 Radeon RX 9000 系显卡，其他显卡使用 FSR 3。"
-                            "所需文件由启动器或首次运行时准备。可与预设的快速（mailbox）垂直同步和自动低延迟配合使用；切换帧生成不会使预设变为「自定义」。重启后生效。",
-                            "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS needs Windows "
-                            "and an RTX 40 or newer card; AMD FSR 3 works on Windows and Linux; AMD FSR 4 needs a Radeon RX 9000 card, and uses "
-                            "FSR 3 elsewhere. The launcher or first use prepares the files. Works with the preset defaults: Fast (mailbox) V-sync "
-                            "and Auto low latency. Changing it never switches the preset to Custom. Takes effect after a restart.",
-                            "dlss", "frame_gen", "0", kFg, kFgZh, kFgEn, 5);
+            struct FgOpt {
+                const char* value;
+                const char* zh;
+                const char* en;
+            };
+            static constexpr FgOpt kAll[] = {
+                {"0", "关闭", "Off"},
+                {"1", "开启 (RTX 40 及更新)", "On (RTX 40 and newer)"},
+                {"dynamic", "需要时 (RTX 40 及更新)", "When needed (RTX 40 and newer)"},
+                {"fsr", "AMD FSR 帧生成", "AMD FSR Frame Generation"},
+            };
+            std::string cur = config_get_str("dlss", "frame_gen", "0");
+            const auto first = cur.find_first_not_of(" \t\r\n");
+            cur = first == std::string::npos ? std::string("0") : cur.substr(first, cur.find_last_not_of(" \t\r\n") - first + 1);
+            for (char& c : cur) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (cur.empty() || cur == "off") cur = "0";
+            else if (cur == "dlss" || cur == "dlssg" || cur == "on") cur = "1";
+            else if (cur == "dynamic") cur = "dynamic";
+            else if (cur == "3" || cur == "5" || cur == "fsr3" || cur == "fsr4" || cur == "fsr") cur = "fsr";
+            std::vector<FgOpt> opts;
+            for (const FgOpt& o : kAll) {
+                const std::string v = o.value;
+                if ((v == "1" || v == "dynamic") && !caps.dlss_framegen) continue;
+                if (v == "fsr" && !caps.fsr_framegen) continue;
+                opts.push_back(o);
+            }
+            int fidx = 0;
+            for (size_t i = 0; i < opts.size(); ++i)
+                if (cur == opts[i].value) fidx = static_cast<int>(i);
+            const int fn = static_cast<int>(opts.size());
+            const char* shown = g_zh ? opts[static_cast<size_t>(fidx)].zh : opts[static_cast<size_t>(fidx)].en;
+            const bool live = extras::framegen_live_available();
+            const int st = draw_card_raw("frame_gen", tr("帧生成", "Frame generation"), shown,
+                                         tr("帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 Windows 与 RTX 40 系或更新的显卡（其他设备不显示此选项）；"
+                                            "AMD FSR 帧生成在 Windows 与 Linux 上可用，自动在支持的显卡上使用 FSR 4、否则使用 FSR 3。"
+                                            "所需文件由启动器或首次运行时准备。可与预设的快速（mailbox）垂直同步和自动低延迟配合使用；切换帧生成不会使预设变为「自定义」。"
+                                            "在已加载的后端之间切换实时生效，否则保存后下次启动生效。",
+                                            "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS "
+                                            "needs Windows and an RTX 40 or newer card (hidden on other devices); AMD FSR frame generation works "
+                                            "on Windows and Linux, using FSR 4 automatically where supported and FSR 3 elsewhere. The launcher "
+                                            "or first use prepares the files. Works with the preset defaults: Fast (mailbox) V-sync and Auto low "
+                                            "latency. Changing it never switches the preset to Custom. Switching between loaded backends applies "
+                                            "live; otherwise it is saved for the next start."),
+                                         fn > 1, !live, live, false, false);
+            if (st != 0 && fn > 1) {
+                const int next = st == -1 ? (fidx + fn - 1) % fn : (fidx + 1) % fn;
+                if (next != fidx) {
+                    const char* value = opts[static_cast<size_t>(next)].value;
+                    std::string err;
+                    if (!config_write("dlss", "frame_gen", value, &err)) {
+                        set_notice(p, std::string(tr("无法写入 ", "Could not save ")) + "frame_gen: " + err, true);
+                    } else {
+                        graphics_preset_note_config_value("main", "dlss", "frame_gen", value);
+                        const bool applied = extras::framegen_apply_live(value);
+                        const char* label = g_zh ? opts[static_cast<size_t>(next)].zh : opts[static_cast<size_t>(next)].en;
+                        set_notice(p, std::string(tr("帧生成", "Frame generation")) + ": " + label +
+                                          (applied ? tr("（已实时生效）", " (applied live)")
+                                                   : tr("（已保存，下次启动生效）", " (saved, applies at the next start)")),
+                                   false);
+                    }
+                }
+            }
         }
         // FSR's own sharpening ([dlss] sharpness, the launcher's FSR sharpness); the built-in upscaler and DLSS have none
         if (is_fsr && card_slider_f("dlss_sharp", "FSR 锐化", "FSR sharpness",

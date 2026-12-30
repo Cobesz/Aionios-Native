@@ -9,9 +9,10 @@
 
 namespace nxrt::extras {
 
-// [dlss] frame_gen (read once): 0 off; 1 (or dlss) DLSS-G, Streamline then also loads DLSS-G, Reflex and PCL; 2 DLSS-G loaded but kept
-// off (A/B test aid); 3 (or fsr3) FSR 3 frame generation; 4 (or dynamic) DLSS-G that runs only below the target frame rate;
-// 5 (or fsr4) FSR 4 frame generation (falls back to FSR 3 when the GPU/provider does not offer it)
+// [dlss] frame_gen: 0 off; 1 (or dlss) DLSS-G, Streamline then also loads DLSS-G, Reflex and PCL; 2 DLSS-G loaded but kept
+// off (A/B test aid); 3 (or fsr, legacy fsr3/fsr4) FSR frame generation, using FSR 4 when the GPU/provider offers it and
+// FSR 3 elsewhere; 4 (or dynamic) DLSS-G that runs only below the target frame rate. Read at start, and updated live
+// when the F1 menu changes frame_gen (or the developer hot file names it).
 int framegen_mode();
 bool framegen_requested();   // mode != 0
 bool framegen_dlss();        // mode 1, 2 or 4: Streamline is needed
@@ -19,12 +20,17 @@ bool framegen_running();     // the chosen backend works (DLSS-G supported, or t
 // true when the renderer's present call goes through the FidelityFX replacement swapchain: the queue lock is then taken by
 // the FFX submit callbacks, so vk_renderer.cpp must not hold it around vkQueuePresentKHR (deadlock with its present thread).
 bool framegen_swapchain_owned();
+// Live switch from the F1 menu (or hot file): parse a [dlss] frame_gen word and apply it without a restart when the
+// backend is already installed for live use. False when switching backends or when the backend was not loaded at start
+// (the word was saved and applies at the next start).
+bool framegen_apply_live(const char* word);
+bool framegen_live_available();   // at least one frame generation backend is installed for live toggling
 
 struct FramegenTelemetry {
     bool requested = false;   // [dlss] frame_gen != 0
     bool available = false;   // active FG backend is initialized and usable
     bool active = false;      // actively interpolating frames right now
-    int mode = 0;             // 0 off, 1 DLSS-G, 2 DLSS-G standby, 3 FSR 3 FG
+    int mode = 0;             // 0 off, 1 DLSS-G, 2 DLSS-G standby, 3 FSR FG (4 = DLSS-G dynamic)
     double game_fps = 0.0;    // measured game presents/s (~0.5 s window)
     double shown_fps = 0.0;   // measured swapchain presents/s (~0.5 s window)
 };

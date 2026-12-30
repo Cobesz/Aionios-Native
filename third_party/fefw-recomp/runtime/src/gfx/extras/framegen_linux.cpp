@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Frame generation on Linux: AMD FSR 3 / FSR 4 through the FidelityFX API (framegen_ffx.cpp). NVIDIA Streamline/DLSS-G has
-// no native Linux runtime, so those choices stay visible and report unavailable. The public surface is framegen.h; the
-// Windows build keeps its Streamline + FSR implementation in src/gfx/extras/framegen.cpp.
+// no native Linux runtime, so its choices are hidden by the launcher and F1 menu there. The public surface is framegen.h;
+// the Windows build keeps its Streamline + FSR implementation in src/gfx/extras/framegen.cpp.
 #include "extras/framegen.h"
 #include "extras/framegen_ffx.h"
+#include "extras/framegen_words.h"
 #include "extras/temporal.h"
 
 #include <algorithm>
@@ -24,21 +25,18 @@ namespace {
 
 constexpr const char* kTag = "framegen";
 
-int fg_setting() {
-    static const int v = [] {
-        std::string m = config_get_str("dlss", "frame_gen", "0");
-        for (char& c : m) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (m == "1" || m == "dlss" || m == "dlssg" || m == "on") return 1;
-        if (m == "2") return 2;
-        if (m == "3" || m == "fsr3" || m == "fsr") return 3;
-        if (m == "4" || m == "dynamic") return 4;
-        if (m == "5" || m == "fsr4") return 5;
-        if (m != "0" && m != "off" && !m.empty()) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
-        return 0;
+std::atomic<int>& fg_mode() {
+    static std::atomic<int> v = [] {
+        const std::string m = config_get_str("dlss", "frame_gen", "0");
+        bool known = true;
+        const int mode = framegen_parse_word(m, &known);
+        if (!known) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
+        return mode;
     }();
     return v;
 }
-bool fsr_fg() { return fg_setting() == 3 || fg_setting() == 5; }
+int fg_setting() { return fg_mode().load(std::memory_order_relaxed); }
+bool fsr_fg() { return fg_setting() == 3; }
 
 struct Pair {
     gfx::Image depth, motion;
@@ -173,18 +171,19 @@ void present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, const in
     FfxFgFrame f = s.ffx;
     f.frame_ms = s.last_present_ns ? static_cast<float>(std::clamp(static_cast<double>(now - s.last_present_ns) * 1e-6, 1.0, 100.0)) : 16.7f;
     s.last_present_ns = now;
-    const bool want = s.inputs && !again;
+    const bool live = fsr_fg();
+    const bool want = live && s.inputs && !again;
     s.streak = want ? s.streak + 1 : 0;
     f.enable = want && s.streak >= 2;
-    f.inputs = s.inputs;
-    f.hudless = s.ffx_hudless;
+    f.inputs = live && s.inputs;
+    f.hudless = live ? s.ffx_hudless : VK_NULL_HANDLE;
     f.bb = backbuffer;
     std::copy(rect, rect + 4, f.rect);
     if (!ffx_fg_frame(cb, f)) {
         publish(false, false);
         return;
     }
-    if (f.enable != s.on) NXLOG_I(kTag, "FSR %d frame generation %s at frame %llu", fg_setting() == 5 ? 4 : 3, f.enable ? "on" : "off",
+    if (f.enable != s.on) NXLOG_I(kTag, "FSR %d frame generation %s at frame %llu", ffx_fg_is_fsr4() ? 4 : 3, f.enable ? "on" : "off",
                                   static_cast<unsigned long long>(s.index));
     s.on = f.enable;
     publish(true, s.on);
@@ -194,9 +193,25 @@ void present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, const in
 
 int framegen_mode() { return fg_setting(); }
 bool framegen_requested() { return fg_setting() != 0; }
-bool framegen_dlss() { return !fsr_fg() && fg_setting() != 0; }
-bool framegen_running() { return fsr_fg() && ffx_fg_wanted() && (ffx_fg_present_count() > 0 || st().on); }
-bool framegen_swapchain_owned() { return fsr_fg() && ffx_fg_swapchain_active(); }
+bool framegen_dlss() { return false; }   // Streamline/DLSS-G has no Linux runtime
+bool framegen_running() { return fsr_fg() && ffx_fg_swapchain_active(); }
+bool framegen_swapchain_owned() { return ffx_fg_swapchain_active(); }
+bool framegen_live_available() { return ffx_fg_swapchain_active(); }
+bool framegen_apply_live(const char* word) {
+    bool known = true;
+    const int next = framegen_parse_word(word ? word : "", &known);
+    if (!known) return false;
+    const int cur = fg_setting();
+    if (next == cur) return true;
+    const bool ok = next == 0 || (next == 3 && ffx_fg_swapchain_active() && (cur == 0 || cur == 3));
+    if (!ok) {
+        NXLOG_I(kTag, "frame generation -> %s saved; it applies at the next start (not available live)", word ? word : "");
+        return false;
+    }
+    fg_mode().store(next, std::memory_order_relaxed);
+    NXLOG_I(kTag, "frame generation -> %s (live)", word ? word : "");
+    return true;
+}
 
 FramegenTelemetry framegen_telemetry() {
     const TelemetryAtomic& a = tel();
@@ -213,9 +228,9 @@ FramegenTelemetry framegen_telemetry() {
 void* sl_frame_token() { return nullptr; }
 
 void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs& in) {
-    if (!fsr_fg()) return;
+    if (!fsr_fg() || !ffx_fg_swapchain_active()) return;
     State& s = st();
-    if (!ffx_fg_wanted() || !in.depth || !in.motion || !in.size.width || !in.size.height) return;
+    if (!in.depth || !in.motion || !in.size.width || !in.size.height) return;
     s.dev = static_cast<gfx::Device*>(gfx_device);
     if (s.inputs) return;
     if (Pair* p = copy_inputs(s, cb, in)) {
@@ -250,54 +265,66 @@ void framegen_hudless(VkCommandBuffer, VkImage image, VkImageView, VkFormat, VkE
 }
 
 void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2D src, const int32_t crop[4], bool keep_aspect, bool again) {
-    if (!fsr_fg() || !ffx_fg_wanted()) return;
+    if (!ffx_fg_swapchain_active()) return;
     int32_t rect[4];
     picture_rect(backbuffer, src, crop, keep_aspect, rect);
     present_begin(st(), cb, backbuffer, rect, again);
 }
 
 void framegen_present_end() {
-    if (!fsr_fg()) return;
     State& s = st();
-    if (!ffx_fg_wanted()) return;
-    const uint64_t now = FrameLimiter::now_ns();
-    const uint64_t c = ffx_fg_present_count();
-    publish(c > 0 || s.on, s.on);
-    if (!s.t0 || c < s.count0) {
-        s.t0 = now;
-        s.count0 = c;
-        s.n_game = s.n_on = 0;
-    } else {
-        ++s.n_game;
-        s.n_on += s.on ? 1 : 0;
-        if (now - s.t0 >= 2000000000ull) {
-            const double sec = static_cast<double>(now - s.t0) * 1e-9;
-            NXLOG_I(kTag, "FSR %d: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames", fg_setting() == 5 ? 4 : 3,
-                    s.n_game / sec, static_cast<double>(c - s.count0) / sec, s.n_on, s.n_game);
+    const bool ffx_active = ffx_fg_swapchain_active();
+    if (ffx_active && fsr_fg()) {
+        const uint64_t now = FrameLimiter::now_ns();
+        const uint64_t c = ffx_fg_present_count();
+        publish(c > 0 || s.on, s.on);
+        if (!s.t0 || c < s.count0) {
             s.t0 = now;
             s.count0 = c;
             s.n_game = s.n_on = 0;
+        } else {
+            ++s.n_game;
+            s.n_on += s.on ? 1 : 0;
+            if (now - s.t0 >= 2000000000ull) {
+                const double sec = static_cast<double>(now - s.t0) * 1e-9;
+                NXLOG_I(kTag, "FSR %d: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames", ffx_fg_is_fsr4() ? 4 : 3,
+                        s.n_game / sec, static_cast<double>(c - s.count0) / sec, s.n_on, s.n_game);
+                s.t0 = now;
+                s.count0 = c;
+                s.n_game = s.n_on = 0;
+            }
         }
-    }
-    if (!s.hud_t0 || c < s.hud_count0) {
-        s.hud_t0 = now;
-        s.hud_count0 = c;
-        s.hud_n_game = 0;
-    } else {
-        ++s.hud_n_game;
-        if (now - s.hud_t0 >= 500000000ull) {
-            const double sec = static_cast<double>(now - s.hud_t0) * 1e-9;
-            TelemetryAtomic& t = tel();
-            t.game_fps.store(s.hud_n_game / sec, std::memory_order_relaxed);
-            t.shown_fps.store(static_cast<double>(c - s.hud_count0) / sec, std::memory_order_relaxed);
+        if (!s.hud_t0 || c < s.hud_count0) {
             s.hud_t0 = now;
             s.hud_count0 = c;
             s.hud_n_game = 0;
+        } else {
+            ++s.hud_n_game;
+            if (now - s.hud_t0 >= 500000000ull) {
+                const double sec = static_cast<double>(now - s.hud_t0) * 1e-9;
+                TelemetryAtomic& t = tel();
+                t.game_fps.store(s.hud_n_game / sec, std::memory_order_relaxed);
+                t.shown_fps.store(static_cast<double>(c - s.hud_count0) / sec, std::memory_order_relaxed);
+                s.hud_t0 = now;
+                s.hud_count0 = c;
+                s.hud_n_game = 0;
+            }
         }
+    } else if (ffx_active) {
+        publish(true, false);
+        s.t0 = s.hud_t0 = s.count0 = s.hud_count0 = 0;
+        s.n_game = s.n_on = s.hud_n_game = 0;
+    }
+    if (!ffx_active && !fsr_fg()) {
+        s.inputs = false;
+        s.ffx = FfxFgFrame();
+        s.ffx_hudless = VK_NULL_HANDLE;
+        temporal_clear_camera();
+        return;
     }
     for (size_t i = 0; i < s.retired.size();) {
         if (s.index - s.retired[i].first > 8) {
-            s.dev->destroy_image(s.retired[i].second);
+            if (s.dev) s.dev->destroy_image(s.retired[i].second);
             s.retired.erase(s.retired.begin() + static_cast<ptrdiff_t>(i));
         } else {
             ++i;

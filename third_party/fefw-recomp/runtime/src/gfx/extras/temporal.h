@@ -95,7 +95,8 @@ bool temporal_dlss_started();   // Streamline was initialised before the Vulkan 
 // [dlss] preset: the DLSS model ("default", "J", "K", "L", "M") for every mode; the live call applies on the next evaluation.
 void set_dlss_preset_live(const char* preset);
 std::string dlss_preset_current();
-// What a [dlss] upscaler word asks the FidelityFX DLL for: "4" (the newest 4.x) for fsr4, else [upscale] fsr_version ("3.1"; a developer switch).
+// What a [dlss] upscaler word asks the FidelityFX DLL for: "4" (the newest 4.x, falling back to 3.1/3 when the device
+// cannot run it) for fsr/fsr3/fsr4, else [upscale] fsr_version ("3.1"; a developer switch, and an explicit override for FSR).
 std::string ffx_version_for(const std::string& upscaler);
 // Live FSR version override (e.g. "3.1", "4", "2.3"): tears down and rebuilds the FidelityFX context on the next evaluation.
 void set_ffx_version_live(const char* version);

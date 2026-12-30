@@ -419,13 +419,13 @@ NXTEST(preset_frame_generation_and_upscaler_never_switch_to_custom) {
     const nxrt::GraphicsPreset* ultra = graphics_preset_find("ultra");
     REQUIRE(ultra != nullptr);
     CHECK(play::preset_apply(*ultra, "custom", &s));
-    CHECK(config_write("dlss", "frame_gen", "fsr4"));
-    CHECK(config_write("dlss", "upscaler", "fsr4"));
+    CHECK(config_write("dlss", "frame_gen", "fsr"));
+    CHECK(config_write("dlss", "upscaler", "fsr"));
     CHECK(!play::preset_load_reconcile(&s, controls_path.string()));
     CHECK(graphics_preset_current() == "ultra");
     CHECK(graphics_preset_applied() == "ultra");
-    CHECK(config_get_str("dlss", "frame_gen", "") == "fsr4");
-    CHECK(config_get_str("dlss", "upscaler", "") == "fsr4");
+    CHECK(config_get_str("dlss", "frame_gen", "") == "fsr");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
     for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read()) {
         CHECK(e.section != "dlss");
     }

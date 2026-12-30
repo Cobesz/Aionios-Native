@@ -315,15 +315,102 @@ fn spawn_job(app: &AppHandle, st: &AppState, job: &str, sub: &str, extra: Vec<St
     Ok(())
 }
 
+/// What GPU/OS the launcher can offer options for before the game starts (the runtime makes the same Windows +
+/// NVIDIA rule for DLSS/DLSS Frame Generation in the F1 menu). FSR and FSR Frame Generation are available wherever
+/// the Vulkan renderer runs and pick FSR 4 or FSR 3 automatically.
+#[cfg(windows)]
+fn gpu_vendor() -> &'static str {
+    use winreg::enums::HKEY_LOCAL_MACHINE;
+    use winreg::RegKey;
+    let path = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
+    let Ok(key) = RegKey::predef(HKEY_LOCAL_MACHINE).open_subkey(path) else { return "unknown" };
+    let mut nv = false;
+    let mut amd = false;
+    let mut intel = false;
+    let mut other = false;
+    for name in key.enum_keys().map_while(Result::ok) {
+        if !name.chars().all(|c| c.is_ascii_digit()) {
+            continue;
+        }
+        let Ok(sub) = key.open_subkey(&name) else { continue };
+        let desc: String = sub.get_value("DriverDesc").unwrap_or_default();
+        let prov: String = sub.get_value("ProviderName").unwrap_or_default();
+        let hay = format!("{desc} {prov}").to_ascii_lowercase();
+        if hay.contains("nvidia") {
+            nv = true;
+        } else if hay.contains("advanced micro devices") || hay.contains("amd") {
+            amd = true;
+        } else if hay.contains("intel") {
+            intel = true;
+        } else if !hay.trim().is_empty() {
+            other = true;
+        }
+    }
+    if nv {
+        "nvidia"
+    } else if amd {
+        "amd"
+    } else if intel {
+        "intel"
+    } else if other {
+        "other"
+    } else {
+        "unknown"
+    }
+}
+
+#[cfg(not(windows))]
+fn gpu_vendor() -> &'static str {
+    let mut nv = false;
+    let mut amd = false;
+    let mut intel = false;
+    let mut other = false;
+    if let Ok(dir) = std::fs::read_dir("/sys/class/drm") {
+        for entry in dir.flatten() {
+            let path = entry.path().join("device").join("vendor");
+            let Ok(text) = std::fs::read_to_string(path) else { continue };
+            match text.trim().to_ascii_lowercase().as_str() {
+                "0x10de" => nv = true,
+                "0x1002" => amd = true,
+                "0x8086" => intel = true,
+                "0x1a2b" => {}   // virtual display adapters are not a GPU choice
+                _ => other = true,
+            }
+        }
+    }
+    if nv {
+        "nvidia"
+    } else if amd {
+        "amd"
+    } else if intel {
+        "intel"
+    } else if other {
+        "other"
+    } else {
+        "unknown"
+    }
+}
+
 #[tauri::command]
 fn status(st: State<AppState>) -> serde_json::Value {
     let p = &st.paths;
+    let vendor = gpu_vendor();
+    let windows = cfg!(windows);
+    let dlss = windows && vendor == "nvidia";
     let mut v = serde_json::json!({
         "app": p.app, "data": p.data, "release_ok": p.python().is_file() && p.engine().is_file(),
         "version": env!("CARGO_PKG_VERSION"), "busy": st.job.lock().unwrap().is_some(),
         "notice": std::mem::take(&mut *st.notice.lock().unwrap()),
         "updated": std::mem::take(&mut *st.updated.lock().unwrap()),
         "recomplauncher": update::kept_by_recomplauncher(p),
+        "device": {
+            "os": if windows { "windows" } else if cfg!(target_os = "macos") { "macos" } else { "linux" },
+            "gpu": vendor,
+            "dlss": dlss,
+            "dlss_framegen": dlss,
+            "fsr": true,
+            "fsr_framegen": true,
+        },
     });
     if p.python().is_file() {
         let mut c = p.engine_cmd("status", &[]);

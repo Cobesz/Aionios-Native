@@ -1144,7 +1144,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         features_.full_screen_exclusive = true;
     }
 #endif
-    // [dlss] frame_gen = fsr3/fsr4: the FidelityFX swapchain presents and acquires on queues of its own (framegen_ffx.h).
+    // [dlss] frame_gen = fsr: the FidelityFX swapchain presents and acquires on queues of its own (framegen_ffx.h).
     // Prefer spare queues in the graphics family; when it has only one queue (RADV, some AMD Windows drivers), use a
     // second queue family with three queues and present support (typically the compute/transfer family).
     uint32_t fg_queues = 0, fg_family = queue_family_, fg_first = 0;

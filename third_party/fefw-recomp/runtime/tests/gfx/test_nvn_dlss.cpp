@@ -731,9 +731,10 @@ NXTEST(history_reset_is_honoured) {
     CHECK(dev[1] < 0.5 * dev[0]);
 }
 
-// The words of [dlss] upscaler as the menu hands them over: fsr3 and fsr4 are one upscaler (AMD's DLL) with two versions of it asked for.
+// The words of [dlss] upscaler as the menu hands them over: one FSR choice (AMD's DLL) that asks for FSR 4 when the
+// provider offers it and falls back to FSR 3.1 elsewhere; the old fsr3/fsr4 words are the same choice.
 NXTEST_ALONE(upscaler_words) {
-    const struct { const char *said, *kept; } words[] = {{"taau", "taau"}, {"FSR4", "fsr4"}, {"fsr", "fsr3"}, {"fsr3", "fsr3"}, {"dlss", "dlss"}, {"spatial", "bilinear"}, {"fsr5", "taau"}};
+    const struct { const char *said, *kept; } words[] = {{"taau", "taau"}, {"FSR4", "fsr"}, {"fsr", "fsr"}, {"fsr3", "fsr"}, {"dlss", "dlss"}, {"spatial", "bilinear"}, {"fsr5", "taau"}};
     for (const auto& w : words) {
         nxrt::nvn::set_dlss_live(w.said, 0.25f);
         CHECK_EQ(nxrt::nvn::dlss_live_info().upscaler, std::string(w.kept));
@@ -742,7 +743,8 @@ NXTEST_ALONE(upscaler_words) {
     CHECK_EQ(nxrt::nvn::dlss_live_info().upscaler, std::string("taau"));
     CHECK(nxrt::nvn::dlss_live_info().sharpness == 1.0f);
     CHECK_EQ(nxrt::extras::ffx_version_for("FSR4"), std::string("4"));
-    CHECK_EQ(nxrt::extras::ffx_version_for("fsr3"), std::string("3.1"));
+    CHECK_EQ(nxrt::extras::ffx_version_for("fsr"), std::string("4"));
+    CHECK_EQ(nxrt::extras::ffx_version_for("fsr3"), std::string("4"));
 #ifndef _WIN32
     CHECK(nxrt::extras::temporal_ffx_available());   // FSR 3.1 is built into the Linux runtime
 #endif

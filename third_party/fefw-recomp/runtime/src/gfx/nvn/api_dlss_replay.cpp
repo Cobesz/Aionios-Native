@@ -3,10 +3,10 @@
 // host upscaler of [dlss] upscaler, then copies the result into the output texture (a blit: any colour format, any resolution scale).
 //   taau      the built-in temporal upscaler (extras/taau.h), default: jitter, motion vectors, depth, the bias mask and the reset are used
 //   bilinear  the input at its unjittered position, no history (a reference, and what Eden showed before its tensor fix)
-//   fsr3      AMD FSR 3.1 through the FidelityFX DLLs (extras/temporal_ffx.cpp), else taau
-//   fsr4      AMD FSR 4 through the same DLLs on the Radeon cards AMD supports, FSR 3.1 on every other card, else taau
+//   fsr       AMD FSR through FidelityFX (extras/temporal_ffx.cpp): FSR 4 when the provider offers it for the card,
+//             FSR 3.1 otherwise; legacy fsr3/fsr4 words mean the same choice. Else taau.
 //   dlss      NVIDIA DLSS through Streamline (extras/temporal_dlss.cpp; Streamline is started before the Vulkan instance), else taau
-//   auto      dlss when Streamline started, else fsr3 when its DLLs are there, else taau
+//   auto      dlss when Streamline started, else fsr when its DLLs are there, else taau
 // A network keeps one history (two rgba16f images at the output size, used in turn), as NGX keeps one per feature. The evaluation index does
 // not select it: Fortune's Weave alternates 0 and 1 every frame (main 0x648DE0), the console's per-frame slots of evaluation parameters.
 #include <algorithm>
@@ -82,8 +82,9 @@ UpscalerWord parse_upscaler_str(std::string u) {
     for (char& c : u) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     if (u == "taau") return {Upscaler::Taau, "taau"};
     if (u == "bilinear" || u == "spatial") return {Upscaler::Bilinear, "bilinear"};
-    if (u == "fsr3" || u == "fsr") return {Upscaler::Fsr3, "fsr3"};
-    if (u == "fsr4") return {Upscaler::Fsr3, "fsr4"};
+    // One FSR choice: FSR 4 when the provider offers it for this card, FSR 3.1 otherwise. The old fsr3/fsr4 words
+    // are accepted as the same choice so existing nxrt.ini files keep working.
+    if (u == "fsr" || u == "fsr3" || u == "fsr4") return {Upscaler::Fsr3, "fsr"};
     if (u == "dlss") return {Upscaler::Dlss, "dlss"};
     if (u == "auto") return {Upscaler::Auto, "auto"};
     return {Upscaler::Taau, "taau", false};
@@ -161,6 +162,8 @@ const Settings& settings() {
                         s.mv_sign = std::atoi(v.c_str());
                     } else if (k == "sharpness") {
                         s.sharpness = static_cast<float>(std::clamp(std::atof(v.c_str()), 0.0, 1.0));
+                    } else if (k == "frame_gen") {
+                        extras::framegen_apply_live(v.c_str());
                     }
                 }
             }
@@ -1061,6 +1064,22 @@ DlssLiveInfo dlss_live_info_impl() {
     return info;
 }
 
+UpscaleCaps upscale_caps_impl() {
+    UpscaleCaps c;
+    c.fsr = true;
+    c.fsr_framegen = true;
+#ifdef _WIN32
+    const gfx::Device* dev = gpu::device_if_up();
+    if (dev && dev->properties().vendorID == 0x10DE) {   // NVIDIA PCI vendor id
+        c.dlss = true;
+        c.dlss_framegen = true;
+    }
+#else
+    // Streamline / DLSS and DLSS Frame Generation have no native Linux runtime.
+#endif
+    return c;
+}
+
 }  // namespace nxrt::nvn::be
 
 namespace nxrt::nvn {
@@ -1071,6 +1090,10 @@ void set_dlss_live(const char* upscaler, float sharpness) {
 
 DlssLiveInfo dlss_live_info() {
     return be::dlss_live_info_impl();
+}
+
+UpscaleCaps upscale_caps() {
+    return be::upscale_caps_impl();
 }
 
 }  // namespace nxrt::nvn

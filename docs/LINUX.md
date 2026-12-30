@@ -30,12 +30,17 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   and the FSR 4 providers are built on the player's PC from AMD's SHA-256-checked FidelityFX SDK v2.4.0 DLLs with the
   pinned MIT `fsr4up-vk` and `fsr4fg-vk` sources (`third_party/fsr4up-vk`, `third_party/fsr4fg-vk`, using the Zig
   compiler `prepare` already fetched) into `<data>/bin/upscalers/fsr3/amd_fidelityfx_upscaler_vk.so` and
-  `amd_fidelityfx_framegeneration_vk.so`. `fsr3` needs no download on Linux; selecting `fsr4` in the launcher or
-  `play` prepares the upscaler and/or frame-generation library independently on demand, and the runtime falls back
-  to the linked FSR 3.1 upscaler and FSR 3 frame generation when FSR 4 is missing or the card cannot run it. On the
-  Bazzite RX 9070 XT / RADV machine both FSR 4 paths ran together at 60 game / 120 shown fps with the camera parsed
-  from the G-buffer, removing both `.so` files fell back to FSR 3.1/FSR 3, and a scripted resize/swapchain
-  recreation stayed at 120 shown fps with no Vulkan error.
+  `amd_fidelityfx_framegeneration_vk.so`. The launcher and F1 offer one AMD FSR choice (`fsr`, for upscaling and
+  frame generation; legacy `fsr3`/`fsr4` are accepted as the same value): the runtime asks for FSR 4 and uses it
+  whenever the connected provider offers it for the card, falling back automatically to the linked FSR 3.1
+  upscaler / FSR 3 frame generation otherwise. Selecting FSR in the launcher or `play` prepares the FSR 4
+  upscaler/frame-generation library together on demand. FSR 4 upscaling runs without auto exposure by default (its
+  auto-exposure path can emit intermittent black frames); FSR 4 contexts and the first generated frame after
+  generation resumes force a history reset. On the Bazzite RX 9070 XT / RADV machine both FSR 4 paths ran together
+  at 60 game / 120 shown fps with the camera parsed from the G-buffer, removing both `.so` files fell back to
+  FSR 3.1/FSR 3, and a scripted resize/swapchain recreation stayed at 120 shown fps with no Vulkan error. FSR frame
+  generation can be switched Off on and on/off live in the F1 menu (or the developer hot file) without a restart;
+  the FidelityFX swapchain is installed at start-up while frame generation is off.
 - `tools/setup/xc3_setup.py` is platform-aware: Linux binary names (`libxc3_rt.so`, `xc3_boot`, `zig`,
   `bin/python3`), the pinned Zig `x86_64-linux` archive, Linux compile/link flags, bundled harness and
   `spirv-val`, and a writable default data folder for the read-only AppImage.
@@ -179,21 +184,25 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - Steam Machine and Steam Deck (Gamescope/HDR, Deck controls, suspend/resume) have not been run yet; the AppImage
   is built against the pinned old-glibc toolchain so those hosts can run it, but they still need validation.
   The graphics preset values (and the fresh-install device detection) are likewise untested on those machines.
-- AMD FSR 3 and FSR 4 frame generation ([dlss] frame_gen = fsr3 / fsr4) were verified on the Bazzite desktop
-  (RADV, Radeon RX 9070 XT) under `gamescope --backend headless` at 1280x720/144 Hz with the scripted route: FSR 3
-  reports 60.0 game fps and 120.0 shown fps (120 of 120 frames generated), FSR 4 builds its native provider on first
-  use from AMD's DLL, parses the XC3 G-buffer camera and likewise reports 120.0 shown fps; dumped real/generated
-  frame triples show interpolated content while the camera moves. The 60 Hz headless cap shows 60 fps because the
-  FFX swapchain presents into the 60 Hz display; vsync off/144 Hz is needed to see the generated frames. DLSS frame
-  generation is still unavailable on Linux.
+- AMD FSR frame generation (`[dlss] frame_gen = fsr`, auto FSR 4/FSR 3) was verified on the Bazzite desktop
+  (RADV, Radeon RX 9070 XT) under `gamescope --backend headless` at 1280x720/144 Hz with the scripted route: FSR 4
+  builds its native provider on first use from AMD's DLL, parses the XC3 G-buffer camera, and reports 60.0 game fps
+  and 120.0 shown fps (120 of 120 frames generated). Toggling the hot file from `frame_gen = 0` to `fsr` and back
+  while in the field applied live without a restart (120 shown fps on, 60 off, then 120 again with no errors); dumped
+  real/generated frame triples show interpolated content while the camera moves. The 60 Hz headless cap shows 60 fps
+  because the FFX swapchain presents into the 60 Hz display; vsync off/144 Hz is needed to see the generated frames.
+  DLSS frame generation is still unavailable on Linux and its choice is hidden there.
+- FSR 4 upscaling with auto exposure disabled was checked headless at 2560x1440 native for ~3500 frames: the log
+  shows `FSR 4.1.2 (fsr4up-vk) ... auto exposure 0`, no isolated full-frame black frames (only the game's own
+  loading fades), and no Vulkan/device errors. A same-frame A/B on the field scene showed mean brightness 45.0 with
+  auto exposure vs 45.2 without (essentially identical).
 - The launcher and early windowed boot were exercised interactively (to the first screen); full windowed play,
   the F1 overlay/HUD editor, F8 bug report and mods are wired through the same code paths as Windows and
   unit-tested, but were not exercised interactively in the automated runs.
 - DLSS/DLAA, NVIDIA Streamline, NVIDIA DLSS frame generation, RenHDrum HD Rumble and Media Foundation movie
-  HLE are unavailable on Linux (the controls remain visible and fall back/report unavailable as described in the
-  table below). FSR 3.1/FSR 4 temporal upscaling, FSR 3 and FSR 4 frame generation (FSR 4 on Radeon RX 9000;
-  other cards fall back to FSR 3), FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland
-  path stay.
+  HLE are unavailable on Linux and their choices are hidden in the launcher and F1 menu on non-Windows devices.
+  AMD FSR (one choice: FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and frame
+  generation, FSR1/NIS/TAAU, Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
   AppImage; they are present on Bazzite/SteamOS desktop sessions). The CLI `AppRun` path needs only the game's
   Vulkan driver and desktop session.
@@ -306,8 +315,8 @@ unavailable on that platform, the same way it already does on unsupported hardwa
 | Mods (romfs overlay, `.ips`/`.pchtxt`, cheats, model conversion) | Python tools, built-in patches at setup | Same tools; check case-sensitive path lookups in overlays and archive indexes |
 | Shader cache and `prepare-shaders` | Harness `win-x64`, `spirv-val.exe`, append-only cache | Harness `linux-x64`, Linux `spirv-val`; same cache format and append-only rule |
 | Vulkan replay, resolution, window modes, frame limit, FSR1/NIS/TAAU, cutscene playback | volk/VMA/SDL3 | Same code; SDL3 Wayland/X11 surface; verify on RADV (Steam Deck/Machine, Bazzite) |
-| DLSS / DLAA / NVIDIA Streamline | NVIDIA SDK DLLs downloaded on request | Investigate native Linux path (NVIDIA NGX/Streamline); if none exists, keep the setting and report unavailable on Linux. Linux targets here (Steam Deck, Steam Machine) are AMD anyway |
-| Frame generation | AMD FFX API / DLSS FG | FSR 3 built into the runtime from the MIT FidelityFX SDK v2.4.0 sources (same library/API as FSR 3.1 upscaling); FSR 4 through fsr4fg-vk, built on first use from AMD's downloaded DLL and Zig (Radeon RX 9000; FSR 3 elsewhere); NVIDIA DLSS FG stays unavailable-with-explanation |
+| DLSS / DLAA / NVIDIA Streamline | NVIDIA SDK DLLs downloaded on request | No native Linux runtime: hide the option on Linux (and on non-NVIDIA GPUs) instead of showing an unavailable choice. Linux targets here (Steam Deck, Steam Machine) are AMD anyway |
+| Frame generation | AMD FFX API / DLSS FG | One AMD FSR choice: FSR 3 built into the runtime from the MIT FidelityFX SDK v2.4.0 sources (same library/API as FSR 3.1 upscaling) and FSR 4 through fsr4fg-vk, built on first use from AMD's downloaded DLL and Zig (Radeon RX 9000), falling back to FSR 3 automatically elsewhere. FSR frame generation toggles live in F1; NVIDIA DLSS FG is hidden on Linux |
 | HDR | Win32 display metadata + Vulkan HDR swapchain | Vulkan HDR swapchain along the SDL3 Wayland/`Gamescope` path (KDE Plasma HDR on Bazzite, Gamescope on Steam Deck OLED); SDR fallback on X11 |
 | Audio (game, film, voice) | XAudio2 / WASAPI, audren HLE, libvorbis/dav1d/libvpx | SDL3 audio or PipeWire/PulseAudio output backend; keep HLE core and CPU decoders |
 | Hardware video decode | FFmpeg D3D11VA (optional download) | FFmpeg VA-API / Vulkan Video; CPU decoders remain the fallback |
@@ -431,7 +440,7 @@ usr/share/applications/aionios.desktop, usr/share/icons/...
 | C++ ABI between Zig-compiled lift and clang-built runtime | Crashes, subtle corruption | Keep the boundary C-compatible; pick one standard library; test early |
 | `fiber_hle` / thread/TLS semantics differ from Win32 | Timing bugs, hangs | Dedicated tests; port the existing watchdog and starvation guards |
 | Fault-driven lazy commit via `SIGSEGV` | Guest memory faults mishandled | Reuse the memory tests; validate address layout on Linux |
-| DLSS/Streamline and NVIDIA frame generation have no native Linux runtime | NVIDIA frame generation unavailable on Linux | FSR 3/4 frame generation implemented (FSR 4 needs Radeon RX 9000 and a player-built provider); keep DLSS FG options visible with clear unavailability |
+| DLSS/Streamline and NVIDIA frame generation have no native Linux runtime | NVIDIA frame generation unavailable on Linux | Hide DLSS/DLSS-G choices on Linux and non-NVIDIA devices; AMD FSR frame generation implemented (FSR 4 automatically on Radeon RX 9000 with a player-built provider, FSR 3 elsewhere) |
 | HDR on X11 / Wayland / Gamescope differs | HDR broken on some sessions | SDR fallback; test Plasma Wayland and Gamescope separately |
 | WebKitGTK bundling in AppImage | Launcher fails on minimal hosts | Prove in Phase 0/3; bundle or document the single host dependency |
 | Steam Deck performance and 16 GB RAM | Frame rate below target | Measure after parity; LTO and later Linux PGO |

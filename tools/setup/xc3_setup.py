@@ -2085,10 +2085,12 @@ def ensure_dlss(L, r):
 
 
 # ---- AMD FSR ----------------------------------------------------------------------------------------------------
-# [dlss] upscaler = fsr3/fsr4 and [dlss] frame_gen = fsr3/fsr4 use AMD's FidelityFX SDK (MIT). Windows downloads only the
-# signed Vulkan DLLs the selected features need from the pinned SDK tag; Linux has no Vulkan DLLs, so FSR 3.1 upscaling
-# and FSR 3 frame generation are built into the runtime from the SDK v2.4.0 sources, FSR 4.1.2 upscaling is built on the
-# player's PC with fsr4up-vk and FSR 4.0.2 frame generation with fsr4fg-vk from AMD's pinned v2.4.0 DLLs. Files live in
+# One FSR choice ([dlss] upscaler = fsr, [dlss] frame_gen = fsr; legacy fsr3/fsr4 are accepted as the same choice) uses
+# AMD's FidelityFX SDK (MIT). The runtime requests FSR 4 when the device/provider offers it and falls back to FSR 3.1/3
+# automatically, so Linux prepares the FSR 4 providers by default. Windows downloads the signed Vulkan DLLs the selected
+# features need from the pinned SDK tag; Linux has no Vulkan DLLs, so FSR 3.1 upscaling and FSR 3 frame generation are
+# built into the runtime from the SDK v2.4.0 sources, FSR 4.1.2 upscaling is built on the player's PC with fsr4up-vk and
+# FSR 4.0.2 frame generation with fsr4fg-vk from AMD's pinned v2.4.0 DLLs. Files live in
 # <data>/bin/upscalers/fsr3, where the runtime looks.
 FSR_TAG = "v2.4.0"
 FSR_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/%s/Kits/FidelityFX/" % FSR_TAG
@@ -2223,7 +2225,9 @@ def _fsr_framegen_available(L):
 def _fsr_upscale_selected_ready(L):
     if not wants_fsr(L):
         return True
-    if not IS_WIN and ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr3", "fsr"):
+    # Unified fsr (and legacy fsr4) wants the FSR 4 provider beside the built-in FSR 3.1 fallback; the legacy
+    # explicit fsr3 choice needs only the FSR 3.1 that is linked into the Linux runtime.
+    if not IS_WIN and ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr3",):
         return True    # FSR 3.1 upscaling is linked into the Linux runtime
     return _fsr_upscale_available(L)
 
@@ -2532,15 +2536,16 @@ def wants_fsr(L):
 
 
 def wants_fsr4(L):
-    return ini_get(L.ini, "dlss", "upscaler").lower() == "fsr4"
+    # fsr is the single FSR choice: prepare the FSR 4 provider it prefers (runtime falls back to FSR 3.1 on other cards).
+    return ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr", "fsr4")
 
 
 def wants_fsr_framegen(L):
-    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr3", "fsr4", "3", "5")
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr", "fsr3", "fsr4", "3", "5")
 
 
 def wants_fsr4_framegen(L):
-    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr4", "5")
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr", "fsr4", "5")
 
 
 def wants_framegen(L):

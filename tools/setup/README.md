@@ -86,13 +86,15 @@ With `[dlss] frame_gen = 1` (the launcher's Frame generation) two more files com
 
 ## AMD FSR
 
-`[dlss] upscaler = fsr3` or `fsr4` hands the same calls to AMD FSR through the FidelityFX API
-(`runtime/src/gfx/extras/temporal_ffx.cpp`). On Windows `fsr` reads the signed Vulkan DLLs (the loader, upscaler
-and frame-generation DLLs) and AMD's licence out of the tag v2.4.0 of the FidelityFX SDK repository, checks each
-against `FSR_FILES`, and puts only the missing ones needed by the selected features in `<data>/bin/upscalers/fsr3`,
-where the runtime looks. `play` does the same first when a selected feature is missing; `[upscale] fsr_dll` and
-`[dlss] frame_gen_dll` each override their own feature and skip that feature's preparation. If preparation fails the
-runtime uses its built-in temporal upscaler or falls back to FSR 3.
+`[dlss] upscaler = fsr` and `[dlss] frame_gen = fsr` hand the calls to AMD FSR through the FidelityFX API
+(`runtime/src/gfx/extras/temporal_ffx.cpp`). One FSR choice asks for FSR 4 and falls back automatically to FSR 3.1 /
+FSR 3 when the card or provider cannot run it; legacy `fsr3`/`fsr4` values read as `fsr`. On Windows the `fsr`
+command reads the signed Vulkan DLLs (the loader, upscaler and frame-generation DLLs) and AMD's licence out of the
+tag v2.4.0 of the FidelityFX SDK repository, checks each against `FSR_FILES`, and puts only the missing ones needed
+by the selected features in `<data>/bin/upscalers/fsr3`, where the runtime looks. `play` does the same first when a
+selected feature is missing; `[upscale] fsr_dll` and `[dlss] frame_gen_dll` each override their own feature and skip
+that feature's preparation. If preparation fails the runtime uses its built-in temporal upscaler or falls back to
+FSR 3.
 
 On Linux, AMD ships no native Vulkan library, so FSR 3.1 upscaling and FSR 3 frame generation are built into
 `libxc3_rt.so` from the FidelityFX SDK v2.4.0 sources (`runtime/third_party/amd_ffx_framegen_sdk`, MIT). FSR 4.1.2
@@ -103,9 +105,9 @@ the Zig compiler `prepare` already fetched. The results, `amd_fidelityfx_upscale
 `amd_fidelityfx_framegeneration_vk.so`, go into `<data>/bin/upscalers/fsr3/` beside AMD's licence and `SOURCE.txt`;
 `fsr` verifies the stamped source/AMD-DLL version and skips rebuilding when current. Upscaling and frame generation
 are prepared independently, so both FSR 4 options can be enabled together and one feature's custom library path does
-not suppress the other's preparation. Selecting `fsr3` on Linux needs no download; `fsr4` selects the built library
-when the card can run it, falling back to FSR 3.1/FSR 3 otherwise. The launcher and `play` run this preparation when a
-selected FSR 4 feature's library is missing.
+not suppress the other's preparation. Selecting the unified `fsr` on Linux prepares the matching FSR 4 provider
+and uses it when the card can run it, falling back to the linked FSR 3.1/FSR 3 otherwise (legacy `fsr3` still needs
+no download). The launcher and `play` run this preparation when a selected FSR feature's library is missing.
 
 ## Other files
 

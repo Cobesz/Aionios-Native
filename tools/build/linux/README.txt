@@ -45,10 +45,12 @@ What is in the image
 Notes
 -----
 - The lifted game code is built on your PC into <data>/bin/xc3_boot against libxc3_rt.so; no game code is in the image.
-- DLSS/Streamline and NVIDIA DLSS frame generation have no native Linux runtime; those settings report unavailable.
-  FSR 3.1 upscaling and FSR 3 frame generation are built into the runtime; FSR 4.1.2 upscaling and FSR 4.0.2 frame
-  generation are built on this PC from AMD's SHA-256-checked FidelityFX SDK DLLs when first chosen (FSR 4 frame
-  generation needs a Radeon RX 9000 card; other cards fall back to FSR 3), using the bundled Zig. HDR, audio
-  (through SDL3/PipeWire), input, mods and the F1 overlay are supported on Linux.
+- DLSS/Streamline and NVIDIA DLSS frame generation have no native Linux runtime; those choices are hidden on Linux.
+  One AMD FSR choice is offered for upscaling and frame generation. FSR 3.1 upscaling and FSR 3 frame generation are
+  built into the runtime; FSR 4.1.2 upscaling and FSR 4.0.2 frame generation are built on this PC from AMD's
+  SHA-256-checked FidelityFX SDK DLLs when FSR is first chosen (FSR 4 frame generation needs a Radeon RX 9000 card;
+  other cards fall back to FSR 3), using the bundled Zig, and are selected automatically when supported. FSR frame
+  generation can be toggled live in the F1 menu. HDR, audio (through SDL3/PipeWire), input, mods and the F1 overlay
+  are supported on Linux.
 - Logs are in <data>/logs; saves in <data>/save; the shader cache in <data>/cache/shaders/spirv (append-only).
 - The game is single-instance. Wait about 25 seconds after it exits before starting it again.
