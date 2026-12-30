@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // xc3_cheats: cheats for fights, falls, pick-ups and Affinity Points ([xc3] damage_taken, no_fall_damage, arts_ready, talent_arts_ready,
-// chain_gauge_full, arts_fill, talent_arts_fill, chain_gauge_fill, pickup_reach, item_amount, affinity_points). The rates on battle rewards and meals are in xc3_rewards.cpp.
+// chain_gauge_full, arts_fill, talent_arts_fill, chain_gauge_fill, pickup_reach, item_amount, affinity_points, support_radius). The rates on battle rewards and meals are in xc3_rewards.cpp.
 //
 // All of it only with `[xc3] cheats = true` (the player agreed in the F1 menu's Cheats tab). The settings are read four times a
 // second. Nothing here is kept in a save except what the player got while a cheat was on. One that a mod's cheat does already
@@ -27,6 +27,7 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "xc3_cheat_overlap.h"
+#include "xc3_support_radius.h"
 
 namespace {
 constexpr const char* kTag = "xc3";
@@ -58,6 +59,7 @@ constexpr uint8_t kLastArt = 5, kTalentArt = 15;
 
 uint64_t g_main = 0;
 std::atomic<float> g_damage{1.0f}, g_reach{1.0f}, g_items{1.0f}, g_affinity{1.0f};
+std::atomic<float> g_support_radius{1.0f};
 std::atomic<float> g_arts_fill{1.0f}, g_talent_fill{1.0f}, g_chain_fill{1.0f};
 std::atomic<bool> g_arts{false}, g_talent{false}, g_chain{false}, g_no_fall{false};
 std::atomic<int> g_heroes{kOwnRule};
@@ -71,6 +73,19 @@ template <class T> T rd(uint64_t a) {
     return v;
 }
 template <class T> void wr(uint64_t a, T v) { std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(a)), &v, sizeof v); }
+
+// The Art loader stores the source table in bits 13..14 (0 party, 1 enemy),
+// ArtsType in 19..23, Target in 60..63 and RangeType in the next word at bit 32.
+// Scale the unpacked radius at use, never the shared Art record or its cast distance.
+template <unsigned Reg>
+int support_radius(Ctx* c, uint64_t, void*) {
+    const float rate = g_support_radius.load(std::memory_order_relaxed);
+    if (rate <= 1.0f) return 0;
+    const uint64_t art = c->x[Reg];
+    if (xc3::circular_support_art(rd<uint64_t>(art), rd<uint8_t>(art + 12)))
+        c->v[0].f[0] *= rate;
+    return 0;
+}
 
 uint64_t gcall(Ctx* c, uint32_t fn, uint64_t a0, float s0, uint64_t a1 = 0, uint64_t a2 = 0) {
     Ctx saved;
@@ -186,6 +201,9 @@ void xc3_cheats_tick(Ctx* c) {
         g_reach = rate("pickup_reach", 1.0f, 100.0f);
         g_items = rate("item_amount", 1.0f, 10.0f);
         g_affinity = rate("affinity_points", 1.0f, 10.0f);
+        const float radius = rate("support_radius", 1.0f, 5.0f);
+        if (g_support_radius.exchange(radius) != radius)
+            NXLOG_I(kTag, "cheats: support Art radius x%.2f", radius);
         g_arts_fill = rate("arts_fill", 1.0f, 10.0f);
         g_talent_fill = rate("talent_arts_fill", 1.0f, 10.0f);
         g_chain_fill = rate("chain_gauge_fill", 1.0f, 10.0f);
@@ -225,6 +243,11 @@ void xc3_cheats_install(uint64_t main_base) {
                        [key](const std::string& title) { return xc3::cheat_overlap::same_title(key, title); }});
     }
     nxrt::cheats::set_own_cheats(std::move(own));
+    nxrt::hook_add_mid(main_base + 0x1f3030, support_radius<26>);
+    nxrt::hook_add_mid(main_base + 0x1f0110, support_radius<21>);
+    nxrt::hook_add_mid(main_base + 0x1f2a80, support_radius<8>);
+    nxrt::hook_add_mid(main_base + 0x250818, support_radius<25>);
+    nxrt::hook_add_mid(main_base + 0x25084c, support_radius<25>);
     // Override only the Bonus EXP menu's local unlock check. The game still owns the
     // minimum level, confirmation, EXP transfer and the actual story unlock.
     nxrt::hook_add_mid(main_base + 0xa196f4, [](Ctx* c, uint64_t, void*) -> int {

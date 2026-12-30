@@ -422,6 +422,7 @@
 `xc3`	`arts_ready`	`false`	`NXRT_XC3_ARTS_READY`	`xc3/src/xc3_cheats.cpp`	With `cheats`: `true` keeps the Arts and Master Arts of everyone on the player's side recharged during a battle. Read four times a second.
 `xc3`	`talent_arts_ready`	`false`	`NXRT_XC3_TALENT_ARTS_READY`	`xc3/src/xc3_cheats.cpp`	With `cheats`: `true` keeps the Talent Art gauges of the player's side full during a battle. Read four times a second.
 `xc3`	`chain_gauge_full`	`false`	`NXRT_XC3_CHAIN_GAUGE_FULL`	`xc3/src/xc3_cheats.cpp`	With `cheats`: `true` keeps the Chain Attack gauge full during a battle, once the story has unlocked Chain Attacks. Read four times a second.
+`xc3`	`support_radius`	`1`	`NXRT_XC3_SUPPORT_RADIUS`	`xc3/src/xc3_cheats.cpp`	With `cheats`: radius multiplier for circular party healing and buff Arts, including newly placed fields. `1` through `5`. Read four times a second.
 `xc3`	`arts_fill`	`1`	`NXRT_XC3_ARTS_FILL`	`xc3/src/xc3_cheats.cpp`	With `cheats`: multiplier on how fast the Arts and Master Arts of the player's side recharge, `1` to `10`. `1`: the game's own. Read four times a second.
 `xc3`	`talent_arts_fill`	`1`	`NXRT_XC3_TALENT_ARTS_FILL`	`xc3/src/xc3_cheats.cpp`	With `cheats`: multiplier on how fast the Talent Art gauges of the player's side fill, `1` to `10`. Read four times a second.
 `xc3`	`chain_gauge_fill`	`1`	`NXRT_XC3_CHAIN_GAUGE_FILL`	`xc3/src/xc3_cheats.cpp`	With `cheats`: multiplier on what is added to the Chain Attack gauge in a battle, `1` to `10`. What a Chain Attack itself adds stays the game's. Read four times a second.

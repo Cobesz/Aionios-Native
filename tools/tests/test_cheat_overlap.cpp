@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../xc3/src/xc3_cheat_overlap.h"
+#include "../../xc3/src/xc3_support_radius.h"
 #ifdef NDEBUG
 #undef NDEBUG
 #endif
@@ -25,6 +26,20 @@ std::string at(uint64_t where, uint64_t size = 4) {
 }  // namespace
 
 int main() {
+    constexpr uint64_t ally = 1ull << 60;
+    constexpr uint64_t field = ally | (9ull << 19);
+    for (uint64_t kind = 0; kind < 32; ++kind)
+        assert(xc3::circular_support_art(ally | (kind << 19), 6) ==
+               (kind == 3 || kind == 4 || kind == 7 || kind == 9));
+    assert(xc3::circular_support_art(field | 42, 0x86));
+    assert(!xc3::circular_support_art(field | (1ull << 13), 6));  // enemy table
+    assert(!xc3::circular_support_art(field ^ ally, 6));          // target 0
+    assert(!xc3::circular_support_art(field | (2ull << 60), 6));  // target 3
+    assert(!xc3::circular_support_art(field, 0));                 // no circle
+    assert(keys("Skill & Buff Effect Radius Multiplier") == "support_radius");
+    assert(keys("Healing field range x3") == "support_radius");
+    assert(at(0x1f302c) == "support_radius");
+    assert(at(0x250848) == "support_radius");
     assert(keys("EXP = 2x") == "reward_exp");
     assert(keys("Class EXP = 3x") == "reward_class_exp");
     assert(keys("EXP and Class EXP x10") == "reward_exp reward_class_exp");

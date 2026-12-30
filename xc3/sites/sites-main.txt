@@ -143,6 +143,13 @@ entryhook 71001b96a0   # last opportunity to restore the Hero before field contr
 midhook 7100256cd0     # inactive Interlink pair x22, requested pilot w0, before the game's eligibility checks
 entryhook 710073d920   # UI sound, identified by the caller in the Tactics palette
 
+# Party support radius, immediately after the packed Art radius becomes a float.
+midhook 71001f3030     # target selection, Art in x26
+midhook 71001f0110     # area indicator, Art in x21
+midhook 71001f2a80     # support effect, Art in x8
+midhook 7100250818     # placed field, Art in x25
+midhook 710025084c     # circular field, Art in x25
+
 # Optional rest spot and Heroes' Vault cheats (xc3_cheats.cpp)
 midhook 7100a196f4     # result of the level-down unlock check in the Bonus EXP menu
 midhook 71002768ac     # both endpoints of the Vault fighter's HP curve have been copied

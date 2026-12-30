@@ -349,6 +349,7 @@ only, not in the launcher, so that a player always meets the question in the gam
 | No fall damage | `nxrt.ini` | `[xc3] no_fall_damage` | `false` |
 | Pick any hero | `nxrt.ini` | `[xc3] any_hero` | `off` (the game's own rule); `met`, `all` |
 | No Arts cooldown | `nxrt.ini` | `[xc3] arts_ready` | `false` |
+| Support Art radius | `nxrt.ini` | `[xc3] support_radius` | `1` to `5` (default 1x). With Cheats enabled, widens circular party heals, buffs and new fields. |
 | Arts fill rate | `nxrt.ini` | `[xc3] arts_fill` | `1` (the game's own); 1x to 10x |
 | Talent Arts always ready | `nxrt.ini` | `[xc3] talent_arts_ready` | `false` |
 | Talent Arts fill rate | `nxrt.ini` | `[xc3] talent_arts_fill` | `1`; 1x to 10x |

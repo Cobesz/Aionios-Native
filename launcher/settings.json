@@ -787,6 +787,17 @@
       ]
     },
     {
+      "id": "support_radius", "label": "Support Art radius", "group": "Game", "in": "main", "key": "xc3/support_radius", "default": "1",
+      "help": "Requires Cheats enabled in F1. Widens circular party healing and buff Arts, including newly placed fields. Leaves attacks, enemies and single targets unchanged.",
+      "choices": [
+        { "value": "1", "label": "1x" },
+        { "value": "2", "label": "2x" },
+        { "value": "3", "label": "3x" },
+        { "value": "4", "label": "4x" },
+        { "value": "5", "label": "5x" }
+      ]
+    },
+    {
       "id": "early_level_down", "label": "Lower levels early", "group": "Game", "in": "main", "key": "xc3/early_level_down", "default": "false",
       "help": "Requires Cheats enabled in F1. Lower levels at a rest spot before clearing the story. Reopen the Level Up menu after changing this. Confirmed level and Bonus EXP changes stay in your save.",
       "choices": [

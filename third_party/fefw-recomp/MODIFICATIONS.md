@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/play/play_ui.cpp`, `runtime/docs/CONFIG.md` | 2026-12-30 | Add the optional support Art radius multiplier to the F1 cheat list and document its setting (#43). |
 | `runtime/include/nxrt/write_watch.h`, `runtime/src/mem/write_watch.cpp`, `runtime/tests/test_svc_memory.cpp` | 2026-12-30 | Batch write tracking for full pages of Linux dma-buf movie buffers. Test capture, re-arming and partial pages (#92). |
 | `runtime/include/nxrt/gfx.h`, `runtime/src/gfx/vk_device.cpp`, `runtime/src/gfx/nvn/{api_dlss.h,api_dlss_replay.cpp,nvn_gpu_pool.cpp,nvn_idle_copies.h}` | 2026-12-30 | On Windows with FSR 4 and a small discrete Radeon at its memory limit, try nonlocal memory for up to 320 MiB of large pool copies needed again soon after pressure trimming (#52). |
 | `runtime/src/gfx/nvn/nvn_replay.cpp`, `runtime/src/gfx/nvn/nvn_support_scales.h`, `runtime/tests/gfx/test_support_scales.cpp` | 2026-12-30 | Compare the full scale layout when reusing support buffers. Test colliding layouts that caused a grid across battle effects at scaled resolutions (#91). |

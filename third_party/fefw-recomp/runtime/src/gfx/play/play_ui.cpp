@@ -2402,6 +2402,11 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
     own_cheat(p, "arts_ready", "战技无需冷却", "No Arts cooldown", "战技与大师战技始终可用。对全体队员有效，敌人不变。立即生效。",
               "Arts and Master Arts are always ready, for the whole party. Enemies keep their own waits. Applies at once.",
               "arts_ready", "false", kSwitch, kSwitchZh, kSwitchEn, 2);
+    static constexpr const char* kRadius[] = {"1", "2", "3", "4", "5"};
+    static constexpr const char* kRadiusNames[] = {"1x", "2x", "3x", "4x", "5x"};
+    own_cheat(p, "support_radius", "支援战技范围", "Support Art radius", "扩大我方圆形治疗、增益战技和新放置的领域。敌人、攻击和单体战技不变。",
+              "Widens circular party healing and buff Arts, including newly placed fields. Leaves attacks, enemies and single targets unchanged.",
+              "support_radius", "1", kRadius, kRadiusNames, kRadiusNames, 5);
     own_cheat(p, "arts_fill", "战技恢复速度", "Arts fill rate", "战技与大师战技槽的恢复速度。对全体队员有效，敌人不变。立即生效。",
               "How fast Arts and Master Arts recharge, for the whole party. Enemies keep their own speed. Applies at once.",
               "arts_fill", "1", kMeal, kMealNames, kMealNames, static_cast<int>(sizeof kMeal / sizeof kMeal[0]));

@@ -110,6 +110,9 @@ inline const std::vector<Own>& list() {
         {"item_amount", {kItem, {0x3570b0, 0x357120}}, [](const W& w) {
              return any(w, {"item", "items", "material", "materials", "drop", "drops", "collectable", "collectables", "collectible", "collectibles", "ether"}) &&
                     a_rate(w) && !a_reach(w); }},
+        {"support_radius", {{0x1f302c, 0x1f3034}, {0x1f010c, 0x1f0114}, {0x1f2a7c, 0x1f2a84}, {0x250814, 0x25081c}, {0x250848, 0x250850}}, [](const W& w) {
+             return any(w, {"art", "arts", "skill", "skills", "buff", "buffs", "healing", "support", "field"}) &&
+                    any(w, {"radius", "range", "aoe"}) && !any(w, {"item", "pickup", "pick"}); }},
         {"pickup_reach", {{0xbfda6c, 0xbfdb18}}, [](const W& w) {
              return any(w, {"item", "items", "pick", "pickup", "loot", "collect", "collectables", "collectibles"}) && a_reach(w); }},
         {"affinity_points", {{0x364e10, 0x364f58}}, [](const W& w) {
