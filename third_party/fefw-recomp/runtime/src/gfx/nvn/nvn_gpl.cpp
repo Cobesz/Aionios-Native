@@ -1127,6 +1127,7 @@ std::string prepare_options() {
     for (const char* k : {"dither_per_pixel", "blur_history", "smooth_menu_blur", "exact_depth", "fragcoord_pixel_centre", "gather_weights_real_size", "init_outputs", "fix_switch_fallthrough",
                           "robust_ubo", "early_fragment_tests", "early_fragment_tests_fs"})
         s += std::string(s.empty() ? "" : " ") + k + "=" + config_get_str("nvn", k, "");
+    if (config_get_int("nvn", "blur_history", 1) > 1) s += " blur_edge_fade=1";
     if (robust_storage()) s += " robust_storage=true";
     if (device().features().robust_device) s += " robust_device=true";
     if (!config_get_str("nvn", "exact_depth", "").empty()) s += " exact_depth_fade=true";
