@@ -171,6 +171,7 @@ add_library(xc3_rt SHARED
     "${XC3_ROOT}/xc3/src/xc3_vault_walk.cpp"
     "${XC3_ROOT}/xc3/src/xc3_quit_menu.cpp"
     "${XC3_ROOT}/xc3/src/xc3_camera.cpp"
+    "${XC3_ROOT}/xc3/src/xc3_face.cpp"
     "${XC3_ROOT}/xc3/src/xc3_nav_line.cpp"
     "${XC3_ROOT}/xc3/src/xc3_shortcuts.cpp"
     "${XC3_ROOT}/xc3/src/xc3_mark_checked.cpp"

@@ -81,6 +81,7 @@ void xc3_chain_speed_tick();
 float xc3_chain_speed_gate();                       // seconds a frame while it needs more frames than the limit gives, else 0
 bool xc3_chain_speed_stretch(float spent);          // the wait ends: true while the game is being sped up
 void xc3_camera_install(uint64_t main_base);   // xc3_camera.cpp
+void xc3_face_install(uint64_t main_base);     // xc3_face.cpp
 void xc3_nav_line_install(uint64_t main_base); // xc3_nav_line.cpp
 void xc3_hud_install(uint64_t main_base);   // xc3_hud.cpp
 void xc3_hud_tick(Ctx* c, bool quarter);
@@ -1843,6 +1844,7 @@ int main(int argc, char **argv) {
     xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: Chain Attack and Heroes' Vault Arts (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
+    xc3_face_install(main_base);   // keep both facial poses available between animation ticks
     xc3_nav_line_install(main_base); // [xc3] steady_nav_line: the line to an objective is not blended with other points (xc3_nav_line.cpp)
     xc3_release_delay_install(main_base); // [xc3] release_by_time: files given back by the clock, not by frames, above 60 fps (xc3_release_delay.cpp)
     xc3_ether_install(main_base);   // Ether Channels: never more orbs in the air than the game has room for (xc3_ether.cpp)
