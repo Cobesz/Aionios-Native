@@ -768,6 +768,14 @@
       ]
     },
     {
+      "id": "f1_menu", "label": "Settings menu (F1)", "group": "Game", "in": "main", "key": "xc3/f1_menu", "default": "panel",
+      "help": "The menu F1 opens in the game: the new side panel, or the older window in the middle of the screen. Both have the same settings.",
+      "choices": [
+        { "value": "panel", "label": "Side panel (new)" },
+        { "value": "window", "label": "Window (old)" }
+      ]
+    },
+    {
       "id": "menu_lang", "label": "Menu language", "group": "Game", "in": "controls", "key": "fps/menu_lang", "default": "en",
       "help": "The language of the in-game settings menu (F1).",
       "choices": [

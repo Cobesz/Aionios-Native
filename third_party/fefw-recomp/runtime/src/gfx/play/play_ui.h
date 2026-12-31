@@ -61,7 +61,13 @@ public:
 // a Game page when the registered game has tweaks of its own. Call between ImGui::Begin / End of the window. Everything is laid out in units
 // of the font size, so it follows the overlay's UI scale (overlay.cpp). Keeps its editing state in a function-local static (one page per process).
 void draw_settings_page(UiHost& host);
+// What F1 opens: the side panel, or with [xc3] f1_menu = window the settings page above in a window of its own.
 void draw_settings_menu(UiHost& host, gfx::Overlay& ov);
+void draw_settings_panel(UiHost& host, gfx::Overlay* ov);   // the side panel alone (tests have no overlay)
+// The menu was hidden (called with the overlay's ImGui context current): the side panel saves what was changed in the last moment.
+void settings_closed(gfx::Overlay* ov);
+// Letters go to a field of the menu: the report form or the search.
+bool settings_typing();
 
 // The About page (play_ui_about.cpp): version, build and the folders and files in use. Draws into the current window.
 void draw_about_page(const std::string& settings_path);

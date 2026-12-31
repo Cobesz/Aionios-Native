@@ -21,8 +21,10 @@ RecompLauncher shows the same options. To add an option, add a row there, rebuil
 
 The in-game settings menu (F1) shows the same options under the same names, with the same choices, and reads and
 writes the same keys: a change made in one shows in the other. The options kept in `nxrt.ini` are written by the menu
-the moment they change (`card_ini_choice` in `play_ui.cpp`); the `controls.ini` ones with **Apply & Save**. When an
-option is added or its choices change, change both `launcher/settings.json` and the card in `play_ui.cpp`.
+the moment they change (`card_ini_choice` in `play_ui.cpp`); the `controls.ini` ones by themselves in the side panel, and
+with **Apply & Save** in the older window. When an option is added or its choices change, change both
+`launcher/settings.json` and the card in `play_ui.cpp`: the side panel reads its settings from the same cards. The page a
+new one stands on is in `kEntries` (`play_ui_pages.inl`), its short help in `play_ui_text.inl`.
 
 Only in the menu, because they are tuning or need the game running: window size, key bindings, stick centre and outer
 range, texture LOD bias, ASTC quality, the two GPU memory switches, the spatial
@@ -89,6 +91,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Contrast, saturation, black level, gamma (advanced) | `controls.ini` | `[picture] contrast`, `saturation`, `black`, `gamma` | `1`, `1`, `0`, `1` |
 | Console mode, language | `nxrt.ini` | `[am] operation_mode`, `[system] language` | `docked`, `auto` |
 | Menu language | `controls.ini` | `[fps] menu_lang` | `en`; `zh` |
+| Settings menu (F1) | `nxrt.ini` | `[xc3] f1_menu` | `panel` (default): the side panel, with the graphics presets and everyday settings on its first page. It saves what you change by itself. `window`: the older window in the middle of the screen. Both have the same settings, and the choice works at once |
 | Remember battle tactics | `nxrt.ini` | `[xc3] remember_tactics` | `off` (default), `session` or `always`. Keep the tactics you choose between battles. This session forgets them when the game closes. Across sessions stores them in nxrt.ini for all saves, separately for each story. Off leaves the game's resets in place. The stored choices are `last_tactics` and `last_tactics_fr`. Enemy targets are chosen afresh. |
 | Play as heroes | `nxrt.ini` | `[xc3] hero_leader` | `false`. `true`: ZL with L or R also switches to the hero travelling with the party, in the field and in battle. A save made while a hero leads loads anywhere, but on a console or in a version before this setting L and R cannot switch away from the hero: switch back to one of the six before taking a save there. In Future Redeemed it is the seventh member of the party. Switching works immediately. Restart after enabling this in F1 to load actions for ladders, climbable vines and supply drops from your own game. Mods that replace a hero's field motions take priority. The Hero battle panel setting controls the left side in combat. |
 | Hero battle panel | `nxrt.ini` | `[xc3] hero_palette` | `tactics` (default) or `interlink`. With Play as heroes enabled, choose the left battle panel. Tactics works without holding ZL. Interlink pairs shows three levels. Press Up, Down or Left to start or take control of the top, middle or bottom pair when available. Control returns to the hero when the link or the battle ends. A manual leader change cancels the return. Hold ZL for Tactics. Future Redeemed uses Tactics. |
@@ -256,7 +259,7 @@ python tools/build/gen_graphics_presets.py --check  # preset table matches launc
 
 ## Edit HUD (F1 menu)
 
-F1, **Display**, **Edit HUD** puts a frame over each part of the game's HUD. Drag a frame to move the part, drag its corner (or
+F1, **HUD**, **Edit HUD** (in the older window under **Display**) puts a frame over each part of the game's HUD. Drag a frame to move the part, drag its corner (or
 turn the wheel) to size it from 20 to 200 percent, right-click to hide it. The **Opacity** slider (or Ctrl and the wheel) fades the
 part, from 100 percent (the game's own) to 0. Frames snap to the screen, the middle and each other; hold Shift to stop that.
 **Field**, **Battle**, **Chain Attack**, **Menu** and **System** choose which frames are shown, so the battle parts can be placed while
@@ -302,7 +305,7 @@ is on, from its top left corner. To share a layout, copy that line.
 ## Shortcuts on keys and controller buttons (F1 menu)
 
 F1, **Controls**, **Key bindings**, **Shortcuts**: one press opens a page of the menu at once, as the shortcuts under ZL do, without
-opening those first. Click **+** beside a page, press a key, a mouse button or a spare button of the controller, then **Apply & Save**.
+opening those first. Click **+** beside a page, press a key, a mouse button or a spare button of the controller (in the older window, then **Apply & Save**).
 There is one for every shortcut the game offers: Characters, Heroes, Map, Area Map, Affinity Chart, Quests, Show Quest Route, Items,
 Party Skills, Party Formation, Hero Roster, Training Drills, Tips, Control Guide, System, Save, Change Time, Options, and Future
 Redeemed's Affinity Goals, Unity, Collectopaedia, Enemypaedia and Community. None is bound at first. The game's own rules hold: a page
@@ -338,7 +341,7 @@ amiibo files come with the port, and it has no list of them.
 
 ## Cheats (F1 menu)
 
-The F1 menu's last tab, **Cheats**, asks first: *Turn on cheats?* **Turn on** opens it and is remembered
+The F1 menu's **Cheats** page asks first: *Turn on cheats?* **Turn on** opens it and is remembered
 (`[xc3] cheats = true`); **Not now** leaves everything as it is and the tab asks again on the next click. Switching
 **Cheats** off in the tab stops them all and puts the game's own values back, and the tab asks again after that. The tab is in the menu
 only, not in the launcher, so that a player always meets the question in the game first.

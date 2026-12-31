@@ -20,7 +20,7 @@ Windows ships as a portable ZIP; Linux ships as a portable AppImage (see [docs/L
 
 ### Edit the HUD in the game, like in World of Warcraft
 
-Press **F1**, then **Display**, then **Edit HUD**. Every part of the HUD gets a frame on top of the running game. Drag it
+Press **F1**, then **HUD**, then **Edit HUD**. Every part of the HUD gets a frame on top of the running game. Drag it
 where you want it.
 
 - **Move, resize, fade or hide** each part: the party's and the enemy's HP bars, the Arts, Tactics, the minimap, the
@@ -62,8 +62,8 @@ especially your saves and screenshots.
    `./Aionios-Native-...AppImage prepare --game /path/to/game.nup --fetch-zig`, then launch the AppImage.
 2. Run `Aionios.exe`, choose your `.nup` and press **Build**. The first build unpacks about 32 GB, compiles the game
    and translates roughly 29,000 shaders. If you close the launcher, **Build** resumes where it stopped.
-3. Press **Play**. Press **F1** in game to adjust the display, graphics and controls. **Restart** at the top of that menu applies
-   the choices that need a new start.
+3. Press **Play**. Press **F1** in game to adjust the display, graphics and controls: presets and everyday settings come
+   first, and changes are saved by themselves. **Restart the game** there applies the choices that need a new start.
 4. **Create desktop shortcut** in the launcher makes a shortcut that starts the game directly. Hold **Shift** while you open it to get the
    launcher instead.
 
@@ -109,7 +109,7 @@ for more details.
 
 - Choose a monitor, window mode, resolution up to 4K, field of view, HDR, V-sync and a frame limit from 30 to 240 FPS.
 - Play at **16:9, 16:10, 21:9 or 32:9**. Keep the HUD and menus centred at their original proportions or stretch them. With a centred HUD, the battle Arts palette can sit in the screen's corner. Films keep their 16:9 shape on a wide display.
-- **Edit HUD** (F1, Display): move, resize, fade or hide each part of the HUD and each panel of the game's menus, [as shown above](#edit-the-hud-in-the-game-like-in-world-of-warcraft). Sliders for the size of the battle display and its two sides are there too.
+- **Edit HUD** (F1, HUD): move, resize, fade or hide each part of the HUD and each panel of the game's menus, [as shown above](#edit-the-hud-in-the-game-like-in-world-of-warcraft). Sliders for the size of the battle display and its two sides are there too.
 - Choose the built-in temporal upscaler, NVIDIA DLSS/DLAA, or one AMD FSR choice (FSR 4 automatically when the card
   and AMD's provider offer it, FSR 3.1 on every other card). Frame generation can be NVIDIA DLSS (RTX 40-series and
   newer: full-time or only when needed) or the same single AMD FSR choice (FSR 4 ML on Radeon RX 9000, FSR 3
@@ -245,6 +245,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | FidelityFX SDK v2.4.0 sources for the built-in Linux FSR 3.1 upscaling and FSR 3 frame generation and the Windows DLLs |
 | [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrappers and shader permutation generators |
 | Sylvie Boldo and Guillaume Melquiond, [Emulation of a FMA and correctly rounded sums](https://inria.hal.science/inria-00080427) | Published method behind the exact double-precision multiply-add on processors without FMA |
+| [Alegreya Sans](https://github.com/huertatipografica/Alegreya-Sans) by Juan Pablo del Peral, Huerta Tipográfica (SIL OFL 1.1) | Text face of the F1 menu, cut down to Latin characters |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |
 
 See [project provenance](xc3/PROVENANCE.md), [runtime modifications](third_party/fefw-recomp/MODIFICATIONS.md)

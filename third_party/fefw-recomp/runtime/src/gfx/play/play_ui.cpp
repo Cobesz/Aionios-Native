@@ -8,6 +8,7 @@
 #include "play_report.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cfloat>
 #include <cmath>
@@ -15,7 +16,9 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "imgui.h"
@@ -41,7 +44,9 @@
 #include "play_game.h"
 #include "play_hints.h"
 #include "play_hud_edit.h"
+#include "play_panel.h"
 #include "play_presets.h"
+#include "prompts.h"
 
 namespace nxrt::play {
 
@@ -459,6 +464,79 @@ struct PaneState {
 
 PaneState g_pane;
 
+// ---- The side panel's rows ----------------------------------------------------------------------------------------------------------
+// The panel (play_panel.cpp) offers the same settings as the window. While it collects them, the tabs below draw nothing: each card is
+// noted as a row, and what the player did with a row in the panel comes back to its card as the step code draw_card_raw returns.
+struct CardInfo {                       // what a card's helper knows and draw_card_raw does not
+    std::vector<std::string> names;     // a choice
+    int idx = -1;
+    bool slider = false;
+    double val = 0.0, lo = 0.0, hi = 1.0, step = 1.0;
+    int min_nonzero = 0;                // a slider whose 0 means "automatic" starts here above it
+};
+struct Got {
+    panel::Row row;
+    CardInfo info;
+    int tab = 0;
+};
+struct Collect {
+    bool on = false;
+    bool defaults = false;              // settings as they come: read from a fresh Settings and the keys' default values
+    int tab = 0;
+    std::string group;
+    std::vector<Got> rows;
+    std::vector<std::pair<std::string, std::string>> notes;   // a line that belongs to a row
+    std::string act;                    // the row the player used
+    int code = 0;
+    bool fast = false;
+    double set_to = 0.0;                // kSetTo
+};
+Collect g_col;
+CardInfo g_card;                        // for the next draw_card_raw
+constexpr int kSetTo = 3;               // step codes only the panel gives: a slider's value, and kPick + n for the choice n
+constexpr int kPick = 1000;
+
+int collect_card(const char* id, const char* label, const char* value, const char* desc, bool restart, bool live, bool disabled) {
+    Got g;
+    g.info = std::exchange(g_card, CardInfo{});
+    g.tab = g_col.tab;
+    g.row.id = id;
+    g.row.label = label;
+    g.row.value = value ? value : "";
+    g.row.help = desc ? desc : "";
+    g.row.group = g_col.group;
+    g.row.restart = restart;
+    g.row.live = live;
+    g.row.disabled = disabled;
+    g.row.stops = g.info.names;
+    g.row.idx = g.info.idx;
+    g.row.slider = g.info.slider;
+    if (g.info.slider && g.info.hi > g.info.lo) g.row.pos = static_cast<float>((std::max(g.info.val, g.info.lo) - g.info.lo) / (g.info.hi - g.info.lo));
+    g.row.button = g.info.names.empty() && !g.info.slider;
+    g_col.rows.push_back(std::move(g));
+    if (disabled || g_col.act != id) return 0;
+    g_pane.held = g_col.fast;
+    return g_col.code;
+}
+
+template <class T>
+bool set_to(T& v, T n) {                // true: it was another one
+    const bool moved = v != n;
+    v = n;
+    return moved;
+}
+
+// A line under a card: true when the panel took it.
+bool noted(const char* id, const std::string& text) {
+    if (g_col.on) g_col.notes.emplace_back(id, text);
+    return g_col.on;
+}
+
+// nxrt.ini, or the key's default while the defaults are collected
+std::string ini_str(const char* section, const char* key, const char* def) { return g_col.on && g_col.defaults ? std::string(def) : config_get_str(section, key, def); }
+double ini_num(const char* section, const char* key, double def) { return g_col.on && g_col.defaults ? def : config_get_double(section, key, def); }
+bool ini_flag(const char* section, const char* key, bool def) { return g_col.on && g_col.defaults ? def : config_get_bool(section, key, def); }
+
 constexpr ImGuiKey kCardStepKeys[] = {
     ImGuiKey_LeftArrow, ImGuiKey_RightArrow,
     ImGuiKey_GamepadDpadLeft, ImGuiKey_GamepadDpadRight,
@@ -505,6 +583,7 @@ void record_desc(const char* title, const char* body, bool restart, bool live, b
 }
 
 void pane_begin(const char* id, float bottom_reserve) {
+    if (g_col.on) return;
     g_pane.bottom_reserve = bottom_reserve;
     g_pane.hover.valid = false;
     g_pane.focus.valid = false;
@@ -525,6 +604,7 @@ void pane_begin(const char* id, float bottom_reserve) {
 }
 
 void pane_end(const LiveStatus& live) {
+    if (g_col.on) return;
     if (g_pane.focus_last && g_pane.last_card_id) {
         focus_widget(g_pane.last_card_id, ImGui::GetCurrentWindow());
         ImGui::SetScrollHereY(1.0f);
@@ -648,6 +728,10 @@ void pane_end(const LiveStatus& live) {
 }
 
 void card_group(const char* zh, const char* en) {
+    if (g_col.on) {
+        g_col.group = tr(zh, en);
+        return;
+    }
     ImGui::Spacing();
     const char* title = tr(zh, en);
     ImGui::PushStyleColor(ImGuiCol_Text, kGold);
@@ -660,9 +744,10 @@ void card_group(const char* zh, const char* en) {
     ImGui::Dummy(ImVec2(0.0f, px(2.0f)));
 }
 
-// Core interactive option card. Returns: -1 step down, +1 step up, 2 clicked/A, 0 none.
+// Core interactive option card. Returns: -1 step down, +1 step up, 2 clicked/A, 0 none; for the side panel also kSetTo and kPick + n.
 int draw_card_raw(const char* id, const char* label, const char* value, const char* desc,
                   bool arrows, bool restart, bool live, bool accent_val, bool disabled, float progress = -1.0f) {
+    if (g_col.on) return collect_card(id, label, value, desc, restart, live, disabled);
     const float fs = ImGui::GetFontSize();
     const float w = ImGui::GetContentRegionAvail().x;
     const float h = (restart || live) ? fs * 2.45f : fs * 2.15f;
@@ -792,7 +877,9 @@ int draw_card_raw(const char* id, const char* label, const char* value, const ch
 bool card_toggle(const char* id, const char* lzh, const char* len, const char* dzh, const char* den,
                  bool* val, bool restart = false, bool live = false) {
     const char* vtext = *val ? tr("开启", "On") : tr("关闭", "Off");
+    if (g_col.on) g_card = {{tr("关闭", "Off"), tr("开启", "On")}, *val ? 1 : 0};
     const int s = draw_card_raw(id, tr(lzh, len), vtext, tr(dzh, den), true, restart, live, *val, false);
+    if (s >= kPick) return set_to(*val, s == kPick + 1);
     if (s != 0) {
         *val = !(*val);
         return true;
@@ -806,7 +893,12 @@ bool card_choice(const char* id, const char* lzh, const char* len, const char* d
     if (count <= 0) return false;
     *idx = std::clamp(*idx, 0, count - 1);
     const char* cur = g_zh ? zh_names[*idx] : en_names[*idx];
+    if (g_col.on) {
+        const char* const* names = g_zh ? zh_names : en_names;
+        g_card = {{names, names + count}, *idx};
+    }
     const int s = draw_card_raw(id, tr(lzh, len), cur, tr(dzh, den), true, restart, live, false, false);
+    if (s >= kPick) return set_to(*idx, std::min(s - kPick, count - 1));
     if (s == -1) {
         *idx = (*idx + count - 1) % count;
         return true;
@@ -824,8 +916,10 @@ bool card_choice_vec(const char* id, const char* lzh, const char* len, const cha
     if (count <= 0) return false;
     *idx = std::clamp(*idx, 0, count - 1);
     std::string disp = items[static_cast<std::size_t>(*idx)];
-    if (disp.size() > 26) disp = disp.substr(0, 23) + "...";
+    if (g_col.on) g_card = {items, *idx};
+    else if (disp.size() > 26) disp = disp.substr(0, 23) + "...";
     const int s = draw_card_raw(id, tr(lzh, len), disp.c_str(), tr(dzh, den), count > 1, restart, false, false, false);
+    if (s >= kPick) return set_to(*idx, std::min(s - kPick, count - 1));
     if (count > 1 && s == -1) {
         *idx = (*idx + count - 1) % count;
         return true;
@@ -844,7 +938,12 @@ bool card_slider_f(const char* id, const char* lzh, const char* len, const char*
     std::snprintf(buf, sizeof buf, fmt, *val);
     if (tag && *tag) std::snprintf(buf + std::strlen(buf), sizeof buf - std::strlen(buf), "  (%s)", tag);
     const float prog = (hi > lo) ? static_cast<float>((*val - lo) / (hi - lo)) : 0.0f;
+    if (g_col.on) g_card = {{}, -1, true, *val, lo, hi, step};
     const int s = draw_card_raw(id, tr(lzh, len), buf, tr(dzh, den), true, restart, live, false, false, prog);
+    if (s == kSetTo) {
+        const double nv = std::clamp(g_col.set_to, lo, hi);
+        return std::fabs(std::exchange(*val, nv) - nv) > 1e-7;
+    }
     if (s == -1 || s == 1 || s == 2) {
         const double mult = g_pane.held ? 5.0 : 1.0;
         const double delta = (s == -1 ? -1.0 : 1.0) * step * mult;
@@ -868,7 +967,12 @@ bool card_slider_i(const char* id, const char* lzh, const char* len, const char*
     else std::snprintf(buf, sizeof buf, fmt, *val);
     if (tag && *tag) std::snprintf(buf + std::strlen(buf), sizeof buf - std::strlen(buf), "  (%s)", tag);
     const float prog = (hi > lo) ? static_cast<float>(std::max(0, *val - lo)) / static_cast<float>(hi - lo) : 0.0f;
+    if (g_col.on) g_card = {{}, -1, true, static_cast<double>(*val), static_cast<double>(lo), static_cast<double>(hi), static_cast<double>(step), special_zero ? min_nonzero : 0};
     const int s = draw_card_raw(id, tr(lzh, len), buf, tr(dzh, den), true, restart, live, false, false, prog);
+    if (s == kSetTo) {
+        const int nv = std::clamp(static_cast<int>(std::lround(g_col.set_to)), lo, hi);
+        return set_to(*val, nv);
+    }
     if (s == -1 || s == 1 || s == 2) {
         const int mult = g_pane.held ? 5 : 1;
         int nv = *val + (s == -1 ? -1 : 1) * step * mult;
@@ -902,7 +1006,7 @@ bool card_button(const char* id, const char* lzh, const char* len, const char* d
 bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, const char* dzh, const char* den,
                      const char* section, const char* key, const char* def, const char* const* values,
                      const char* const* zh_names, const char* const* en_names, int count, bool restart = true) {
-    std::string cur = config_get_str(section, key, def);
+    std::string cur = ini_str(section, key, def);
     const auto first = cur.find_first_not_of(" \t\r\n");
     cur = first == std::string::npos ? std::string(def) : cur.substr(first, cur.find_last_not_of(" \t\r\n") - first + 1);
     auto same = [](const std::string& a, const char* b) {
@@ -917,9 +1021,14 @@ bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, 
     const int n = idx < 0 ? count + 1 : count;
     if (idx < 0) idx = count;
     const char* shown = idx < count ? (g_zh ? zh_names[idx] : en_names[idx]) : cur.c_str();
+    if (g_col.on) {
+        const char* const* names = g_zh ? zh_names : en_names;
+        g_card = {{names, names + count}, idx};
+        if (idx == count) g_card.names.push_back(cur);
+    }
     const int st = draw_card_raw(id, tr(lzh, len), shown, tr(dzh, den), true, restart, !restart, false, false);
     if (st == 0) return false;
-    const int next = st == -1 ? (idx + n - 1) % n : (idx + 1) % n;
+    const int next = st >= kPick ? st - kPick : st == -1 ? (idx + n - 1) % n : (idx + 1) % n;
     if (next == idx || next >= count) return false;
     std::string err;
     if (!config_write(section, key, values[next], &err)) {
@@ -935,7 +1044,7 @@ bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, 
 // A share kept in nxrt.ini as a number (0.85) and shown in percent, read and written like card_ini_choice; it applies in the running game.
 bool card_ini_percent(Page& p, const char* id, const char* lzh, const char* len, const char* dzh, const char* den,
                       const char* section, const char* key, double def, int lo, int hi, int step) {
-    int pct = static_cast<int>(std::lround(std::clamp(config_get_double(section, key, def), lo / 100.0, hi / 100.0) * 100.0));
+    int pct = static_cast<int>(std::lround(std::clamp(ini_num(section, key, def), lo / 100.0, hi / 100.0) * 100.0));
     if (!card_slider_i(id, lzh, len, dzh, den, &pct, lo, hi, step, "%d%%", false, true)) return false;
     char value[16];
     std::snprintf(value, sizeof value, "%g", pct / 100.0);
@@ -1213,6 +1322,22 @@ void tab_display(const LiveStatus& live, Page& p, float bottom_h) {
 // ---- Graphics presets --------------------------------------------------------------------------------------------------------------
 // [xc3] graphics_preset: picking a preset materializes its nxrt.ini and controls.ini values right away; changing any
 // preset-owned value individually switches the marker back to Custom (the card_ini_choice / apply paths do that).
+bool apply_graphics_preset(UiHost& host, Page& p, const char* id) {
+    const GraphicsPreset* preset = graphics_preset_find(id);
+    if (!preset) return false;
+    const std::string previous = graphics_preset_current();
+    preset_apply(*preset, previous, &p.edit);
+    p.edit.game3d = hydrate_game3d_from_config();
+    graphics_preset_write_marker(preset->id);
+    graphics_preset_write_applied(preset->id);
+    sanitize(p.edit);
+    host.apply(p.edit);
+    p.dirty = false;
+    set_notice(p, std::string(tr("图形预设：", "Graphics preset: ")) + preset->label +
+                      tr("（已应用并保存；部分选项下次启动生效）", " (applied and saved; some options take effect at the next start)"), false);
+    return true;
+}
+
 bool card_graphics_preset(UiHost& host, Page& p) {
     std::vector<std::string> ids{"custom"};
     std::vector<std::string> labels{tr("自定义", "Custom")};
@@ -1221,6 +1346,7 @@ bool card_graphics_preset(UiHost& host, Page& p) {
         ids.emplace_back(preset->id);
         labels.emplace_back(preset->label);
     }
+    if (g_col.on) return false;         // the panel's first page has the presets as tiles
     const std::string cur = graphics_preset_current();
     int idx = 0;
     for (size_t i = 0; i < ids.size(); ++i)
@@ -1242,19 +1368,7 @@ bool card_graphics_preset(UiHost& host, Page& p) {
         set_notice(p, tr("图形预设：自定义（当前数值保持不变）", "Graphics preset: Custom (current values kept)"), false);
         return true;
     }
-    const GraphicsPreset* preset = graphics_preset_find(ids[static_cast<size_t>(idx)].c_str());
-    if (!preset) return false;
-    const std::string previous = graphics_preset_current();
-    preset_apply(*preset, previous, &p.edit);
-    p.edit.game3d = hydrate_game3d_from_config();
-    graphics_preset_write_marker(preset->id);
-    graphics_preset_write_applied(preset->id);
-    sanitize(p.edit);
-    host.apply(p.edit);
-    p.dirty = false;
-    set_notice(p, std::string(tr("图形预设：", "Graphics preset: ")) + preset->label +
-                      tr("（已应用并保存；部分选项下次启动生效）", " (applied and saved; some options take effect at the next start)"), false);
-    return true;
+    return apply_graphics_preset(host, p, ids[static_cast<size_t>(idx)].c_str());
 }
 
 // ---- Tab 1: Graphics ----------------------------------------------------------------------------------------------------------------
@@ -1314,7 +1428,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                           "AMD's FSR files are missing: the launcher downloads them from AMD (Settings, under Upscaler). Until then the built-in one is used.");
             else if (now.upscaler == "fsr" && now.active_name.rfind("FSR 3", 0) == 0)
                 hint = tr("这张显卡未提供 FSR 4：现在自动使用 FSR 3.1。", "FSR 4 is not offered on this card: FSR 3.1 is used automatically.");
-            if (hint) {
+            if (hint && !noted("dlss_up", hint)) {
                 ImGui::PushStyleColor(ImGuiCol_Text, kGold);
                 ImGui::TextWrapped("%s", hint);
                 ImGui::PopStyleColor();
@@ -1342,7 +1456,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                 std::snprintf(line, sizeof line, "%s", tr("渲染 最高 1280x720（游戏动态分辨率）-> 1920x1080 -> 窗口",
                                                          "Renders up to 1280x720 (the game's dynamic resolution) -> 1920x1080 -> the window"));
             }
-            ImGui::TextDisabled("%s", line);
+            if (!noted("game_res", line)) ImGui::TextDisabled("%s", line);
         }
         static constexpr const char* kSceneScale[] = {"true", "false"};
         static constexpr const char* kSceneScaleZh[] = {"开启", "关闭（始终全尺寸）"};
@@ -1356,22 +1470,28 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                         "xc3", "scene_scaling", "true", kSceneScale, kSceneScaleZh, kSceneScaleEn, 2, false);
         // A hint, not a gate: native 4K plus the capture's copies is what runs out of video memory first on small cards.
         if (g3d.res_preset == 0 && render_output_height() >= 2160 && nvn::mirror_device_vram() < (10ull << 30)) {
-            ImGui::PushStyleColor(ImGuiCol_Text, kGold);
-            ImGui::TextWrapped("%s", tr("注意：这台显卡的显存不到 10 GB，4K 会与 mirror capture 的拷贝（约 2–3.5 GiB）叠加，"
-                                        "附加内容场景最容易撑不住；较低的档位更稳。",
-                                        "This card has under 10 GB of video memory: a 4K scene stacks with the mirror capture's copies "
-                                        "(~2-3.5 GiB), and the add-on scenes are where it runs out first; a lower step is safer."));
-            ImGui::PopStyleColor();
+            const char* hint = tr("注意：这台显卡的显存不到 10 GB，4K 会与 mirror capture 的拷贝（约 2–3.5 GiB）叠加，"
+                                  "附加内容场景最容易撑不住；较低的档位更稳。",
+                                  "This card has under 10 GB of video memory: a 4K scene stacks with the mirror capture's copies "
+                                  "(~2-3.5 GiB), and the add-on scenes are where it runs out first; a lower step is safer.");
+            if (!noted("game_res", hint)) {
+                ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+                ImGui::TextWrapped("%s", hint);
+                ImGui::PopStyleColor();
+            }
         }
         if (g3d.upscaler == "dlss" && caps.dlss) {
             // DLSS runs through Streamline, which has to be loaded before the Vulkan device: switching to it live works only when the
             // game started with it (or with auto and the DLLs there); otherwise the choice is saved and applies at the next start.
             if (!extras::temporal_dlss_started()) {
-                ImGui::PushStyleColor(ImGuiCol_Text, kGold);
-                ImGui::TextWrapped("%s", extras::temporal_dlss_available()
-                                             ? tr("DLSS 需要在启动时加载：已保存，重启游戏后生效。", "DLSS loads at start-up: saved, it applies after a restart.")
-                                             : tr("找不到 DLSS 文件：可在启动器的「设置 → 超分」中准备 DLSS。", "The DLSS files are missing: the launcher prepares them from NVIDIA (Settings, under Upscaler)."));
-                ImGui::PopStyleColor();
+                const char* hint = extras::temporal_dlss_available()
+                                       ? tr("DLSS 需要在启动时加载：已保存，重启游戏后生效。", "DLSS loads at start-up: saved, it applies after a restart.")
+                                       : tr("找不到 DLSS 文件：可在启动器的「设置 → 超分」中准备 DLSS。", "The DLSS files are missing: the launcher prepares them from NVIDIA (Settings, under Upscaler).");
+                if (!noted("dlss_up", hint)) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, kGold);
+                    ImGui::TextWrapped("%s", hint);
+                    ImGui::PopStyleColor();
+                }
             }
             int pidx = dlss_preset_index(g3d.dlss_preset);
             if (card_choice("dlss_preset", "DLSS 模型", "DLSS model",
@@ -1405,7 +1525,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                 {"dynamic", "需要时 (RTX 40 及更新)", "When needed (RTX 40 and newer)"},
                 {"fsr", "AMD FSR 帧生成", "AMD FSR Frame Generation"},
             };
-            std::string cur = config_get_str("dlss", "frame_gen", "0");
+            std::string cur = ini_str("dlss", "frame_gen", "0");
             const auto first = cur.find_first_not_of(" \t\r\n");
             cur = first == std::string::npos ? std::string("0") : cur.substr(first, cur.find_last_not_of(" \t\r\n") - first + 1);
             for (char& c : cur) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -1427,10 +1547,14 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             const char* shown = g_zh ? opts[static_cast<size_t>(fidx)].zh : opts[static_cast<size_t>(fidx)].en;
             const bool live = extras::framegen_live_available();
 #ifndef _WIN32
-            if ((cur == "1" || cur == "dynamic") && extras::hdr_state().output != extras::OutputKind::Sdr8)
-                ImGui::TextWrapped("%s", tr("注意：Linux 上的 DLSS 帧生成需要关闭 HDR（「显示」页）。",
-                                            "Note: on Linux, DLSS Frame Generation needs HDR off (Display page)."));
+            if (const char* hint = tr("注意：Linux 上的 DLSS 帧生成需要关闭 HDR（「显示」页）。", "Note: on Linux, DLSS Frame Generation needs HDR off (Display page).");
+                (cur == "1" || cur == "dynamic") && extras::hdr_state().output != extras::OutputKind::Sdr8 && !noted("frame_gen", hint))
+                ImGui::TextWrapped("%s", hint);
 #endif
+            if (g_col.on) {
+                g_card = {{}, fidx};
+                for (const FgOpt& o : opts) g_card.names.emplace_back(g_zh ? o.zh : o.en);
+            }
             const int st = draw_card_raw("frame_gen", tr("帧生成", "Frame generation"), shown,
                                          tr("帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 RTX 40 系或更新的显卡（其他设备不显示此选项），"
                                             "Windows 使用 Streamline，Linux 使用 sl-ngx；"
@@ -1446,7 +1570,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                                             "Custom. Switching between loaded backends applies live; otherwise it is saved for the next start."),
                                          fn > 1, !live, live, false, false);
             if (st != 0 && fn > 1) {
-                const int next = st == -1 ? (fidx + fn - 1) % fn : (fidx + 1) % fn;
+                const int next = st >= kPick ? std::min(st - kPick, fn - 1) : st == -1 ? (fidx + fn - 1) % fn : (fidx + 1) % fn;
                 if (next != fidx) {
                     const char* value = opts[static_cast<size_t>(next)].value;
                     std::string err;
@@ -1678,14 +1802,16 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                 "选择一张测试图，然后：\n- 峰值亮度：调高「HDR 峰值亮度」，直到小方块消失。\n- 亮度阶梯：把「HDR 峰值亮度」设为最后一格仍比左边更亮的那一格的亮度（从左到右 300 至 1000 尼特）。\n- 黑位：调整「黑位」，直到最暗的方块刚好勉强可见。",
                 "Pick a test pattern, then:\n- Peak brightness: raise HDR peak brightness until the small squares disappear.\n- Brightness staircase: set HDR peak brightness to the last bar that is still brighter than the one to its left (bars go 300 to 1000 nits, left to right).\n- Black level: adjust Black level until the darkest squares are only just visible.",
                 &g_hdr_pattern, kHdrPatternZh, kHdrPatternEn, 4, false, true);
-    if (chosen_pattern() != extras::HdrPattern::None) extras::set_hdr_pattern(chosen_pattern(), static_cast<float>(hdr.peak_nits));
+    if (chosen_pattern() != extras::HdrPattern::None && !g_col.on) extras::set_hdr_pattern(chosen_pattern(), static_cast<float>(hdr.peak_nits));
 
     // ---- Experimental: options of this PC version, not of the game, each with what it costs ----
     card_group("实验性功能", "Experimental");
-    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));   // a plain note, not a warning
-    ImGui::TextWrapped("%s", tr("实验性功能：并非在所有系统上效果都一样。",
-                                "Experimental features: they may not work the same way on every system."));
-    ImGui::PopStyleColor();
+    if (!g_col.on) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));   // a plain note, not a warning
+        ImGui::TextWrapped("%s", tr("实验性功能：并非在所有系统上效果都一样。",
+                                    "Experimental features: they may not work the same way on every system."));
+        ImGui::PopStyleColor();
+    }
     {   // [nvn] mirror_capture: auto / on / off, with what it does and what it costs
         static constexpr const char* kCapKeys[] = {"auto", "on", "off"};
         static constexpr const char* kCapZh[] = {"自动 (显存足够时开启)", "开启", "关闭 (节省显存)"};
@@ -1710,7 +1836,7 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
 // ---- Tab 2: Audio -------------------------------------------------------------------------------------------------------------------
 void tab_audio(const LiveStatus& live, Page& p, float bottom_h) {
     AudioSettings& a = p.edit.audio;
-    if (!p.audio_loaded) load_audio_devices(p);
+    if (!p.audio_loaded && !(g_col.on && g_col.defaults)) load_audio_devices(p);
 
     pane_begin("tab_audio", bottom_h);
 
@@ -1815,6 +1941,63 @@ void tab_audio(const LiveStatus& live, Page& p, float bottom_h) {
     pane_end(live);
 }
 
+// The actions the key bindings offer, in order. The four extra sets and the page shortcuts only where the game has a name for them.
+bool is_page_act(Act a) { return a >= kFirstPage && a <= kLastPage; }
+std::vector<Act> bindable_acts() {
+    std::vector<Act> v = {
+        Act::MoveForward, Act::MoveBack, Act::MoveLeft, Act::MoveRight,
+        Act::LookUp, Act::LookDown, Act::LookLeft, Act::LookRight,
+        Act::BtnA, Act::BtnB, Act::BtnX, Act::BtnY,
+        Act::BtnL, Act::BtnR, Act::BtnZL, Act::BtnZR,
+        Act::DpadUp, Act::DpadDown, Act::DpadLeft, Act::DpadRight,
+        Act::BtnPlus, Act::BtnMinus, Act::BtnLStick, Act::BtnRStick,
+        Act::SetA1, Act::SetA2, Act::SetA3, Act::SetA4,
+    };
+    for (int a = static_cast<int>(kFirstPage); a <= static_cast<int>(kLastPage); ++a) v.push_back(static_cast<Act>(a));
+    const auto named = [](Act a) {
+        const GameVocabulary* g = game_vocabulary();
+        if (!g || !g->labels) return false;
+        for (unsigned i = 0; i < g->label_count; ++i)
+            if (g->labels[i].act == a && g->labels[i].label) return true;
+        return false;
+    };
+    v.erase(std::remove_if(v.begin(), v.end(), [&](Act a) {
+        return (a == Act::SetA1 || a == Act::SetA2 || a == Act::SetA3 || a == Act::SetA4 || is_page_act(a)) && !named(a);
+    }), v.end());
+    return v;
+}
+
+// The rows of p.edit.bindings an action is on, of the layers that apply while the game runs.
+std::vector<int> bindings_of(const Page& p, Act a) {
+    std::vector<int> rows;
+    for (int i = 0; i < static_cast<int>(p.edit.bindings.size()); ++i) {
+        const Binding& b = p.edit.bindings[static_cast<std::size_t>(i)];
+        if (b.act == a && b.in.kind != InKind::None && (b.ctx == Ctx::All || b.ctx == Ctx::Menu)) rows.push_back(i);
+    }
+    return rows;
+}
+void rebind_key(UiHost& host, Page& p, int row) {
+    p.rebind = row;
+    host.begin_capture();
+}
+void add_key(UiHost& host, Page& p, Act a) {
+    p.edit.bindings.push_back(Binding{InputId{}, Ctx::All, a, Trig::Press, 0});
+    mark(p);
+    rebind_key(host, p, static_cast<int>(p.edit.bindings.size()) - 1);
+}
+void remove_key(Page& p, int row) {
+    p.edit.bindings.erase(p.edit.bindings.begin() + row);
+    mark(p);
+    set_notice(p, tr("已删除该按键绑定", "Binding removed"), false);
+}
+const char* shortcuts_note() {
+    return tr("按一下即可执行按住 ZL 时的快捷菜单中的操作，无需先打开该菜单。点 + 后按键盘按键、鼠标按键或手柄的额外按键（背键、M 键、触摸板、摇杆按下、View / -）。"
+              "标准按键绑定后不再执行原来的功能。",
+              "One press does what the shortcuts under ZL do, without opening them first. Click +, then press a key, a mouse button or a spare "
+              "button of the controller: a paddle, an M button, the touchpad, a stick click or View / -. A stick click or View / - then no longer "
+              "does what it did before.");
+}
+
 // ---- Tab 3: Controls ----------------------------------------------------------------------------------------------------------------
 void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h) {
     (void)host;
@@ -1899,6 +2082,29 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
         // creeps (right). The measured rest position is subtracted from the raw axis before the dead zone.
         const nxrt::play::LivePadConfig lp = nxrt::play::live_pad_config();
         auto stick_calibration = [&](const char* id, const char* zh, const char* en, float rawX, float rawY, int* cx, int* cy) {
+            if (g_col.on) {             // the panel shows the sticks themselves above these
+                const bool left = cx == &p.edit.pad.ls_center_x;
+                const std::string sid = id;
+                if (card_button((sid + "_set").c_str(), left ? "左摇杆：以此为中位" : "右摇杆：以此为中位", left ? "Left stick: set the centre" : "Right stick: set the centre",
+                                "松开摇杆，让它静止，然后按下。", "Let go of the stick, let it rest, then press this.")) {
+                    *cx = static_cast<int>(std::lround(static_cast<double>(rawX) * 32767.0));
+                    *cy = static_cast<int>(std::lround(static_cast<double>(rawY) * 32767.0));
+                    mark(p);
+                }
+                for (int k = 0; k < 2; ++k) {
+                    int* c = k ? cy : cx;
+                    double v = static_cast<double>(*c);
+                    const char* lzh = left ? (k ? "左摇杆中位 Y" : "左摇杆中位 X") : (k ? "右摇杆中位 Y" : "右摇杆中位 X");
+                    const char* len = left ? (k ? "Left stick centre, Y" : "Left stick centre, X") : (k ? "Right stick centre, Y" : "Right stick centre, X");
+                    if (card_slider_f((sid + (k ? "_y" : "_x")).c_str(), lzh, len, "静止时摇杆报出的值（原始单位）。手柄用久了会偏向一侧，把静止位置设成中位即可抵消。",
+                                      "What the stick reports at rest, in raw units. A worn stick leans to one side: that direction then walks slowly, or the camera creeps.",
+                                      &v, -8000.0, 8000.0, 25.0, "%.0f", false, true)) {
+                        *c = static_cast<int>(std::lround(v));
+                        mark(p);
+                    }
+                }
+                return;
+            }
             ImGui::PushID(id);
             ImGui::TextColored(kDimText, "%s  x %+.2f  y %+.2f", tr(zh, en), rawX, rawY);
             ImGui::SameLine();
@@ -1974,6 +2180,10 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                     "plain two-motor rumble (applies live).", &pad.hd_rumble, false, true)) {
         mark(p);
     }
+    if (g_col.on) {                     // the keys and the live view are pages of their own in the panel
+        noted("hd_rumble", hdrumble::status());
+        return;
+    }
     ImGui::TextDisabled("%s", hdrumble::status());
 
     ImGui::Spacing();
@@ -2004,50 +2214,17 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
         set_notice(p, tr("按键已恢复默认，点「应用并保存」生效", "Keys back to the factory set; Apply & Save to keep it"), false);
     }
     {
-        static const std::vector<Act> kOrder = [] {
-            std::vector<Act> v = {
-            Act::MoveForward, Act::MoveBack, Act::MoveLeft, Act::MoveRight,
-            Act::LookUp, Act::LookDown, Act::LookLeft, Act::LookRight,
-            Act::BtnA, Act::BtnB, Act::BtnX, Act::BtnY,
-            Act::BtnL, Act::BtnR, Act::BtnZL, Act::BtnZR,
-            Act::DpadUp, Act::DpadDown, Act::DpadLeft, Act::DpadRight,
-            Act::BtnPlus, Act::BtnMinus, Act::BtnLStick, Act::BtnRStick,
-            Act::SetA1, Act::SetA2, Act::SetA3, Act::SetA4,
-            };
-            for (int a = static_cast<int>(kFirstPage); a <= static_cast<int>(kLastPage); ++a) v.push_back(static_cast<Act>(a));
-            return v;
-        }();
-        auto is_page = [](Act a) { return a >= kFirstPage && a <= kLastPage; };
-        auto is_game_labeled = [](Act a) {
-            const GameVocabulary* v = game_vocabulary();
-            if (!v || !v->labels) return false;
-            for (unsigned i = 0; i < v->label_count; ++i)
-                if (v->labels[i].act == a && v->labels[i].label) return true;
-            return false;
-        };
         int shown = 0;
         int erase_at = -1;
-        for (Act a : kOrder) {
-            if ((a == Act::SetA1 || a == Act::SetA2 || a == Act::SetA3 || a == Act::SetA4 || is_page(a)) && !is_game_labeled(a))
-                continue;
+        for (Act a : bindable_acts()) {
             if (a == kFirstPage) {
                 ImGui::Spacing();
                 ImGui::TextUnformatted(tr("快捷键：直接打开页面", "Shortcuts: straight to a page"));
                 ImGui::PushStyleColor(ImGuiCol_Text, kDimText);
-                ImGui::TextWrapped("%s", tr("按一下即可执行按住 ZL 时的快捷菜单中的操作，无需先打开该菜单。点 + 后按键盘按键、鼠标按键或手柄的额外按键（背键、M 键、触摸板、摇杆按下、View / -）。"
-                                            "标准按键绑定后不再执行原来的功能。",
-                                            "One press does what the shortcuts under ZL do, without opening them first. Click +, then press a key, a mouse button or a spare "
-                                            "button of the controller: a paddle, an M button, the touchpad, a stick click or View / -. A stick click or View / - then no longer "
-                                            "does what it did before."));
+                ImGui::TextWrapped("%s", shortcuts_note());
                 ImGui::PopStyleColor();
             }
-            std::vector<int> rows;
-            for (int i = 0; i < static_cast<int>(p.edit.bindings.size()); ++i) {
-                const Binding& b = p.edit.bindings[static_cast<std::size_t>(i)];
-                if (b.act != a || b.in.kind == InKind::None) continue;
-                if (b.ctx != Ctx::All && b.ctx != Ctx::Menu) continue;   // the layers that apply while the game runs
-                rows.push_back(i);
-            }
+            const std::vector<int> rows = bindings_of(p, a);
             ++shown;
             ImGui::TextUnformatted(act_label(a));
             ImGui::SameLine(230.0f);
@@ -2058,30 +2235,18 @@ void tab_controls(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             for (int idx : rows) {
                 ImGui::PushID(idx);
                 const std::string nm = pretty_input(p.edit.bindings[static_cast<std::size_t>(idx)].in);
-                if (ImGui::SmallButton(nm.c_str())) {
-                    p.rebind = idx;
-                    host.begin_capture();
-                }
+                if (ImGui::SmallButton(nm.c_str())) rebind_key(host, p, idx);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("×")) erase_at = idx;
                 ImGui::PopID();
                 ImGui::SameLine();
             }
             ImGui::PushID(1000 + static_cast<int>(a));
-            if (ImGui::SmallButton("+")) {
-                p.edit.bindings.push_back(Binding{InputId{}, Ctx::All, a, Trig::Press, 0});
-                p.rebind = static_cast<int>(p.edit.bindings.size()) - 1;
-                mark(p);
-                host.begin_capture();
-            }
+            if (ImGui::SmallButton("+")) add_key(host, p, a);
             ImGui::PopID();
         }
         if (shown == 0) ImGui::TextColored(kDimText, "%s", tr("（没有任何绑定）", "(no bindings)"));
-        if (erase_at >= 0) {
-            p.edit.bindings.erase(p.edit.bindings.begin() + erase_at);
-            mark(p);
-            set_notice(p, tr("已删除该按键绑定", "Binding removed"), false);
-        }
+        if (erase_at >= 0) remove_key(p, erase_at);
     }
     ImGui::TextColored(kDimText, "%s", tr("鼠标灵敏度在「鼠标」分组里调；按 F1（或手柄同时按 - 与 +）呼出本菜单。",
                                          "Mouse sensitivity is in the Mouse group above; gamepad MINUS + PLUS opens this menu."));
@@ -2109,7 +2274,7 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
         for (unsigned i = 0; i < gd->toggle_count; ++i) {
             const GameToggle& t = gd->toggles[i];
             if (!t.id || !t.section || !t.key || t.experimental != experimental) continue;
-            bool val = config_get_bool(t.section, t.key, t.default_val);
+            bool val = ini_flag(t.section, t.key, t.default_val);
             const char* lzh = t.label_zh ? t.label_zh : t.key;
             const char* len = t.label_en ? t.label_en : lzh;
             const char* dzh = t.desc_zh ? t.desc_zh : "";
@@ -2191,7 +2356,7 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
             names = amiibo::files();
             next = ImGui::GetTime() + 1.0;
         }
-        amiibo::choosing();
+        if (!g_col.on) amiibo::choosing();     // the panel says it for its own page
         std::vector<const char*> values{""}, zh{"无"}, en{"None"};
         for (const std::string& n : names)
             for (auto* v : {&values, &zh, &en}) v->push_back(n.c_str());
@@ -2220,7 +2385,7 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
 
     card_group("存档与系统 (实时生效)", "Save & System (Live)");
     {
-        bool backups = config_get_bool("fs", "save_backups", true);
+        bool backups = ini_flag("fs", "save_backups", true);
         if (card_toggle("save_bak", "自动备份存档", "Save backups",
                         "每次存档前，把整个存档文件夹复制到旁边的 save_backups 里一个以日期时间命名的文件夹：保留最近 10 份，以及最近 7 个游玩日每天一份。"
                         "要回到某份存档，把其中一个文件夹里的全部内容复制到 save 文件夹并覆盖。写入 [fs] save_backups，实时生效。",
@@ -2242,7 +2407,7 @@ void tab_gameplay(const LiveStatus& live, Page& p, float bottom_h) {
 
 // ---- Tab 5: Overlay, Hotkeys & Language ---------------------------------------------------------------------------------------------
 void tab_overlay(UiHost& host, const LiveStatus& live, Page& p, float bottom_h) {
-    const FpsSettings fps = host.settings().fps;
+    const FpsSettings fps = g_col.on && g_col.defaults ? p.edit.fps : host.settings().fps;
 
     pane_begin("tab_overlay", bottom_h);
 
@@ -2310,8 +2475,16 @@ void tab_overlay(UiHost& host, const LiveStatus& live, Page& p, float bottom_h) 
             f.menu_lang = g_zh ? "zh" : "en";
             set_fps_live(host, f);
         }
+        static constexpr const char* kMenus[] = {"panel", "window"};
+        static constexpr const char* kMenusZh[] = {"侧边面板（新）", "窗口（旧）"};
+        static constexpr const char* kMenusEn[] = {"Side panel (new)", "Window (old)"};
+        card_ini_choice(p, "f1_menu", "设置菜单样式 (F1)", "Settings menu (F1)",
+                        "按 F1 打开的菜单：屏幕左侧的面板，或之前的窗口。两者的设置相同。立即生效。",
+                        "The menu that F1 opens: the panel at the left side of the screen, or the window it had before. Both have the same settings. Applies at once.",
+                        "xc3", "f1_menu", "panel", kMenus, kMenusZh, kMenusEn, 2, false);
     }
 
+    if (g_col.on) return;
     card_group("常用快捷键速查", "Hotkeys Reference");
     card_button("hk_f1", "打开 / 关闭系统设置菜单", "Toggle settings menu",
                 "随时唤出或隐藏本设置菜单；菜单打开期间自动屏蔽游戏内按键输入，防止误操作。手柄按 - + + 也可呼出。",
@@ -2342,7 +2515,7 @@ void tab_iris(const LiveStatus& live, Page& p, float bottom_h) {
                         "xc3", "iris", "false", irisValues, irisZh, irisEn, 2);
         auto iris_slider = [&](const char* key, const char* zh, const char* label, const char* desc, const char* help,
                                int def, int lo, int hi, int step) {
-            int value = static_cast<int>(std::clamp<int64_t>(config_get_int("xc3", key, def), lo, hi));
+            int value = static_cast<int>(std::clamp<int64_t>(g_col.on && g_col.defaults ? def : config_get_int("xc3", key, def), lo, hi));
             if (!card_slider_i(key, zh, label, desc, help, &value, lo, hi, step, "%d", false, true)) return;
             std::string err;
             if (!config_write("xc3", key, std::to_string(value), &err)) set_notice(p, err, true);
@@ -2400,6 +2573,11 @@ constexpr int kCheatsTab = 7;
 std::vector<nxrt::cheats::CheatEntry> g_cheats;
 bool g_ask_cheats = false;   // open the question on the next frame
 
+const char* cheats_question() {
+    return tr("金手指会改变游戏的玩法，例如战斗奖励、受到的伤害、战技的冷却和拾取的物品。你的选择和设置会被记住，可以随时在此页关闭。",
+              "Cheats change how the game plays: what battles give, how much your party is hurt, how long Arts take, what you pick up. Your choice and "
+              "what you set are remembered. You can turn cheats off again in this tab.");
+}
 void refresh_cheats() { g_cheats = nxrt::cheats::list_available(); }
 bool cheats_on() { return config_get_bool("xc3", "cheats", false); }
 
@@ -2530,14 +2708,17 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
               "Multiplies Build Points earned at mission results. The first-clear bonus and the points cap stay the same. Earned points stay in your save.",
               "vault_build_points", "1", kVaultRate, kVaultNames, kVaultNames, 4);
     if (!g_cheats.empty()) {
-        ImGui::Dummy(ImVec2(0.0f, px(6.0f)));
-        ImGui::PushStyleColor(ImGuiCol_Text, kDimText);
-        ImGui::TextWrapped("%s", tr("以下金手指来自你自己放入 mods 文件夹的模组，更改立即生效。关闭会停止它，但它已经改变的内容会保留到游戏重启，除非它有恢复原值的选项。",
-                                    "The cheats below come from mods you put in the mods folder yourself. A change applies at once, "
-                                    "except where a cheat says it applies at the next start. "
-                                    "Switching one off stops it, but what it already changed stays until the game restarts, unless it "
-                                    "has a choice that puts the game's own values back."));
-        ImGui::PopStyleColor();
+        const char* about = tr("以下金手指来自你自己放入 mods 文件夹的模组，更改立即生效。关闭会停止它，但它已经改变的内容会保留到游戏重启，除非它有恢复原值的选项。",
+                               "The cheats below come from mods you put in the mods folder yourself. A change applies at once, "
+                               "except where a cheat says it applies at the next start. "
+                               "Switching one off stops it, but what it already changed stays until the game restarts, unless it "
+                               "has a choice that puts the game's own values back.");
+        if (!noted("cheat_0", about)) {
+            ImGui::Dummy(ImVec2(0.0f, px(6.0f)));
+            ImGui::PushStyleColor(ImGuiCol_Text, kDimText);
+            ImGui::TextWrapped("%s", about);
+            ImGui::PopStyleColor();
+        }
     }
     bool changed = false;
     std::string last_mod;
@@ -2674,9 +2855,7 @@ void draw_category_tabs(Page& p) {
         ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + px(460.0f));
         ImGui::TextUnformatted(tr("开启金手指？", "Turn on cheats?"));
         ImGui::Dummy(ImVec2(0.0f, px(4.0f)));
-        ImGui::TextUnformatted(tr("金手指会改变游戏的玩法，例如战斗奖励、受到的伤害、战技的冷却和拾取的物品。你的选择和设置会被记住，可以随时在此页关闭。",
-                                  "Cheats change how the game plays: what battles give, how much your party is hurt, how long Arts take, what you pick up. Your choice and "
-                                  "what you set are remembered. You can turn cheats off again in this tab."));
+        ImGui::TextUnformatted(cheats_question());
         ImGui::PopTextWrapPos();
         ImGui::Dummy(ImVec2(0.0f, px(6.0f)));
         if (ImGui::Button(tr("开启", "Turn on"), ImVec2(px(120.0f), 0.0f))) {
@@ -2699,7 +2878,12 @@ void draw_category_tabs(Page& p) {
     }
 }
 
+#include "play_ui_pages.inl"
+
 }  // namespace
+
+void settings_closed(gfx::Overlay* ov) { pages::leave(ov); }
+bool settings_typing() { return report_typing() || pages::g_typing.load(std::memory_order_relaxed); }
 
 void draw_settings_page(UiHost& host) {
     Page& page = settings_page();
@@ -2797,6 +2981,11 @@ void draw_settings_page(UiHost& host) {
     }
 }
 
+void draw_settings_panel(UiHost& host, gfx::Overlay* ov) {
+    if (!pages::s.have_base) pages::first_look(host);
+    pages::frame(host, ov);
+}
+
 void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
     static bool lang_init = false;
     if (!lang_init) {
@@ -2811,6 +3000,8 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         hud_edit_close(ov);
         g_edit_hud = false;
     }
+    const bool window = config_get_str("xc3", "f1_menu", "panel") == "window";   // the menu as it was before the side panel
+    if (g_edit_hud || window) pages::leave(&ov);
     if (g_edit_hud) {
         g_edit_hud = false;
         hud_edit_open(ov);
@@ -2823,6 +3014,8 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
     }
     if (edited) opened = true;   // back from the editor
     edited = false;
+    if (!pages::s.have_base) pages::first_look(host);
+    if (!window) return draw_settings_panel(host, &ov);
     if (opened) {
         g_pane.rows_focused = false;
         g_pane.focus_header = false;

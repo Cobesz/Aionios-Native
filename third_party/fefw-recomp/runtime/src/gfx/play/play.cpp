@@ -1157,7 +1157,7 @@ int update_hook(::Ctx*, uint64_t, void*) {
     st.overlay_was_visible = overlay_visible;
 
     if (st.window) {
-        platform::set_text_input(st.overlay && (st.overlay->keyboard_open() || (overlay_visible && report_typing())));
+        platform::set_text_input(st.overlay && (st.overlay->keyboard_open() || (overlay_visible && settings_typing())));
         const bool want = st.capture_mouse && platform::focused() && !platform::minimized() && !overlay_visible && playing &&
                           st.capture_state.load() == 0 && !hid::jc2_mouse_wants_pointer() &&
                           !g_external_mouse.load(std::memory_order_relaxed);
@@ -1272,7 +1272,7 @@ void keyboard_service() {
             if (platform::relative_mouse()) platform::set_relative_mouse(false);
             platform::set_cursor_visible(true);
         } else if (st.overlay) {
-            platform::set_text_input(st.overlay->blocks_game() && report_typing());
+            platform::set_text_input(st.overlay->blocks_game() && settings_typing());
             if (st.overlay->blocks_game()) {
                 if (platform::relative_mouse()) platform::set_relative_mouse(false);
                 platform::set_cursor_visible(true);

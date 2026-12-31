@@ -28,7 +28,9 @@
 #include <vector>
 
 #include <imgui.h>
+#include "play/play_panel.h"
 #include "play/play_report.h"
+#include "play/play_ui.h"
 #include <imgui_impl_vulkan.h>
 
 #include "nxrt/config.h"
@@ -829,6 +831,7 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
             NXLOG_I(kTag, "overlay font: default vector fallback");
         }
     }
+    play::panel::add_fonts(io.Fonts);   // after the main one, which stays the default
     ImGui::GetStyle().FontSizeBase = 18.0f;
     s.base_style = ImGui::GetStyle();
     const VkExtent2D e = ctx.renderer->extent();
@@ -902,6 +905,7 @@ void Overlay::set_visible(bool v) {
         ImGuiIO& io = ImGui::GetIO();   // drop pressed keys and buttons so nothing stays latched
         io.ClearInputKeys();
         io.ClearInputMouse();
+        play::settings_closed(this);   // what was changed a moment ago is saved
         play::leave_report();  // discard unconfirmed reports even if the overlay stays hidden
         ImGui::SetCurrentContext(prev);
     }
@@ -1525,7 +1529,7 @@ void Overlay::Impl::draw_perf_hud(const FrameInfo& f, double now_s) {
     const bool right = (corner == 1 || corner == 3);
     const bool bottom = (corner >= 2);
     const float W = static_cast<float>(f.extent.width), H = static_cast<float>(f.extent.height);
-    const float x0 = right ? std::max(margin, W - margin - box_w) : margin;
+    const float x0 = right ? std::max(margin, W - margin - box_w) : margin + play::panel::covered();
     const float y0 = bottom ? std::max(margin, H - margin - box_h) : margin;
     const float xL = x0 + pad_x;
     const float xR = x0 + box_w - pad_x;
@@ -1754,7 +1758,7 @@ void Overlay::Impl::draw_counter(const FrameInfo& f, double now_s) {
     const bool right = corner == 1 || corner == 3;
     const bool bottom = corner >= 2;
     const float W = static_cast<float>(f.extent.width), H = static_cast<float>(f.extent.height);
-    const float x0 = right ? W - margin - box_w : margin;
+    const float x0 = right ? W - margin - box_w : margin + play::panel::covered();
     const float y0 = bottom ? H - margin - box_h : margin;
 
     ImDrawList* dl = ImGui::GetForegroundDrawList();

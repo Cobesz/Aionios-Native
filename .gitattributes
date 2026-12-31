@@ -8,6 +8,7 @@
 *.spv   binary
 *.bin   binary
 *.png   binary
+*.ttf   binary
 *.pfm   binary
 *.dll   binary
 *.exe   binary
