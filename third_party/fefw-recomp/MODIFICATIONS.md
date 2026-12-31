@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/nvn/api_dlss_replay.cpp`, `runtime/src/gfx/extras/temporal_ffx.cpp` | 2026-12-31 | FSR keeps its picture history when the game changes the size of its 3D scene, as DLSS already did, so grass no longer jumps at each change. FSR 3.1 and the Linux FSR 4 use one context told that the size changes. AMD's own FSR 4 library keeps one context for each size and starts over there, with the shimmer filter's history kept. |
 | `runtime/src/gfx/extras/framegen_linux.cpp`, `runtime/src/gfx/{overlay.cpp,play/play_ui.cpp}` | 2026-12-31 | Keep the Linux DLSS frame numbers rising when the picture output is made again, so that DLSS and its frame generation go on afterwards, and say in the overlay and the F1 menu that DLSS Frame Generation needs HDR off on Linux (#89). |
 | `recomp/include/nxrecomp/{fpexact.h,neon.h}` | 2026-12-31 | Work out fused multiply-adds with exact SSE2 arithmetic on processors without FMA3, four lanes at a time, instead of one C library call per lane (#92). Builds for processors with FMA3 are unchanged. |
 | `runtime/src/gfx/play/{play_presets.cpp,play_ui.cpp}`, `runtime/src/core/graphics_presets.inc`, `runtime/tests/test_graphics_presets.cpp` | 2026-12-31 | Integrate Cobesz's Steam Machine preset with the unified FSR option and preserve manual TAAU after migration. |

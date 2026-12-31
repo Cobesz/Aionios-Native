@@ -603,7 +603,7 @@ void maybe_dump(Frame& f, NetGpu& n, const DlssEval& e, const Region& c, const R
 
 // The SDK upscalers through the TemporalFrame interface (temporal.h). False: nothing recorded.
 bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::TaauPrepFrame& prep, VkExtent2D in, VkExtent2D out, const float jitter[2],
-             bool reset, float frame_ms) {
+             bool reset, bool cut, float frame_ms) {
     extras::TemporalBackend* be = u == Upscaler::Fsr3 ? extras::temporal_ffx(&device()) : extras::temporal_dlss(&device(), e.net->method == 2);
     extras::Taau* t = extras::Taau::get(device());
     if (!be || !t) return false;
@@ -694,7 +694,8 @@ bool run_sdk(Frame& f, Upscaler u, NetGpu& n, const DlssEval& e, const extras::T
     // before blit_out().
     // SDK success invalidates the built-in history. Reuse its first image for the
     // previous output frame, keeping validity separate so a fallback starts clean.
-    const bool restart = reset || !n.stable_valid;
+    // It lies at the output's size, so it outlives a change of the input's size (`cut`: the picture itself starts over).
+    const bool restart = cut || !n.stable_valid;
     n.stable_valid = false;
     if (VkDescriptorSet aset = f.alloc_set(t->alpha_set_layout())) {
         VkImageView history = VK_NULL_HANDLE;
@@ -929,11 +930,13 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
         const bool resized = n.sdk_in.width != in_img.width || n.sdk_in.height != in_img.height;
         // DLSS accepts dynamic input sizes within its active range. Preserve the output history
         // through these steps, but respect camera cuts, output changes and upscaler switches.
-        const bool keep_history = u == Upscaler::Dlss && settings().stabilize && n.stable_valid;
-        const bool sdk_reset = p.reset != 0 || !n.sdk_valid || (resized && !keep_history) ||
-                               n.sdk_out.width != out_img.width || n.sdk_out.height != out_img.height;
+        // FSR 3.1 takes every size in one context too; FSR 4 has one for each size, and temporal_ffx.cpp starts the one it changes to
+        // over by itself. With a reset at every step grass shimmered each time the game changed the size of its 3D scene.
+        const bool keep_history = u == Upscaler::Fsr3 || (settings().stabilize && n.stable_valid);
+        const bool cut = p.reset != 0 || !n.sdk_valid || n.sdk_out.width != out_img.width || n.sdk_out.height != out_img.height;
+        const bool sdk_reset = cut || (resized && !keep_history);
         if (resized && keep_history) NXLOG_D(kTag, "network %u: dynamic input %ux%u, reset %d", net.id, in_img.width, in_img.height, int(sdk_reset));
-        if (run_sdk(f, u, n, *e, prep, in_img, out_img, tf.jitter, sdk_reset, frame_ms)) {
+        if (run_sdk(f, u, n, *e, prep, in_img, out_img, tf.jitter, sdk_reset, cut, frame_ms)) {
             blit_out(f, n.sdk[3].img, out, ro);
             n.sdk_valid = true;
             n.sdk_in = in_img;

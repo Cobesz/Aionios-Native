@@ -439,14 +439,16 @@ public:
         // amdvlk dies on the barrier it records a few milliseconds after such a change (docs/handover/41 95.10). The NS1
         // recomp never sees that because it tears the FidelityFX context down whenever the size changes; [upscale]
         // fsr_follow_size does the same here. Always enable per-size isolation for FSR 4.x to protect amdvlk.
-        // A card the DLL offers no FSR 4 for runs 3.1 instead, which takes every size in one context.
+        // A card the DLL offers no FSR 4 for runs 3.1 instead, which takes every size in one context. So does Linux's FSR 4 once it is
+        // told that the size changes (make()): its history lies at the output's size and goes on.
         const std::string want_v = effective_want_version();
         if (f.motion_vectors_jittered != mv_jittered_) {
             mv_jittered_ = f.motion_vectors_jittered;
             reset_contexts();
         }
-        bool follow_size = nxrt::config_get_bool("upscale", "fsr_follow_size", false) || (!want_v.empty() && want_v[0] == '4' && offered('4')) ||
-                           version_.rfind("FSR 4", 0) == 0;
+        const bool takes_all_sizes = source_ == Source::SoFsr4;
+        bool follow_size = nxrt::config_get_bool("upscale", "fsr_follow_size", false) ||
+                           (!takes_all_sizes && ((!want_v.empty() && want_v[0] == '4' && offered('4')) || version_.rfind("FSR 4", 0) == 0));
         if (follow_size != follow_size_active_ || f.depth_inverted != depth_inverted_) {   // a context is made for one direction of the depth
             reset_contexts();
             follow_size_active_ = follow_size;
@@ -463,6 +465,8 @@ public:
         if (cur_slot_ < slots_.size()) {
             Slot& cs = slots_[cur_slot_];
             if (cs.fresh) { cs.fresh = false; force_reset = true; }
+            // Back to a size used before: what that context remembers is the picture of back then.
+            if (cs.render.width != last_render_.width || cs.render.height != last_render_.height) force_reset = true;
         }
         if (!follow_size && (!ctx_ || f.render.width > max_render_.width || f.render.height > max_render_.height || f.out.width != max_out_.width ||
                              f.out.height != max_out_.height)) {
@@ -470,7 +474,8 @@ public:
                 failed_ = true;
                 return false;
             }
-            if (version_.rfind("FSR 4", 0) == 0 && !follow_size_active_) {
+            force_reset = true;
+            if (!takes_all_sizes && version_.rfind("FSR 4", 0) == 0 && !follow_size_active_) {
                 // Provider resolved to FSR 4.x even without an explicit fsr_version = 4*: isolate future resizes immediately.
                 follow_size_active_ = true;
                 slots_.push_back(Slot{ctx_, f.render, f.out, std::chrono::steady_clock::now()});
@@ -518,6 +523,7 @@ public:
             failed_ = true;
             return false;
         }
+        last_render_ = f.render;
         if (!logged_dispatch_) {
             logged_dispatch_ = true;
             NXLOG_I(kTag, "first frame upscaled by %s (%ux%u -> %ux%u)", name(), f.render.width, f.render.height, f.out.width, f.out.height);
@@ -641,6 +647,7 @@ private:
         if (auto_exposure) create_flags |= FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
         if (fl.non_linear) create_flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
         if (mv_jittered_) create_flags |= FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION;
+        if (!follow_size_active_) create_flags |= FFX_UPSCALE_ENABLE_DYNAMIC_RESOLUTION;   // one context for every size up to this one
         cd.flags = create_flags;
         NXLOG_I(kTag, "create flags: hdr %d, auto exposure %d, non linear %d (0x%x)", fl.hdr ? 1 : 0, auto_exposure ? 1 : 0,
                 fl.non_linear ? 1 : 0, static_cast<unsigned>(create_flags));
@@ -709,6 +716,7 @@ private:
     };
     // Which slot the dispatch is about to use, as an index because slots_ can reallocate. -1 = the single ctx_.
     size_t cur_slot_ = static_cast<size_t>(-1);
+    VkExtent2D last_render_ = {};      // the input size of the last dispatch
     Slot* active_slot_ = nullptr;      // the slot make() is filling in
     ffxContext* active_ = nullptr;     // its context, for the dispatch
     std::vector<Slot> slots_;          // up to kSlots contexts, one per size
