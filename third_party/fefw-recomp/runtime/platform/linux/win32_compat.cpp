@@ -23,6 +23,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <signal.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -359,9 +360,66 @@ const std::vector<MapEntry>& maps_locked_refresh() {
     return g_maps_entries;
 }
 
-std::vector<MapEntry> read_maps() {
+// The kernel's own lookup of one mapping (PROCMAP_QUERY on /proc/self/maps, Linux 6.11). Reading the whole list takes
+// longer the more mappings there are, and write protection splits the guest's memory into tens of thousands of them on a
+// card that keeps pool copies: 20 to 40 ms and more a read, on the game's own thread each time it maps memory while the
+// world streams in. Declared here because the build's kernel headers may be older than the kernel the game runs on.
+struct ProcmapQuery {
+    uint64_t size, query_flags, query_addr;
+    uint64_t vma_start, vma_end, vma_flags, vma_page_size, vma_offset, inode;
+    uint32_t dev_major, dev_minor, vma_name_size, build_id_size;
+    uint64_t vma_name_addr, build_id_addr;
+};
+static_assert(sizeof(ProcmapQuery) == 104, "the kernel's struct procmap_query");
+constexpr unsigned long kProcmapQuery = _IOWR('f', 17, ProcmapQuery);
+constexpr uint64_t kVmaRead = 1, kVmaWrite = 2, kVmaExec = 4, kVmaShared = 8, kCoveringOrNext = 0x10;
+
+struct MapInfo {
+    uint64_t start = 0, end = 0;
+    int prot = 0;          // PROT_* bits
+    bool mapped = false;   // shared or backed by a file
+};
+
+// The mapping that holds addr. False when there is none; next is then where the following one starts (UINT64_MAX: none).
+bool map_at(uint64_t addr, MapInfo& out, uint64_t* next = nullptr) {
+    if (next) *next = UINT64_MAX;
+    static const int fd = ::open("/proc/self/maps", O_RDONLY | O_CLOEXEC);
+    static std::atomic<bool> have_query{fd >= 0};
+    if (have_query.load(std::memory_order_relaxed)) {
+        ProcmapQuery q{};
+        q.size = sizeof q;
+        q.query_flags = kCoveringOrNext;
+        q.query_addr = addr;
+        int r;
+        do r = ::ioctl(fd, kProcmapQuery, &q); while (r != 0 && errno == EINTR);
+        if (r == 0) {
+            if (q.vma_start > addr) {
+                if (next) *next = q.vma_start;
+                return false;
+            }
+            out.start = q.vma_start;
+            out.end = q.vma_end;
+            out.prot = (q.vma_flags & kVmaRead ? PROT_READ : 0) | (q.vma_flags & kVmaWrite ? PROT_WRITE : 0) |
+                       (q.vma_flags & kVmaExec ? PROT_EXEC : 0);
+            out.mapped = (q.vma_flags & kVmaShared) != 0 || q.inode != 0;
+            return true;
+        }
+        if (errno == ENOENT) return false;
+        have_query.store(false, std::memory_order_relaxed);   // an older kernel, or a sandbox that refuses it
+    }
     std::lock_guard<std::recursive_mutex> lk(g_maps_mu);
-    return maps_locked_refresh();
+    const std::vector<MapEntry>& maps = maps_locked_refresh();
+    const auto it = std::upper_bound(maps.begin(), maps.end(), addr, [](uint64_t a, const MapEntry& m) { return a < m.end; });
+    if (it == maps.end()) return false;
+    if (addr < it->start) {
+        if (next) *next = it->start;
+        return false;
+    }
+    out.start = it->start;
+    out.end = it->end;
+    out.prot = (it->perms[0] == 'r' ? PROT_READ : 0) | (it->perms[1] == 'w' ? PROT_WRITE : 0) | (it->perms[2] == 'x' ? PROT_EXEC : 0);
+    out.mapped = it->perms[3] == 's' || !it->path.empty();
+    return true;
 }
 
 // Removes [base, base + size) from the cached maps snapshot after a registered mapping is released. Avoiding a full

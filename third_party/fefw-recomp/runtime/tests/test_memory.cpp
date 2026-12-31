@@ -689,6 +689,36 @@ NXTEST(virtual_query_tracks_registered_mappings_without_map_reload) {
     nxrt::config_set("memory", "hold_window", "auto");
 }
 
+// Linux: memory outside the registry, split into many small mappings: each page's own answer, and the gap once it is gone.
+NXTEST(virtual_query_answers_for_split_foreign_mappings) {
+    constexpr uint64_t kPages = 64;
+    void* raw = ::mmap(nullptr, kPages * kPg, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    REQUIRE(raw != MAP_FAILED);
+    const uint64_t base = reinterpret_cast<uint64_t>(raw);
+    DWORD old = 0;
+    for (uint64_t p = 1; p < kPages - 1; p += 2) {
+        CHECK(VirtualProtect(reinterpret_cast<void*>(base + p * kPg), kPg, PAGE_READONLY, &old));
+        CHECK_EQ(old, static_cast<DWORD>(PAGE_READWRITE));
+    }
+    MEMORY_BASIC_INFORMATION mbi{};
+    for (uint64_t p = 1; p < kPages - 2; ++p) {   // the last two pages are alike: one mapping
+        void* const at = reinterpret_cast<void*>(base + p * kPg);
+        CHECK_EQ(VirtualQuery(reinterpret_cast<const char*>(at) + 100, &mbi, sizeof mbi), sizeof mbi);
+        CHECK_EQ(mbi.State, static_cast<DWORD>(MEM_COMMIT));
+        CHECK_EQ(mbi.Protect, static_cast<DWORD>(p & 1 ? PAGE_READONLY : PAGE_READWRITE));
+        CHECK_EQ(reinterpret_cast<uint64_t>(mbi.BaseAddress), base + p * kPg);
+        CHECK_EQ(mbi.RegionSize, static_cast<SIZE_T>(kPg));
+        CHECK(!IsBadReadPtr(at, kPg));
+        CHECK_EQ(IsBadWritePtr(at, kPg) != 0, (p & 1) != 0);
+    }
+    CHECK(VirtualFree(reinterpret_cast<void*>(base + 5 * kPg), 0, MEM_RELEASE));   // one piece alone
+    CHECK_EQ(host_state(base + 5 * kPg), static_cast<DWORD>(MEM_FREE));
+    CHECK_EQ(VirtualQuery(reinterpret_cast<const void*>(base + 5 * kPg), &mbi, sizeof mbi), sizeof mbi);
+    CHECK_EQ(mbi.RegionSize, static_cast<SIZE_T>(kPg));
+    CHECK(IsBadReadPtr(reinterpret_cast<const void*>(base + 5 * kPg), 1));
+    ::munmap(raw, kPages * kPg);
+}
+
 // Linux: _aligned_malloc/_aligned_free map and unmap directly and bump the maps generation. A background
 // VirtualQuery can snapshot /proc/self/maps while another thread allocates; the snapshot must not be stamped with the
 // generation observed after parsing, or a freshly mapped IPC staging buffer disappears from the cache until the

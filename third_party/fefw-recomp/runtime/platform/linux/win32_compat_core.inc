@@ -132,16 +132,14 @@ BOOL VirtualFree(LPVOID addr, SIZE_T size, DWORD type) {
         }
         // A mapping created by VirtualAlloc(MEM_COMMIT) without a reservation, or a view the registry does not know.
         invalidate_maps();
-        const auto maps = read_maps();
-        for (const auto& m : maps) {
-            if (m.start == base) {
-                if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) {
-                    invalidate_maps();
-                    return TRUE;
-                }
-                set_error_from_errno();
-                return FALSE;
+        MapInfo m;
+        if (map_at(base, m) && m.start == base) {
+            if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) {
+                invalidate_maps();
+                return TRUE;
             }
+            set_error_from_errno();
+            return FALSE;
         }
         SetLastError(ERROR_INVALID_ADDRESS);
         return FALSE;
@@ -252,12 +250,10 @@ BOOL VirtualProtect(LPVOID addr, SIZE_T size, DWORD protect, PDWORD old) {
     if (old) {
         invalidate_maps();
         *old = PAGE_READWRITE;
-        for (const auto& m : read_maps()) {
-            if (start >= m.start && start < m.end) {
-                const bool rd = m.perms[0] == 'r', wr = m.perms[1] == 'w', ex = m.perms[2] == 'x';
-                *old = ex ? (wr ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ) : (wr ? PAGE_READWRITE : (rd ? PAGE_READONLY : PAGE_NOACCESS));
-                break;
-            }
+        MapInfo m;
+        if (map_at(start, m)) {
+            const bool rd = m.prot & PROT_READ, wr = m.prot & PROT_WRITE, ex = m.prot & PROT_EXEC;
+            *old = ex ? (wr ? PAGE_EXECUTE_READWRITE : PAGE_EXECUTE_READ) : (wr ? PAGE_READWRITE : (rd ? PAGE_READONLY : PAGE_NOACCESS));
         }
     }
     if (!page_protect_range(start, end - start, protect)) { set_error_from_errno(); return FALSE; }
@@ -292,10 +288,9 @@ SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
             return sizeof *mbi;
         }
     }
-    // Not in our registry: consult the cached /proc/self/maps snapshot. A gap is MEM_FREE until the next mapping (or the
-    // address limit). A binary search over the sorted entries keeps the VAMM granule scan fast. Registered regions
-    // created after the snapshot are not in it (their creation does not invalidate it), so the gap also stops at the
-    // next region in g_mem.
+    // Not in our registry: ask the kernel (map_at). A gap is MEM_FREE until the next mapping (or the address limit). An
+    // older kernel is answered from a snapshot, which registered regions created after it are not in (their creation does
+    // not invalidate it), so the gap also stops at the next region in g_mem.
     const uint64_t kLimit = 0x7FFFFFFFFFFFull;
     uint64_t next_reg = kLimit;
     {
@@ -317,37 +312,27 @@ SIZE_T VirtualQuery(LPCVOID addr, PMEMORY_BASIC_INFORMATION mbi, SIZE_T len) {
         auto next = g_mem.lower_bound(a);
         if (next != g_mem.end()) next_reg = next->first;
     }
-    {
-        std::lock_guard<std::recursive_mutex> lk(g_maps_mu);
-        const std::vector<MapEntry>& maps = maps_locked_refresh();
-        size_t lo = 0, hi = maps.size();
-        while (lo < hi) {
-            const size_t mid = (lo + hi) / 2;
-            if (maps[mid].end <= a) lo = mid + 1;
-            else hi = mid;
-        }
-        if (lo < maps.size() && a >= maps[lo].start && a < maps[lo].end) {
-            const MapEntry& m = maps[lo];
-            mbi->BaseAddress = reinterpret_cast<PVOID>(m.start);
-            mbi->AllocationBase = reinterpret_cast<PVOID>(m.start);
-            mbi->RegionSize = m.end - m.start;
-            mbi->State = MEM_COMMIT;
-            mbi->Protect = prot_from_posix((m.perms[0] == 'r' ? PROT_READ : 0) | (m.perms[1] == 'w' ? PROT_WRITE : 0) |
-                                           (m.perms[2] == 'x' ? PROT_EXEC : 0));
-            mbi->AllocationProtect = mbi->Protect;
-            mbi->Type = (m.perms[3] == 's' || !m.path.empty()) ? MEM_MAPPED : MEM_PRIVATE;
-            return sizeof *mbi;
-        }
-        uint64_t next = lo < maps.size() ? maps[lo].start : kLimit;
-        if (next_reg < next) next = next_reg;
-        if (next < a) next = kLimit;
-        mbi->BaseAddress = reinterpret_cast<PVOID>(a);
-        mbi->RegionSize = next - a;
-        mbi->State = MEM_FREE;
-        mbi->Protect = PAGE_NOACCESS;
-        mbi->Type = 0;
+    MapInfo m;
+    uint64_t next = kLimit;
+    if (map_at(a, m, &next)) {
+        mbi->BaseAddress = reinterpret_cast<PVOID>(m.start);
+        mbi->AllocationBase = reinterpret_cast<PVOID>(m.start);
+        mbi->RegionSize = m.end - m.start;
+        mbi->State = MEM_COMMIT;
+        mbi->Protect = prot_from_posix(m.prot);
+        mbi->AllocationProtect = mbi->Protect;
+        mbi->Type = m.mapped ? MEM_MAPPED : MEM_PRIVATE;
         return sizeof *mbi;
     }
+    if (next > kLimit) next = kLimit;
+    if (next_reg < next) next = next_reg;
+    if (next < a) next = kLimit;
+    mbi->BaseAddress = reinterpret_cast<PVOID>(a);
+    mbi->RegionSize = next - a;
+    mbi->State = MEM_FREE;
+    mbi->Protect = PAGE_NOACCESS;
+    mbi->Type = 0;
+    return sizeof *mbi;
 }
 
 BOOL VirtualLock(LPVOID addr, SIZE_T size) { return ::mlock(addr, size) == 0 ? TRUE : FALSE; }
@@ -639,12 +624,11 @@ BOOL UnmapViewOfFile(LPCVOID addr) {
         invalidate_maps();
         return TRUE;
     }
-    for (const auto& m : read_maps()) {
-        if (m.start == a) {
-            if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) return TRUE;
-            set_error_from_errno();
-            return FALSE;
-        }
+    MapInfo m;
+    if (map_at(a, m) && m.start == a) {
+        if (::munmap(reinterpret_cast<void*>(m.start), m.end - m.start) == 0) return TRUE;
+        set_error_from_errno();
+        return FALSE;
     }
     SetLastError(ERROR_INVALID_ADDRESS);
     return FALSE;
@@ -1147,20 +1131,18 @@ BOOL IsBadReadPtr(LPCVOID addr, UINT_PTR size) {
     if (!addr) return TRUE;
     // Probe by checking the maps; no signal is raised for a mapped range.
     const uint64_t a = reinterpret_cast<uint64_t>(addr);
-    for (const auto& m : read_maps()) {
-        if (a >= m.start && a + size <= m.end) return m.perms[0] != 'r' ? TRUE : FALSE;
-        if (a >= m.start && a < m.end) return FALSE;
-    }
-    return TRUE;
+    MapInfo m;
+    if (!map_at(a, m)) return TRUE;
+    if (a + size <= m.end) return m.prot & PROT_READ ? FALSE : TRUE;
+    return FALSE;
 }
 BOOL IsBadWritePtr(LPVOID addr, UINT_PTR size) {
     if (!addr) return TRUE;
     const uint64_t a = reinterpret_cast<uint64_t>(addr);
-    for (const auto& m : read_maps()) {
-        if (a >= m.start && a + size <= m.end) return m.perms[1] != 'w' ? TRUE : FALSE;
-        if (a >= m.start && a < m.end) return FALSE;
-    }
-    return TRUE;
+    MapInfo m;
+    if (!map_at(a, m)) return TRUE;
+    if (a + size <= m.end) return m.prot & PROT_WRITE ? FALSE : TRUE;
+    return FALSE;
 }
 BOOL IsBadCodePtr(FARPROC p) { return IsBadReadPtr(reinterpret_cast<LPCVOID>(p), 1); }
 
