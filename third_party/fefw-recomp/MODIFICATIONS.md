@@ -1146,3 +1146,4 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
   named in the overlay; the launcher prepares the files through the setup engine's `fsr` job. CONFIG.md regenerated.
 - **F1 reports** (runtime/src/gfx/play/play_report.cpp) now offer a per-report build fingerprint,
   describe private scanning and screenshot processing, and explain failed checks.
+- 2026-12-31: Regenerated runtime/docs/CONFIG.md for `[xc3] finished_shapes_only` (the work is done in xc3/src).

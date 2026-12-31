@@ -76,6 +76,7 @@ void xc3_leader_install(uint64_t main_base);   // xc3_leader.cpp
 void xc3_theater_install(uint64_t main_base);   // xc3_theater.cpp
 void xc3_film_install(uint64_t main_base);      // xc3_film.cpp
 void xc3_vault_walk_install(uint64_t main_base);   // xc3_vault_walk.cpp
+void xc3_shapes_install(uint64_t main_base);       // xc3_shapes.cpp
 void xc3_chain_speed_install(uint64_t main_base);   // xc3_chain_speed.cpp
 void xc3_chain_speed_tick();
 float xc3_chain_speed_gate();                       // seconds a frame while it needs more frames than the limit gives, else 0
@@ -1844,6 +1845,7 @@ int main(int argc, char **argv) {
     xc3_film_install(main_base);    // [media] film_pace: when the game has taken a film's picture (xc3_film.cpp)
     xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: Chain Attack and Heroes' Vault Arts (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
+    xc3_shapes_install(main_base);  // [xc3] finished_shapes_only: the physics leaves out a shape that is still being made (xc3_shapes.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
     xc3_face_install(main_base);   // keep both facial poses available between animation ticks
     xc3_nav_line_install(main_base); // [xc3] steady_nav_line: the line to an objective is not blended with other points (xc3_nav_line.cpp)
