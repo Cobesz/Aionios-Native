@@ -1965,14 +1965,59 @@ DLSSG_FILES = {  # DLSS Frame Generation, fetched only when [dlss] frame_gen ask
     "nvngx_dlssg.dll": "8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7",
 }
 
+# ---- NVIDIA DLSS on Linux: NGX through the MIT sl-ngx interface -------------------------------------------------
+# Linux has no NVIDIA Streamline runtime, but NVIDIA's DLSS SDK ships the Vulkan NGX libraries for Linux_x86_64.
+# sl-ngx (MIT, third_party/sl-ngx) implements the Streamline interface over NGX and is built on the player's PC with Zig.
+# The SDK headers, static NGX archive and DLSS/DLSS-G model libraries are downloaded from NVIDIA's own DLSS repository on
+# demand (NVIDIA RTX SDKs License; not in this repository or the release package), checked against pinned SHA-256 values,
+# and built into <data>/bin/upscalers/ngx/libsl_ngx.so together with the model libraries sl-ngx loads beside it.
+NGX_TAG = "v310.9.16"
+NGX_URL = "https://raw.githubusercontent.com/NVIDIA/DLSS/%s/" % NGX_TAG
+SLNGX_COMMIT = "98a6421027b796405045d7510efba380c1059e82"
+NGX_LINUX_SO = "libsl_ngx.so"
+NGX_MODEL_FILE = "libnvidia-ngx-dlss.so.310.9.16"
+NGX_FRAMEGEN_MODEL_FILE = "libnvidia-ngx-dlssg.so.310.9.16"
+NGX_FILES = {
+    "include/nvsdk_ngx.h": ("include/nvsdk_ngx.h", 40289, "dc38e7467cf415379c9d12ae1b6e4a494c453ed92720fb53e92aecb523e7b848"),
+    "include/nvsdk_ngx_defs.h": ("include/nvsdk_ngx_defs.h", 44313, "ea23f33497cd274860d1c25a97644fce807dcb0037c594547203343103fad03e"),
+    "include/nvsdk_ngx_defs_dlssd.h": ("include/nvsdk_ngx_defs_dlssd.h", 14693, "2e97fe1595b1334f71b51724f2cb67496e8c296a7a2eec5606da53055882e716"),
+    "include/nvsdk_ngx_defs_dlssg.h": ("include/nvsdk_ngx_defs_dlssg.h", 23208, "c29765ab9e0125f9d724ae9811cc2abe03738d17486ec8eee80d78a1504549e1"),
+    "include/nvsdk_ngx_defs_vk.h": ("include/nvsdk_ngx_defs_vk.h", 3196, "0a24d0861ace7d6b9362a67b7f08bea1b33ea123c5ce730b19133de8a891d031"),
+    "include/nvsdk_ngx_helpers.h": ("include/nvsdk_ngx_helpers.h", 5317, "5bcbadfe7478b802cf6d3aca4dc5ddd7d0889b99726e69c63f9e9bd555f44471"),
+    "include/nvsdk_ngx_helpers_cuda.h": ("include/nvsdk_ngx_helpers_cuda.h", 3593, "f2851a76107bdf4fbcb7b261f3c35573c312d8ecb4bc18fb02d9e2cec7705042"),
+    "include/nvsdk_ngx_helpers_d3d.h": ("include/nvsdk_ngx_helpers_d3d.h", 31976, "ec75224f36ed6580baaf250fa83620405ad81a1d98c2c436654a0c9cf6a6b8ba"),
+    "include/nvsdk_ngx_helpers_dlssd.h": ("include/nvsdk_ngx_helpers_dlssd.h", 732, "a25fdda925b479dfe869593aeba311ef08793da54e0391f2fe2fe756cbef5532"),
+    "include/nvsdk_ngx_helpers_dlssd_cuda.h": ("include/nvsdk_ngx_helpers_dlssd_cuda.h", 29175, "7e35cde214d905346a487b9a28c05d35e1c55b480e237fe3de69580a7e332730"),
+    "include/nvsdk_ngx_helpers_dlssd_d3d.h": ("include/nvsdk_ngx_helpers_dlssd_d3d.h", 72668, "6df9d02c6f47feee3afc8d12340a9f554a7ddce4ddacb1b6a13a42b26c2c6293"),
+    "include/nvsdk_ngx_helpers_dlssd_vk.h": ("include/nvsdk_ngx_helpers_dlssd_vk.h", 38337, "11df8fbda532a97fe867c8ef2b40058b49b7898183710f3468e55b1eedb8f40b"),
+    "include/nvsdk_ngx_helpers_dlssg.h": ("include/nvsdk_ngx_helpers_dlssg.h", 732, "6881d21419c40c78ec948b326902ece09fc112b0223144d51c4905f3fced7a1f"),
+    "include/nvsdk_ngx_helpers_dlssg_d3d.h": ("include/nvsdk_ngx_helpers_dlssg_d3d.h", 17445, "6335ebcb95de39a361e87fe0257d6ce0723e5d8deaa15db3b35afacf2b3f4220"),
+    "include/nvsdk_ngx_helpers_dlssg_vk.h": ("include/nvsdk_ngx_helpers_dlssg_vk.h", 17077, "b371d90b9f4372b9a415e68a0afbdc2f31b7b552e219a9637d848749bc965316"),
+    "include/nvsdk_ngx_helpers_vk.h": ("include/nvsdk_ngx_helpers_vk.h", 19720, "c192bff72138f12f770db48e12c1d8f712dfc81ea0e8e055ebb27d8dd1b31623"),
+    "include/nvsdk_ngx_loader.h": ("include/nvsdk_ngx_loader.h", 13252, "abdf5f66a692620538357d29fdf78e3e2a677ee8140b7a638962ecb766585e75"),
+    "include/nvsdk_ngx_params.h": ("include/nvsdk_ngx_params.h", 7744, "943bc8cc5cdae03b6303016fbad3183636f2335ae27a2d18776798c3b4efabbc"),
+    "include/nvsdk_ngx_params_dlssd.h": ("include/nvsdk_ngx_params_dlssd.h", 1199, "d41e3ba8f1d72583b55273092c99bf426dc4a0d46de827229e25d5b1325a370e"),
+    "include/nvsdk_ngx_params_dlssg.h": ("include/nvsdk_ngx_params_dlssg.h", 6137, "c24fa5aa68ffa2808c828b75cfa32843f1606f80a145f84055ac450d7e6c74ad"),
+    "include/nvsdk_ngx_standalone_common.h": ("include/nvsdk_ngx_standalone_common.h", 12985, "38413c3338b0aea0202c07da95d426bfee7080a42913823fa2d9dd585b087b53"),
+    "include/nvsdk_ngx_standalone_cuda.h": ("include/nvsdk_ngx_standalone_cuda.h", 10906, "b23436ed5040051ac8e81554c9af080f2463c941435bbc3b82222e5431a09499"),
+    "include/nvsdk_ngx_vk.h": ("include/nvsdk_ngx_vk.h", 38382, "2d364ce7132881eb669e9498fd570d74cba563b1fbebc82c235f8e1ad2dd8b6d"),
+    "libnvsdk_ngx.a": ("lib/Linux_x86_64/libnvsdk_ngx.a", 89002, "d3c50bb0d9624fc35e502a8e929b8fc1e2b505017ebdb84c0d5b627e11a235df"),
+    "libnvidia-ngx-dlss.so.310.9.16": ("lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16", 59481944, "30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6"),
+    "libnvidia-ngx-dlssg.so.310.9.16": ("lib/Linux_x86_64/rel/libnvidia-ngx-dlssg.so.310.9.16", 7391232, "574839cae01c835de4d5845c36ca9cf75361f8160bd52397142c36a24e29e6f7"),
+    "NVIDIA-DLSS-LICENSE.txt": ("LICENSE.txt", 26620, "d4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0"),
+}
 
 def dlss_files(L):
     """The NVIDIA files this install needs: DLSS, plus Frame Generation's when it is turned on."""
     return dict(DLSS_FILES, **DLSSG_FILES) if wants_framegen(L) else DLSS_FILES
 
 
+def ngx_dir(L):
+    return L.bin / "upscalers" / "ngx"
+
+
 def dlss_dir(L):
-    return L.bin / "upscalers" / "streamline"
+    return ngx_dir(L) if not IS_WIN else L.bin / "upscalers" / "streamline"
 
 
 def sha256_file(p):
@@ -1984,6 +2029,9 @@ def sha256_file(p):
 
 
 def dlss_ready(L):
+    if not IS_WIN:
+        d = ngx_dir(L)
+        return _lib_ready(d / NGX_LINUX_SO, _slngx_stamp()) and (d / NGX_MODEL_FILE).is_file() and (d / NGX_FRAMEGEN_MODEL_FILE).is_file()
     d = dlss_dir(L)
     return all((d / n).is_file() for n in dlss_files(L))
 
@@ -2041,13 +2089,170 @@ class _HttpRange:
         return out
 
 
+def _sl_ngx_source():
+    """The vendored sl-ngx source: beside the engine in a release, under third_party in a checkout."""
+    here = Path(__file__).resolve().parent
+    for p in (here / "sl-ngx", here.parent.parent / "third_party" / "sl-ngx"):
+        if (p / "src" / "sl_ngx.cpp").is_file():
+            return p
+    return None
+
+
+def _slngx_stamp():
+    model = NGX_FILES.get(NGX_MODEL_FILE, ("", 0, ""))[2]
+    fg_model = NGX_FILES.get(NGX_FRAMEGEN_MODEL_FILE, ("", 0, ""))[2]
+    return NGX_TAG + "\n" + SLNGX_COMMIT + "\n" + model + "\n" + fg_model + "\n"
+
+
+def _dlss_dll_override(L):
+    """A player-provided NGX provider folder in [upscale] dlss_dll; setup prepares none for it."""
+    return ini_get(L.ini, "upscale", "dlss_dll").strip()
+
+
+def _fetch_ngx_file(L, local, dest, r, done0, total):
+    import urllib.request
+    remote, size, sha = NGX_FILES[local]
+    if dest.is_file() and sha256_file(dest) == sha:
+        return True
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(dest.name + ".part")
+    h, got = hashlib.sha256(), 0
+    try:
+        req = urllib.request.Request(NGX_URL + remote, headers={"User-Agent": "aionios-setup"})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(tmp, "wb") as fo:
+            while got <= size:
+                chunk = resp.read(1 << 20)
+                if not chunk:
+                    break
+                fo.write(chunk)
+                h.update(chunk)
+                got += len(chunk)
+                r.raw_progress(min(1.0, (done0 + got) / total),
+                               "Downloading NVIDIA DLSS (%d of %d MB)" % ((done0 + got) >> 20, total >> 20))
+        if got != size or h.hexdigest() != sha:
+            tmp.unlink(missing_ok=True)
+            r.log("error: NVIDIA DLSS could not be downloaded: %s does not match its checksum" % local)
+            return False
+        replace_file(tmp, dest)
+        return True
+    except OSError as e:
+        tmp.unlink(missing_ok=True)
+        r.log("error: NVIDIA DLSS could not be downloaded: %s" % e)
+        return False
+
+
+def _ngx_add_source_line(L, line):
+    path = ngx_dir(L) / "SOURCE.txt"
+    try:
+        old = path.read_text(encoding="utf-8")
+    except OSError:
+        old = ""
+    if line in old:
+        return
+    ngx_dir(L).mkdir(parents=True, exist_ok=True)
+    path.write_text(old + ("" if not old or old.endswith("\n") else "\n") + line + "\n", encoding="utf-8")
+
+
+def _find_libstdcxx():
+    """Path of the host C++ runtime (libstdc++.so.6) needed by NVIDIA's static NGX archive."""
+    candidates = []
+    for d in ("/usr/lib64", "/usr/lib/x86_64-linux-gnu", "/usr/lib", "/lib64", "/lib/x86_64-linux-gnu", "/lib"):
+        candidates.append(Path(d) / "libstdc++.so.6")
+    try:
+        p = subprocess.run(["ldconfig", "-p"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=10)
+        for line in p.stdout.splitlines():
+            if "libstdc++.so.6" in line and "x86-64" in line and "=>" in line:
+                candidates.append(Path(line.rsplit("=>", 1)[1].strip()))
+    except (OSError, subprocess.SubprocessError):
+        pass
+    for p in candidates:
+        try:
+            if p.is_file():
+                return p
+        except OSError:
+            pass
+    return None
+
+
+def _build_sl_ngx(L, r):
+    """Download NVIDIA's DLSS SDK files and build the Linux sl-ngx provider on the player's PC with Zig."""
+    src = _sl_ngx_source()
+    if not src:
+        r.log("error: DLSS on Linux has no sl-ngx source (engine/sl-ngx or third_party/sl-ngx)")
+        return False
+    zig = Path(getattr(L, "zig", ""))
+    if not zig.is_file():
+        r.log("error: DLSS on Linux needs the Zig compiler: run prepare with --fetch-zig first")
+        return False
+    vk = _fsr4up_source() or _fsr4fg_source()
+    if not vk or not (vk / "third_party" / "vulkan-headers" / "include" / "vulkan" / "vulkan.h").is_file():
+        r.log("error: DLSS on Linux needs the bundled Vulkan headers (fsr4up-vk/third_party/vulkan-headers)")
+        return False
+    work = L.data / "cache" / "ngx"
+    r.log("dlss: preparing NVIDIA DLSS on Linux from DLSS SDK %s (sl-ngx %s)" % (NGX_TAG, SLNGX_COMMIT[:8]))
+    total = sum(v[1] for v in NGX_FILES.values())
+    done = 0
+    for local in NGX_FILES:
+        if not _fetch_ngx_file(L, local, work / local, r, done, total):
+            return False
+        done += NGX_FILES[local][1]
+    r.raw_progress(0.5, "Building NVIDIA DLSS for Linux (about 10 s)")
+    objs = []
+    common = ["-target", FSR_LINUX_TARGET]
+    flags = ["-std=c++17", "-O2", "-fPIC", "-fvisibility=hidden", "-pthread", "-DNDEBUG", "-w",
+             "-I" + str(src / "include"), "-isystem", str(work / "include"),
+             "-isystem", str(vk / "third_party" / "vulkan-headers" / "include")]
+    for cpp in ("sl_ngx.cpp", "presenter.cpp"):
+        obj = work / (cpp.replace(".cpp", ".o"))
+        if not _run_fsr_build([zig, "c++", *common, *flags, "-c", src / "src" / cpp, "-o", obj],
+                              r, "compiling sl-ngx for Linux (%s)" % cpp, tag="dlss"):
+            return False
+        objs.append(obj)
+    libstdcxx = _find_libstdcxx()
+    if not libstdcxx:
+        r.log("error: NVIDIA DLSS for Linux needs libstdc++.so.6 (the C++ runtime of the static NGX archive) and it was not found")
+        return False
+    tmp_lib = work / (NGX_LINUX_SO + ".part")
+    if not _run_fsr_build([zig, "c++", *common, "-shared", "-pthread", *objs, work / "libnvsdk_ngx.a", libstdcxx,
+                           "-Wl,--allow-shlib-undefined",
+                           "-Wl,--version-script=" + str(src / "exports.map"), "-ldl", "-o", tmp_lib],
+                          r, "linking NVIDIA DLSS for Linux", tag="dlss"):
+        return False
+    if not _fsr_library_magic_ok(tmp_lib, r, "NVIDIA DLSS Linux build"):
+        return False
+    d = ngx_dir(L)
+    d.mkdir(parents=True, exist_ok=True)
+    os.replace(tmp_lib, d / NGX_LINUX_SO)
+    for model_file in (NGX_MODEL_FILE, NGX_FRAMEGEN_MODEL_FILE):
+        shutil.copy2(work / model_file, d / model_file)
+    for source, dst_name in ((work / "NVIDIA-DLSS-LICENSE.txt", "NVIDIA-DLSS-LICENSE.txt"),
+                             (src / "LICENSE", "sl-ngx.LICENSE"),
+                             (src / "include" / "sl" / "LICENSE-Streamline.txt", "LICENSE-Streamline.txt")):
+        try:
+            shutil.copy2(source, d / dst_name)
+        except OSError:
+            pass
+    _ngx_add_source_line(L, "NVIDIA DLSS SDK %s, Linux_x86_64 NGX core and DLSS/DLSS-G models, taken unmodified from %s (NVIDIA RTX SDKs License; see NVIDIA-DLSS-LICENSE.txt)" % (NGX_TAG, NGX_URL))
+    _ngx_add_source_line(L, "sl-ngx (MIT) at commit %s: https://github.com/Aurora-Viewer/sl-ngx (see sl-ngx.LICENSE, LICENSE-Streamline.txt)" % SLNGX_COMMIT)
+    (d / (NGX_LINUX_SO + ".stamp")).write_text(_slngx_stamp(), encoding="utf-8")
+    r.raw_progress(1.0, "NVIDIA DLSS ready")
+    return True
+
+
+def _ensure_dlss_linux(L, r):
+    if _dlss_dll_override(L):
+        r.log("dlss: [upscale] dlss_dll is set; using the configured DLSS provider and preparing none")
+        return True
+    if dlss_ready(L):
+        return True
+    return _build_sl_ngx(L, r)
+
+
 def ensure_dlss(L, r):
-    """Fetch NVIDIA's DLSS DLLs into upscalers\\streamline (only the missing or damaged ones). True when all are there."""
+    """Fetch NVIDIA's DLSS DLLs into upscalers\\streamline (Windows) or build the Linux NGX provider. True when ready."""
     import zipfile
     if not IS_WIN:
-        # Linux: NVIDIA Streamline/DLSS has no native Linux runtime; the upscaler settings stay in the UI and the runtime
-        # falls back to the built-in TAAU/FSR path (ADR 0002, docs/LINUX.md feature matrix).
-        return False
+        return _ensure_dlss_linux(L, r)
     d = dlss_dir(L)
     files = dlss_files(L)
     todo = [n for n, sha in files.items() if not (d / n).is_file() or sha256_file(d / n) != sha]
@@ -2085,10 +2290,12 @@ def ensure_dlss(L, r):
 
 
 # ---- AMD FSR ----------------------------------------------------------------------------------------------------
-# [dlss] upscaler = fsr3/fsr4 and [dlss] frame_gen = fsr3/fsr4 use AMD's FidelityFX SDK (MIT). Windows downloads only the
-# signed Vulkan DLLs the selected features need from the pinned SDK tag; Linux has no Vulkan DLLs, so FSR 3.1 upscaling
-# and FSR 3 frame generation are built into the runtime from the SDK v2.4.0 sources, FSR 4.1.2 upscaling is built on the
-# player's PC with fsr4up-vk and FSR 4.0.2 frame generation with fsr4fg-vk from AMD's pinned v2.4.0 DLLs. Files live in
+# One FSR choice ([dlss] upscaler = fsr, [dlss] frame_gen = fsr; legacy fsr3/fsr4 are accepted as the same choice) uses
+# AMD's FidelityFX SDK (MIT). The runtime requests FSR 4 when the device/provider offers it and falls back to FSR 3.1/3
+# automatically, so Linux prepares the FSR 4 providers by default. Windows downloads the signed Vulkan DLLs the selected
+# features need from the pinned SDK tag; Linux has no Vulkan DLLs, so FSR 3.1 upscaling and FSR 3 frame generation are
+# built into the runtime from the SDK v2.4.0 sources, FSR 4.1.2 upscaling is built on the player's PC with fsr4up-vk and
+# FSR 4.0.2 frame generation with fsr4fg-vk from AMD's pinned v2.4.0 DLLs. Files live in
 # <data>/bin/upscalers/fsr3, where the runtime looks.
 FSR_TAG = "v2.4.0"
 FSR_URL = "https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/%s/Kits/FidelityFX/" % FSR_TAG
@@ -2223,7 +2430,9 @@ def _fsr_framegen_available(L):
 def _fsr_upscale_selected_ready(L):
     if not wants_fsr(L):
         return True
-    if not IS_WIN and ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr3", "fsr"):
+    # Unified fsr (and legacy fsr4) wants the FSR 4 provider beside the built-in FSR 3.1 fallback; the legacy
+    # explicit fsr3 choice needs only the FSR 3.1 that is linked into the Linux runtime.
+    if not IS_WIN and ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr3",):
         return True    # FSR 3.1 upscaling is linked into the Linux runtime
     return _fsr_upscale_available(L)
 
@@ -2243,9 +2452,9 @@ def fsr_ready(L):
     return _fsr_upscale_selected_ready(L) and _fsr_framegen_selected_ready(L)
 
 
-def _run_fsr_build(cmd, r, what, timeout=1800):
+def _run_fsr_build(cmd, r, what, timeout=1800, tag="fsr"):
     cmd = [str(c) for c in cmd]
-    r.log("fsr: " + " ".join(cmd))
+    r.log(tag + ": " + " ".join(cmd))
     try:
         p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace",
                            timeout=timeout)
@@ -2532,15 +2741,16 @@ def wants_fsr(L):
 
 
 def wants_fsr4(L):
-    return ini_get(L.ini, "dlss", "upscaler").lower() == "fsr4"
+    # fsr is the single FSR choice: prepare the FSR 4 provider it prefers (runtime falls back to FSR 3.1 on other cards).
+    return ini_get(L.ini, "dlss", "upscaler").lower() in ("fsr", "fsr4")
 
 
 def wants_fsr_framegen(L):
-    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr3", "fsr4", "3", "5")
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr", "fsr3", "fsr4", "3", "5")
 
 
 def wants_fsr4_framegen(L):
-    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr4", "5")
+    return ini_get(L.ini, "dlss", "frame_gen").lower() in ("fsr", "fsr4", "5")
 
 
 def wants_framegen(L):
@@ -2550,9 +2760,6 @@ def wants_framegen(L):
 def cmd_dlss(a):
     L = Layout(a)
     r = Reporter(L.logs / "setup.log")
-    if not IS_WIN:
-        r.log("dlss: NVIDIA Streamline/DLSS is not available on Linux (no native runtime); TAAU/FSR are used instead")
-        return EXIT_OK
     return EXIT_OK if ensure_dlss(L, r) else EXIT_FAIL
 
 

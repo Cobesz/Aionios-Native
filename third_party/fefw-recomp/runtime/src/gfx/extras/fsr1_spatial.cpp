@@ -232,4 +232,46 @@ VkImageView Fsr1Spatial::upscale(VkCommandBuffer cb, VkImageView src, VkExtent2D
     return rcas_img_.img.view;
 }
 
+bool Fsr1Spatial::sharpen_to(VkCommandBuffer cb, VkImageView src, VkExtent2D out, float sharpness, VkImage dst) {
+    if (!dev_ || !src || !dst || !out.width || !out.height) return false;
+    if (!ensure_target(rcas_img_, out, "fsr rcas")) return false;
+    VkDevice d = dev_->device();
+    image_barrier(cb, rcas_img_.img.image, rcas_img_.initialised ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT | VK_ACCESS_2_SHADER_READ_BIT);
+    rcas_img_.initialised = true;
+    RcasPush pc = {};
+    fsr1_rcas_consts(pc.con, (1.0f - std::clamp(sharpness, 0.0f, 1.0f)) * 2.0f);
+    pc.opt[0] = 0.0f;   // SDR display-encoded [0,1] input
+    pc.opt[1] = static_cast<float>(out.width);
+    pc.opt[2] = static_cast<float>(out.height);
+    pc.opt[3] = 1.0f;
+    VkDescriptorSet set = rcas_sets_[next_rcas_];
+    next_rcas_ = (next_rcas_ + 1) % kSetRing;
+    VkDescriptorImageInfo si = {VK_NULL_HANDLE, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorImageInfo di = {VK_NULL_HANDLE, rcas_img_.img.view, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet w[2] = {{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}, {VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET}};
+    w[0].dstSet = set; w[0].dstBinding = 0; w[0].descriptorCount = 1; w[0].descriptorType = VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE; w[0].pImageInfo = &si;
+    w[1].dstSet = set; w[1].dstBinding = 1; w[1].descriptorCount = 1; w[1].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; w[1].pImageInfo = &di;
+    vkUpdateDescriptorSets(d, 2, w, 0, nullptr);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, rcas_);
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, rcas_layout_, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(cb, rcas_layout_, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof pc, &pc);
+    vkCmdDispatch(cb, (out.width + 15) / 16, (out.height + 15) / 16, 1);
+    image_barrier(cb, rcas_img_.img.image, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                  VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT);
+    VkImageBlit r = {};
+    r.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.srcOffsets[1] = {static_cast<int32_t>(out.width), static_cast<int32_t>(out.height), 1};
+    r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    r.dstOffsets[1] = {static_cast<int32_t>(out.width), static_cast<int32_t>(out.height), 1};
+    vkCmdBlitImage(cb, rcas_img_.img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r, VK_FILTER_NEAREST);
+    image_barrier(cb, rcas_img_.img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_GENERAL,
+                  VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
+                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT | VK_ACCESS_2_SHADER_WRITE_BIT);
+    ++frames_;
+    return true;
+}
+
 }  // namespace nxrt::extras

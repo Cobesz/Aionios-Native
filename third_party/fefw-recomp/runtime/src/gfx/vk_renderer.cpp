@@ -59,6 +59,8 @@ const ImageState kAcquireUndefined = {VK_IMAGE_LAYOUT_UNDEFINED, VK_PIPELINE_STA
 const ImageState kColorAtt = {VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                               VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT};
 const ImageState kTransferSrc = {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+const ImageState kGeneral = {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+                             VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
 const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_NONE, 0};
 
 }  // namespace
@@ -154,6 +156,7 @@ struct Renderer::Impl {
     Device* dev = nullptr;
     RendererDesc desc;
     bool headless = false;
+    bool presenter_mode = false;   // Linux DLSS-G: sl-ngx presenter owns the surface swapchain; targets are offscreen
 
     PresentMode requested = PresentMode::Fifo, active = PresentMode::Fifo;
     // A Linux FIFO swapchain throttled by the compositor switches to mailbox (or immediate) for this session;
@@ -378,7 +381,7 @@ struct Renderer::Impl {
     void destroy_targets() {
         for (auto& t : targets) {
             if (t.render_done) { vkDestroySemaphore(vk(), t.render_done, nullptr); vk_gauge_semaphores().sub(1); }
-            if (headless) {
+            if (t.owned.image) {
                 dev->destroy_image(t.owned);
             } else if (t.view) {
                 vkDestroyImageView(vk(), t.view, nullptr);
@@ -407,6 +410,10 @@ struct Renderer::Impl {
     }
 
     bool recreate(uint32_t want_w, uint32_t want_h) {
+#ifndef _WIN32
+        extras::framegen_presenter_teardown();   // stop the sl-ngx presenter before waiting on the device
+#endif
+        presenter_mode = false;
         dev->wait_idle();
         built_kind = live_kind();
         const extras::OutputKind wanted = built_kind;
@@ -513,6 +520,66 @@ struct Renderer::Impl {
     uint32_t images = std::max(caps.minImageCount + (active == PresentMode::Mailbox ? 1u : 0u) + 1u, desc.frames_in_flight + 1u);
     if (want_images > 0) images = std::max(static_cast<uint32_t>(want_images), caps.minImageCount);
         if (caps.maxImageCount) images = std::min(images, caps.maxImageCount);
+
+#ifndef _WIN32
+        // Linux DLSS-G: sl-ngx's presenter owns the surface swapchain and copies the generated and rendered frames from
+        // our offscreen targets. It needs SDR 8-bit colour and one of the surface's 8-bit formats.
+        if (extras::framegen_presenter_wanted() && got == extras::OutputKind::Sdr8 &&
+            (chosen.format == VK_FORMAT_B8G8R8A8_UNORM || chosen.format == VK_FORMAT_R8G8B8A8_UNORM || chosen.format == VK_FORMAT_A8B8G8R8_UNORM_PACK32)) {
+            ImageDesc probe;
+            probe.format = chosen.format;
+            probe.width = ext.width;
+            probe.height = ext.height;
+            probe.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT |
+                          VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+            std::string why;
+            if (dev->image_supported(probe, &why)) {
+                destroy_targets();
+                if (swapchain) {
+                    if (latency) latency->swapchain_destroyed(swapchain);
+                    vkDestroySwapchainKHR(vk(), swapchain, nullptr);
+                    vk_gauge_swapchains().sub(1);
+                    swapchain = VK_NULL_HANDLE;
+                }
+                extras::framegen_swapchain_reset();
+                if (extras::framegen_presenter_setup(dev, surf, ext, chosen.format, chosen.colorSpace)) {
+                    const uint32_t count = std::max<uint32_t>(3u, desc.frames_in_flight + 2u);
+                    bool ok = true;
+                    for (uint32_t i = 0; i < count && ok; ++i) {
+                        ImageDesc id = probe;
+                        id.name = "DLSS-G presenter target";
+                        Target t;
+                        std::string why2;
+                        if (dev->create_image(id, &t.owned, &why2) != VK_SUCCESS) {
+                            NXLOG_E(kTag, "DLSS-G presenter target %ux%u: %s", ext.width, ext.height, why2.c_str());
+                            ok = false;
+                            break;
+                        }
+                        t.image = t.owned.image;
+                        t.view = t.owned.view;
+                        targets.push_back(t);
+                    }
+                    if (ok) {
+                        set_kind(got, chosen.colorSpace, chosen.format);
+                        extent = ext;
+                        active = PresentMode::Fifo;
+                        dirty = false;
+                        presenter_mode = true;
+                        st.swapchain_creates++;
+                        log_report(ReportField::Display, "display %ux%u SDR present dlss-ngx", ext.width, ext.height);
+                        NXLOG_I(kTag, "swapchain owned by the sl-ngx presenter: %ux%u, %u targets, format %d", ext.width, ext.height, count, static_cast<int>(chosen.format));
+                        return true;
+                    }
+                    destroy_targets();
+                    extras::framegen_presenter_teardown();
+                }
+            } else {
+                NXLOG_W(kTag, "DLSS-G offscreen target format %d cannot be made (%s): ordinary presentation", static_cast<int>(chosen.format), why.c_str());
+            }
+        } else if (extras::framegen_presenter_wanted() && got != extras::OutputKind::Sdr8) {
+            NXLOG_W(kTag, "DLSS Frame Generation needs SDR output (HDR is on): ordinary presentation");
+        }
+#endif
 
         VkSwapchainKHR old = swapchain;
         VkSwapchainCreateInfoKHR ci = {VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};
@@ -750,6 +817,15 @@ bool Renderer::begin_frame(FrameInfo* out) {
     s.read_timestamps(slot);
 
     uint32_t idx = 0;
+#ifndef _WIN32
+    if (!s.headless && s.presenter_mode) {
+        idx = static_cast<uint32_t>(s.frame_number % s.targets.size());
+        if (!extras::framegen_presenter_wait_image(s.targets[idx].image)) {
+            s.st.skipped++;
+            return false;
+        }
+    } else
+#endif
     if (s.headless) {
         idx = static_cast<uint32_t>(s.frame_number % s.targets.size());
     } else {
@@ -823,6 +899,13 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         barrier(slot.cmd, t.image, kColorAtt, kColorAtt);
         s.overlay(s.info);
     }
+    const bool presenter = s.presenter_mode;
+    if (presenter) {
+        barrier(slot.cmd, t.image, kColorAtt, kGeneral);
+#ifndef _WIN32
+        extras::framegen_presenter_evaluate(slot.cmd, t.image, t.view, s.format, s.extent);
+#endif
+    }
     s.info.scene_depth_view = VK_NULL_HANDLE;
     s.info.scene_depth_layout = VK_IMAGE_LAYOUT_UNDEFINED;
 
@@ -837,7 +920,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
     }
     if (cap) {
-        barrier(slot.cmd, t.image, kColorAtt, kTransferSrc);
+        barrier(slot.cmd, t.image, presenter ? kGeneral : kColorAtt, kTransferSrc);
         VkBufferImageCopy2 region = {VK_STRUCTURE_TYPE_BUFFER_IMAGE_COPY_2};
         region.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         region.imageExtent = {w, h, 1};
@@ -857,7 +940,10 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         di.memoryBarrierCount = 1;
         di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(slot.cmd, &di);
-        if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+        if (presenter) barrier(slot.cmd, t.image, kTransferSrc, kGeneral);
+        else if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+    } else if (presenter) {
+        // already in GENERAL for the sl-ngx presenter
     } else if (!s.headless) {
         barrier(slot.cmd, t.image, kColorAtt, kPresent);
     }
@@ -870,7 +956,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
 
     VkSemaphoreSubmitInfo waits[3] = {};
     uint32_t nwaits = 0;
-    if (!s.headless) {
+    if (!s.headless && !presenter) {
         waits[nwaits].sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
         waits[nwaits].semaphore = slot.acquire;
         waits[nwaits].stageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
@@ -901,10 +987,21 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     VkSubmitInfo2 si = {VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
     si.commandBufferInfoCount = static_cast<uint32_t>(cbs.size());
     si.pCommandBufferInfos = cbs.data();
-    VkSemaphoreSubmitInfo signals[4] = {};
+    VkSemaphoreSubmitInfo signals[6] = {};
     si.waitSemaphoreInfoCount = nwaits;
     si.pWaitSemaphoreInfos = nwaits ? waits : nullptr;
-    if (!s.headless) signals[si.signalSemaphoreInfoCount++] = signal;
+    if (!s.headless && !presenter) signals[si.signalSemaphoreInfoCount++] = signal;
+    VkSemaphore presenter_ready = VK_NULL_HANDLE;
+    uint64_t presenter_ready_value = 0;
+#ifndef _WIN32
+    if (presenter && extras::framegen_presenter_next_ready(&presenter_ready, &presenter_ready_value)) {
+        VkSemaphoreSubmitInfo& rs = signals[si.signalSemaphoreInfoCount++];
+        rs = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+        rs.semaphore = presenter_ready;
+        rs.value = presenter_ready_value;
+        rs.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+    }
+#endif
     if (prefix && prefix->timeline) {
         VkSemaphoreSubmitInfo& tl = signals[si.signalSemaphoreInfoCount++];
         tl = {VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -923,7 +1020,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
     // low latency markers go outside the queue lock (they take it themselves: the validation layer wants calls on one swapchain from different threads apart)
     uint64_t present_id = 0;
     uint64_t probe_value = 0;
-    if (!s.headless && s.latency) {
+    if (!s.headless && !presenter && s.latency) {
         const auto pt0 = std::chrono::steady_clock::now();
         const uint64_t id = s.latency->present_begin();
         const double pms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - pt0).count();
@@ -977,7 +1074,7 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         else if (submit_r == VK_SUCCESS && probe_value) s.probe_published.store(probe_value);
         if (prefix) prefix->submitted = submit_r == VK_SUCCESS;
-        if (submit_r == VK_SUCCESS && !s.headless) {
+        if (submit_r == VK_SUCCESS && !s.headless && !presenter) {
             VkPresentInfoKHR pi = {VK_STRUCTURE_TYPE_PRESENT_INFO_KHR};
             pi.waitSemaphoreCount = 1;
             pi.pWaitSemaphores = &t.render_done;
@@ -1036,8 +1133,16 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
 #endif
             s.last_present_end_ns = present_end_ns;
         }
+#ifndef _WIN32
+        if (submit_r == VK_SUCCESS && presenter) {
+            if (presenter_ready) {
+                extras::framegen_presenter_handover(t.image, t.view, s.format, s.extent);
+                s.st.presents++;
+            }
+        }
+#endif
     }
-    if (!s.headless && s.latency) s.latency->present_end();
+    if (!s.headless && !presenter && s.latency) s.latency->present_end();
     s.st.frames++;
     s.frame_number++;
     {   // [gfx] log_fps = 1: one line per second with the presented frame rate and the GPU time of the present command buffer (output pass, FSR 1)

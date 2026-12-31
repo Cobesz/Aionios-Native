@@ -82,9 +82,18 @@ class FsrDownloadTests(unittest.TestCase):
         self.assertIn("could not be downloaded", self.lines[-1])
 
     def test_which_choices_want_it(self):
-        for word, want in (("fsr3", True), ("FSR4", True), ("dlss", False), ("taau", False), ("", False)):
+        for word, want in (("fsr", True), ("fsr3", True), ("FSR4", True), ("dlss", False), ("taau", False), ("", False)):
             self.L.ini.write_text("[dlss]\nupscaler = %s\n" % word, encoding="utf-8")
             self.assertEqual(setup.wants_fsr(self.L), want, word)
+
+    def test_unified_fsr_prepares_the_fsr4_provider(self):
+        for word, want in (("fsr", True), ("FSR", True), ("fsr4", True), ("fsr3", False), ("taau", False)):
+            self.L.ini.write_text("[dlss]\nupscaler = %s\n" % word, encoding="utf-8")
+            self.assertEqual(setup.wants_fsr4(self.L), want, word)
+        for word, want_fg, want_fsr4 in (("fsr", True, True), ("fsr4", True, True), ("fsr3", True, False), ("0", False, False)):
+            self.L.ini.write_text("[dlss]\nframe_gen = %s\n" % word, encoding="utf-8")
+            self.assertEqual(setup.wants_fsr_framegen(self.L), want_fg, word)
+            self.assertEqual(setup.wants_fsr4_framegen(self.L), want_fsr4, word)
 
     def test_custom_fsr_dll_needs_no_download(self):
         self.L.ini.write_text("[dlss]\nupscaler = fsr4\n[upscale]\nfsr_dll = C:/missing/custom.dll\n", encoding="utf-8")
@@ -143,6 +152,25 @@ class FsrLinuxTests(unittest.TestCase):
         self.assertEqual(self.server.asked, [])
         self.assertTrue(setup.fsr_ready(self.L))
         self.assertIn("built into the Linux runtime", self.lines[-1])
+
+    def test_unified_fsr_builds_the_fsr4_library_on_linux(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr\n", encoding="utf-8")
+        src = self.source()
+        cmds = []
+
+        def fake_run(cmd, r, what, timeout=1800):
+            cmds.append([str(c) for c in cmd])
+            if "-shared" in cmds[-1]:
+                Path(cmds[-1][cmds[-1].index("-o") + 1]).write_bytes(b"\x7fELF" + b"\0" * 12)
+            return True
+
+        with mock.patch.object(setup, "_fsr4up_source", return_value=src), \
+             mock.patch.object(setup, "_run_fsr_build", side_effect=fake_run):
+            self.assertFalse(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+            self.assertTrue(setup.fsr_ready(self.L))
+        self.assertTrue((setup.fsr_dir(self.L) / setup.FSR_LINUX_SO).is_file())
+        self.assertIn("--dll", cmds[0])
 
     def test_fsr4_downloads_amd_files_and_builds_the_linux_library(self):
         self.L.ini.write_text("[dlss]\nupscaler = fsr4\n", encoding="utf-8")
@@ -301,9 +329,12 @@ class FsrSelectionTests(unittest.TestCase):
         self.assertFalse(setup.fsr_ready(self.L))
 
     def test_which_choices_want_frame_generation(self):
-        for word, want in (("fsr3", True), ("fsr4", True), ("FSR3", True), ("0", False), ("1", False), ("dynamic", False)):
+        for word, want in (("fsr", True), ("fsr3", True), ("fsr4", True), ("FSR", True), ("FSR3", True), ("0", False), ("1", False), ("dynamic", False)):
             self.L.ini.write_text("[dlss]\nframe_gen = %s\n" % word, encoding="utf-8")
             self.assertEqual(setup.wants_fsr_framegen(self.L), want, word)
+        for word, want in (("fsr", True), ("fsr4", True), ("fsr3", False), ("0", False)):
+            self.L.ini.write_text("[dlss]\nframe_gen = %s\n" % word, encoding="utf-8")
+            self.assertEqual(setup.wants_fsr4_framegen(self.L), want, word)
 class UnifiedFsrSelectionTests(unittest.TestCase):
     """Upscaling and frame generation prepare independently, including both FSR 4 options together."""
 
@@ -343,6 +374,21 @@ class UnifiedFsrSelectionTests(unittest.TestCase):
 
     def test_windows_both_fsr4_options_download_both_dlls(self):
         self.L.ini.write_text("[dlss]\nupscaler = fsr4\nframe_gen = fsr4\n", encoding="utf-8")
+        got = []
+        def fake_fetch(name, dest, r, done0, total):
+            got.append(name)
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x")
+            return True
+        with mock.patch.object(setup, "_fetch_fsr_file", side_effect=fake_fetch):
+            self.assertFalse(setup.fsr_ready(self.L))
+            self.assertTrue(setup.ensure_fsr(self.L, self.r))
+            self.assertTrue(setup.fsr_ready(self.L))
+        self.assertEqual(set(got), {"amd_fidelityfx_loader_vk.dll", "amd_fidelityfx_upscaler_vk.dll",
+                                    "amd_fidelityfx_framegeneration_vk.dll", "amd_fidelityfx.license.md"})
+
+    def test_windows_unified_fsr_downloads_both_dlls(self):
+        self.L.ini.write_text("[dlss]\nupscaler = fsr\nframe_gen = fsr\n", encoding="utf-8")
         got = []
         def fake_fetch(name, dest, r, done0, total):
             got.append(name)

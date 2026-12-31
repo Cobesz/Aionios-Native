@@ -40,6 +40,7 @@
 #include "nxrt/platform.h"
 #include "nxrt/services_api.h"
 #include "extras/framegen.h"
+#include "extras/framegen_ffx.h"
 #include "extras/nav_ribbon.h"
 #include "extras/overlay_composite.h"
 #include "fps_stats.h"
@@ -1697,7 +1698,8 @@ void Overlay::Impl::draw_perf_hud(const FrameInfo& f, double now_s) {
     draw_kv(y, cCyan, zh ? "超分 / 缩放" : "Scaling", scale_str.c_str()); y += line_h;
 
     if (fg.requested) {
-        const char* fg_kind = fg.mode == 3 ? "FSR 3 FG" : fg.mode == 5 ? "FSR 4 FG" : fg.mode == 4 ? "DLSS FG (dynamic)" : "DLSS FG";
+        const char* fg_kind = fg.mode == 3 ? (extras::ffx_fg_is_fsr4() ? "FSR 4 FG" : "FSR 3 FG")
+                              : fg.mode == 4 ? "DLSS FG (dynamic)" : "DLSS FG";
         if (fg_live) std::snprintf(buf1, sizeof buf1, zh ? "%s (%.0f 帧)" : "%s (%.0f FPS)", fg_kind, fg.shown_fps);
         else if (fg.active) std::snprintf(buf1, sizeof buf1, zh ? "%s (已开启)" : "%s (On)", fg_kind);
         else if (fg.available) std::snprintf(buf1, sizeof buf1, zh ? "%s (待机)" : "%s (Standby)", fg_kind);

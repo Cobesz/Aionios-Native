@@ -2,7 +2,7 @@
 // AMD FSR 3.1 and FSR 4 through the FidelityFX API (temporal.h). On Windows the Vulkan DLLs are loaded at run time: the FSR SDK v2.4.0 pair
 // amd_fidelityfx_loader_vk.dll + amd_fidelityfx_upscaler_vk.dll (MIT, signed), or the v1.1.4 amd_fidelityfx_vk.dll; [upscale] fsr_dll names
 // one explicitly, otherwise upscalers\fsr3\ (where the launcher's download puts them) or the executable's folder is searched. One upscaler DLL
-// holds both: [dlss] upscaler = fsr3 asks it for 3.1, fsr4 for 4.x, which it offers on the Radeon cards AMD supports only; elsewhere fsr4 runs as 3.1.
+// holds both: the single [dlss] upscaler = fsr choice asks it for 4.x, which it offers on the Radeon cards AMD supports only; elsewhere it runs 3.1.
 // On Linux, FSR 3.1 is built into the runtime from the FidelityFX SDK v2.4.0 sources (MIT, cmake/ffx_framegen.cmake), because AMD publishes only
 // Windows Vulkan DLLs; FSR 4.1.2 uses a Linux amd_fidelityfx_upscaler_vk.so built from AMD's SDK v2.4.0 DLL (third_party/fsr4up-vk,
 // tools/setup/xc3_setup.py fsr), looked up in the same places with the .so extension. If it is missing or the card cannot run it, FSR 3.1 runs.
@@ -128,6 +128,7 @@ FfxApiResource resource(const TemporalImage& t, uint32_t state, uint32_t usage) 
 struct FsrFlags {
     bool hdr = true;
     bool auto_exposure = true;
+    bool auto_exposure_set = false;   // fsr_flags.txt named it explicitly (developer A/B)
     bool non_linear = false;
 };
 
@@ -161,8 +162,10 @@ FsrFlags read_fsr_flags() {
             if (*c >= 'A' && *c <= 'Z') *c = static_cast<char>(*c - 'A' + 'a');
         bool v = false;
         if (flag_line(line, "hdr", &v)) fl.hdr = v;
-        else if (flag_line(line, "auto_exposure", &v)) fl.auto_exposure = v;
-        else if (flag_line(line, "non_linear", &v)) fl.non_linear = v;
+        else if (flag_line(line, "auto_exposure", &v)) {
+            fl.auto_exposure = v;
+            fl.auto_exposure_set = true;
+        } else if (flag_line(line, "non_linear", &v)) fl.non_linear = v;
     }
     std::fclose(fp);
     return fl;
@@ -576,12 +579,13 @@ private:
         be.deviceContext.vkDevice = dev_->device();
         be.deviceContext.vkPhysicalDevice = dev_->physical();
         be.deviceContext.vkDeviceProcAddr = fx_device_proc;
-        // [dlss] upscaler (fsr3 or fsr4) picks the provider: the 4.x DLL carries both implementations (its strings list
-        // fsr3upscaler and fsr4_*; the provider names are "3.1.6" and "4.1.2"), and without an override the DLL hands
-        // out the newest one. FFX selects a version with ffxQuery(GET_VERSIONS) + ffxOverrideVersion chained into the
-        // create desc. The FSR 4 model used to be unusable on RDNA2 (0.1 fps, HANDOVER 92); that was the cost of the
-        // model before the optimisations, and it is no longer the reason to prefer 3.1.
-        // read per context, not once per process: switching [dlss] upscaler away from fsr3 and back re-reads it, so the
+        // [dlss] upscaler = fsr picks the newest provider: the 4.x DLL carries both implementations (its strings list
+        // fsr3upscaler and fsr4_*; the provider names are "3.1.6" and "4.1.2"), and ffx_version_for asks for 4.x when
+        // available. FFX selects a version with ffxQuery(GET_VERSIONS) + ffxOverrideVersion chained into the create
+        // desc, falling back to 3.1 when the card is not offered 4.x. The FSR 4 model used to be unusable on RDNA2
+        // (0.1 fps, HANDOVER 92); that was the cost of the model before the optimisations, and it is no longer the
+        // reason to prefer 3.1.
+        // read per context, not once per process: switching [dlss] upscaler away from fsr and back re-reads it, so the
         // ini can change without a restart (the version list itself is only logged when it changes)
         const std::string want_version = effective_want_version();
         ffxOverrideVersion ov = {};
@@ -626,13 +630,19 @@ private:
         // path can be A/B'd against the plain non-linear one the NS1 recomp's FSR 4.1.2 runs on this same driver.
         const FsrFlags fl = read_fsr_flags();
         non_linear_ = fl.non_linear;
+        // FSR 4's auto-exposure pass can read a padded input as black and emit an entirely black frame every few frames
+        // (AMD FidelityFX SDK issues #192/#218; seen as intermittent black flicker on RX 9070 XT). Its exposure change is
+        // negligible in practice (A/B on XC3: mean brightness 45.0 with auto exposure vs 45.2 without), so FSR 4 runs
+        // without auto exposure by default. FSR 3.1 keeps it, and fsr_flags.txt still overrides both for A/B tests.
+        const bool fsr4_ctx = api4 || source_ == Source::SoFsr4;
+        const bool auto_exposure = fl.auto_exposure_set ? fl.auto_exposure : !fsr4_ctx;
         uint32_t create_flags = depth_inverted_ ? FFX_UPSCALE_ENABLE_DEPTH_INVERTED : 0u;
         if (fl.hdr) create_flags |= FFX_UPSCALE_ENABLE_HIGH_DYNAMIC_RANGE;
-        if (fl.auto_exposure) create_flags |= FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
+        if (auto_exposure) create_flags |= FFX_UPSCALE_ENABLE_AUTO_EXPOSURE;
         if (fl.non_linear) create_flags |= FFX_UPSCALE_ENABLE_NON_LINEAR_COLORSPACE;
         if (mv_jittered_) create_flags |= FFX_UPSCALE_ENABLE_MOTION_VECTORS_JITTER_CANCELLATION;
         cd.flags = create_flags;
-        NXLOG_I(kTag, "create flags: hdr %d, auto exposure %d, non linear %d (0x%x)", fl.hdr ? 1 : 0, fl.auto_exposure ? 1 : 0,
+        NXLOG_I(kTag, "create flags: hdr %d, auto exposure %d, non linear %d (0x%x)", fl.hdr ? 1 : 0, auto_exposure ? 1 : 0,
                 fl.non_linear ? 1 : 0, static_cast<unsigned>(create_flags));
         cd.maxRenderSize = {render.width, render.height};
         cd.maxUpscaleSize = {out.width, out.height};
@@ -859,7 +869,15 @@ std::string ffx_version_for(const std::string& upscaler) {
     std::string u = upscaler;
     for (char& c : u)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
-    return u == "fsr4" ? "4" : nxrt::config_get_str("upscale", "fsr_version", "3.1");
+    // One FSR choice: always ask for FSR 4 when the provider offers it for this device; make() and the Linux router
+    // fall back to FSR 3.1/FSR 3 when it does not. Legacy fsr3/fsr4 words from older configs mean the same choice.
+    // [upscale] fsr_version is the developer override (e.g. "3.1" to force FSR 3.1 on a card that offers FSR 4).
+    if (u == "fsr" || u == "fsr3" || u == "fsr4") {
+        const std::string dev = nxrt::config_get_str("upscale", "fsr_version", "");
+        if (!dev.empty() && dev != "auto") return dev;
+        return "4";
+    }
+    return nxrt::config_get_str("upscale", "fsr_version", "3.1");
 }
 
 void set_ffx_version_live(const char* version) {

@@ -290,6 +290,12 @@ def main(argv=None):
     if not (fsr4fg / "src" / "fsr4fg.cpp").is_file():
         raise SystemExit("missing third_party/fsr4fg-vk source")
     copy_tree(fsr4fg, eng / "fsr4fg-vk", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    # Linux builds NVIDIA DLSS/DLAA on the player's PC via the MIT sl-ngx provider and NVIDIA's DLSS SDK; the engine reads
+    # sl-ngx beside itself alongside fsr4up-vk's Vulkan headers.
+    slngx = REPO / "third_party" / "sl-ngx"
+    if not (slngx / "src" / "sl_ngx.cpp").is_file():
+        raise SystemExit("missing third_party/sl-ngx source")
+    copy_tree(slngx, eng / "sl-ngx", ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
     # ---- runtime ---------------------------------------------------------------------------------------------------
     rt = root / "runtime"
