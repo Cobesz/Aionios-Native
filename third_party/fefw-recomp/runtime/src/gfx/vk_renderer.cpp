@@ -63,6 +63,8 @@ const ImageState kTransferSrc = {VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_PIPELI
 const ImageState kGeneral = {VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
                              VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT};
 const ImageState kPresent = {VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_PIPELINE_STAGE_2_NONE, 0};
+// AMD's frame generation swapchain hands out images of its own and reads the finished picture from them itself.
+const ImageState kPresentToFfx = {VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_NONE, 0};
 
 }  // namespace
 
@@ -956,11 +958,11 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         di.pMemoryBarriers = &mb;
         vkCmdPipelineBarrier2(slot.cmd, &di);
         if (presenter) barrier(slot.cmd, t.image, kTransferSrc, kGeneral);
-        else if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, kPresent);
+        else if (!s.headless) barrier(slot.cmd, t.image, kTransferSrc, extras::framegen_swapchain_owned() ? kPresentToFfx : kPresent);
     } else if (presenter) {
         // already in GENERAL for the sl-ngx presenter
     } else if (!s.headless) {
-        barrier(slot.cmd, t.image, kColorAtt, kPresent);
+        barrier(slot.cmd, t.image, kColorAtt, extras::framegen_swapchain_owned() ? kPresentToFfx : kPresent);
     }
     if (slot.queries) {
         vkCmdWriteTimestamp2(slot.cmd, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, slot.queries, 1);
