@@ -55,7 +55,8 @@ struct Menu {
     Host host;
     std::filesystem::path ini = std::filesystem::temp_directory_path() / "nxrt_panel_test.ini";
 
-    explicit Menu(const char* text = "") {
+    explicit Menu(const char* text = "", const char* lang = "en") {
+        host.now.fps.menu_lang = lang;
         std::ofstream(ini, std::ios::binary) << text;
         nxrt::config_load_file(ini.string().c_str());
         ImGui::CreateContext();
@@ -131,7 +132,7 @@ NXTEST_ALONE(opens_on_the_presets) {
 
 // The list of all settings (an empty search) and the pages hold the same ones, and each row can be shown and used.
 NXTEST_ALONE(every_setting_is_on_a_page) {
-    Menu m;
+    Menu m("", "zh");
     std::set<std::string> all, seen;
     for (int lang = 0; lang < 2; ++lang) {
         CHECK(m.enter("go:search"));
@@ -144,16 +145,15 @@ NXTEST_ALONE(every_setting_is_on_a_page) {
             CHECK(ok);
         }
         m.key(ImGuiKey_Escape);
-        m.page(8);                      // the other language, there and back
+        if (lang) break;
+        m.page(8);                      // from Chinese to English
         CHECK(m.to("menu_lang"));
+        seen.insert("menu_lang");
         m.key(ImGuiKey_RightArrow);
         m.frames(40);
-        if (lang) break;
+        CHECK(m.find("menu_lang") == nullptr);      // the font of this test has no Chinese, so English does not offer it
         m.page(4);
     }
-    m.key(ImGuiKey_LeftArrow);
-    m.frames(40);
-    m.page(4);
     const auto note = [&] { for (const panel::Item& i : panel::shown()) if (i.kind == Kind::Row) seen.insert(i.id); };
     for (int p = 0; p < 12; ++p) {
         note();

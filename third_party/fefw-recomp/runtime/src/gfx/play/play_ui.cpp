@@ -74,6 +74,8 @@ const ImU32 kColGrey = IM_COL32(105, 120, 136, 255);
 bool g_zh = false;
 bool g_edit_hud = false;   // the "Edit HUD" card was picked: the editor opens on the next frame
 const char* tr(const char* zh, const char* en) { return g_zh ? zh : en; }
+// A Linux system need not have a Chinese font (overlay.cpp): there the menu does not offer Chinese, which would be a row of question marks.
+bool can_draw_chinese() { return ImGui::GetFont()->IsGlyphInFont(0x4E2D); }
 
 // ---- Static option tables -----------------------------------------------------------------------------------------------------------
 constexpr int kWindowModeCount = 3;
@@ -2466,7 +2468,8 @@ void tab_overlay(UiHost& host, const LiveStatus& live, Page& p, float bottom_h) 
     {
         static const char* const kLangs[] = {"简体中文", "English"};
         int lang = g_zh ? 0 : 1;
-        if (card_choice("menu_lang", "菜单界面语言", "Menu language",
+        if ((g_zh || can_draw_chinese()) &&
+            card_choice("menu_lang", "菜单界面语言", "Menu language",
                         "在简体中文与英文之间实时切换当前 F1 设置菜单的显示语言，并自动保存到 controls.ini。",
                         "Switches the F1 settings menu between Simplified Chinese and English (saved automatically).",
                         &lang, kLangs, kLangs, 2, false, true)) {

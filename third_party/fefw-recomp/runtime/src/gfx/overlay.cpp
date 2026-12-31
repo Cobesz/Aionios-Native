@@ -828,7 +828,21 @@ std::unique_ptr<Overlay> Overlay::create(const Context& ctx, std::string* error)
         }
         if (!font_loaded) {
             io.Fonts->AddFontDefaultVector();
-            NXLOG_I(kTag, "overlay font: default vector fallback");
+            // Linux: the characters that font lacks (the Chinese menu, the names from the game's own tables) from the system's Noto Sans CJK,
+            // where Fedora, Arch and SteamOS, and Debian and Ubuntu keep it. Its third face is the simplified Chinese one.
+            const char* cjk = nullptr;
+            for (const char* path : {"/usr/share/fonts/google-noto-sans-cjk-fonts/NotoSansCJK-Regular.ttc", "/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",
+                                     "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc"}) {
+                if (!std::filesystem::exists(path, ec) || ec) continue;
+                ImFontConfig mc;
+                mc.MergeMode = true;
+                mc.FontNo = 2;
+                if (io.Fonts->AddFontFromFileTTF(path, 0.0f, &mc) != nullptr) {
+                    cjk = path;
+                    break;
+                }
+            }
+            NXLOG_I(kTag, "overlay font: default vector fallback, Chinese from %s", cjk ? cjk : "nowhere");
         }
     }
     play::panel::add_fonts(io.Fonts);   // after the main one, which stays the default

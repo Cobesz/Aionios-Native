@@ -319,6 +319,7 @@ void first_look(UiHost& host) {
     Page& p = settings_page();
     if (!p.loaded) {
         p.edit = host.settings();
+        g_zh = p.edit.fps.menu_lang != "en";
         refresh_out_text(p);
         p.loaded = true;
     }
@@ -615,7 +616,7 @@ void build(UiHost& host, const Page& p) {
     v.title = title(s.page);
     v.own = s.page == kReport;
     v.zh = g_zh;
-    v.lang = g_zh ? "EN" : "中文";
+    v.lang = g_zh ? "EN" : can_draw_chinese() ? "中文" : "";
     v.rail.clear();
     for (int i = 0; i < kRailPages; ++i) v.rail.push_back({i, kInfo[i].icon, title(i)});
     switch (s.page) {
