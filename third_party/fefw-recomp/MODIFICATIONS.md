@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/extras/{framegen_ffx.cpp,framegen_ffx.h,lowlat.cpp}` | 2026-12-31 | Leave NVIDIA Reflex off while FSR frame generation is chosen: AMD's swapchain is not made with Reflex's structure in its chain, so generation never started on NVIDIA cards |
 | `runtime/src/gfx/{vk_renderer.cpp,extras/temporal_ffx.cpp,extras/fsr1_spatial.cpp}` | 2026-12-31 | Tell FSR the layout its colour, depth and motion images are really in, hand the finished picture to AMD's frame generation swapchain in the layout it reads it in, and allow the FSR sharpening image to be copied from. |
 | `runtime/platform/linux/{win32_compat.cpp,win32_compat_core.inc}`, `runtime/tests/test_memory.cpp` | 2026-12-31 | Linux: ask the kernel about one memory mapping (`PROCMAP_QUERY`, Linux 6.11) instead of reading the whole list of them, which took longer the longer a session lasted and stopped the game while it loaded the world around the party (#95, #86). Older kernels keep the old way. |
 | `runtime/include/nxrt/gfx.h`, `runtime/src/gfx/{vk_renderer.cpp,play/play_report.cpp}` | 2026-12-31 | A screenshot can leave a half size copy beside it when its file is larger than a given size; F8 asks for one over 12 MiB, for the F1 report. Sending a report may take four minutes. |

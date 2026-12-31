@@ -1202,6 +1202,11 @@ bool ffx_fg_swapchain_active() {
     return f.sc_ctx && f.sc && !f.failed;
 }
 
+bool ffx_fg_takes_swapchain() {
+    Ffx& f = g();
+    return f.orig_create && !f.failed && f.mode == 3;
+}
+
 bool ffx_fg_is_fsr4() {
     return g().fsr4;
 }

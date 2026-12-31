@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Low-latency modes (include/nxrt/lowlat.h): NVIDIA Reflex (VK_NV_low_latency2) and AMD Anti-Lag 2 (VK_AMD_anti_lag).
 #include "nxrt/lowlat.h"
+#include "extras/framegen_ffx.h"
 #include "extras/temporal.h"
 
 #include <algorithm>
@@ -201,6 +202,12 @@ LowLatency::LowLatency(gfx::Device& dev) : impl_(new Impl) {
         s.cfg.mode = LatencyMode::Off;
     }
     const gfx::DeviceFeatures& f = dev.features();
+    // Reflex works on the swapchain itself. AMD's one refuses to be made with Reflex's VkSwapchainLatencyCreateInfoNV in the chain, and its
+    // handle is AMD's own object, which the driver's Reflex calls must not get. Anti-Lag takes no swapchain and stays.
+    if (f.low_latency2 && ffx_fg_takes_swapchain()) {
+        if (s.cfg.mode != LatencyMode::Off) NXLOG_I(kTag, "FSR frame generation has the swapchain: NVIDIA Reflex stays off");
+        s.cfg.mode = LatencyMode::Off;
+    }
     if (s.cfg.mode != LatencyMode::Off) {
         if (f.low_latency2) { s.reflex = true; backend_ = Backend::Reflex; }
         else if (f.anti_lag) { s.antilag = true; backend_ = Backend::AntiLag; }

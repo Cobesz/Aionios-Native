@@ -47,6 +47,9 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& f);
 uint64_t ffx_fg_present_count();   // presents of the FFX swapchain so far (generated ones included)
 // True while the renderer's swapchain is the FFX replacement: the present call is made without the device queue lock.
 bool ffx_fg_swapchain_active();
+// FSR frame generation is chosen and AMD's swapchain will take the place of the renderer's (known from the device setup on). False on Linux
+// with frame generation off, although the swapchain is prepared there for the F1 menu's switch.
+bool ffx_fg_takes_swapchain();
 bool ffx_fg_is_fsr4();             // the selected effect provider is FSR 4 (else FSR 3)
 // Renderer is idle before replacing/destroying the swapchain: stop the presenter thread and wait for its GPU work.
 void ffx_fg_swapchain_reset();
