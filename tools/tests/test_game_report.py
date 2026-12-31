@@ -53,6 +53,8 @@ class ReportTest(unittest.TestCase):
         self.assertIn(b"sent 0123456789abcdef0123456789abcdef", result)
         verb, route, body, headers = self.http.request.call_args.args
         self.assertEqual((verb, route, headers["Content-Encoding"]), ("POST", report.ROUTE, "gzip"))
+        body = body.getvalue()
+        self.assertEqual(headers["Content-Length"], str(len(body)))
         obj = json.loads(gzip.decompress(body))
         self.assertEqual(set(obj), {"previousLog", "currentLog", "consent", "title", "description"})
         for key in ("currentLog", "previousLog", "title", "description"):
@@ -60,7 +62,7 @@ class ReportTest(unittest.TestCase):
 
     def test_previous_only(self):
         self.process(b"1 1 \nSEND\n")
-        self.assertNotIn("currentLog", json.loads(gzip.decompress(self.http.request.call_args.args[2])))
+        self.assertNotIn("currentLog", json.loads(gzip.decompress(self.http.request.call_args.args[2].getvalue())))
 
     def test_first_launch_and_separate_mark_consent(self):
         for flags in (2, 6, 10, 14):
@@ -71,6 +73,27 @@ class ReportTest(unittest.TestCase):
             self.assertEqual("screenshotPng" in obj, bool(flags & 8))
             self.assertEqual("screenshotConsent" in obj, bool(flags & 8))
             self.assertEqual(b".png" in view, bool(flags & 8))
+
+    def test_everything_together_with_a_large_picture(self):
+        def picture(size):
+            head, tail = b"\x89PNG\r\n\x1a\n", b"IEND\xaeB\x60\x82"
+            return head + os.urandom(size - len(head) - len(tail)) + tail
+        line = "[ 12.345678 I t1 -] a line of an ordinary play log %d\n"
+        long = "".join(line % i for i in range(40000))
+        (self.logs / self.prev).write_text(long)
+        (self.logs / self.now).write_text(long + "F8: BUG MARK reports/marks/mark-20261230-100130 (test)\n")
+        self.mark.with_suffix(".txt").write_text(long[:500000])
+        png = self.mark.with_suffix(".png")
+        png.write_bytes(picture(report.PICTURE))
+        view, body = report.prepare(self.root, self.now, self.prev, 15, 0, "")
+        self.assertIn(b"mark-20261230-100130.png (%d bytes)" % report.PICTURE, view)
+        self.assertEqual(len(json.loads(gzip.decompress(body))["screenshotPng"]), 16 * report.MIB)
+        png.write_bytes(picture(report.PICTURE + 1))   # one byte too many: the half size copy, or nothing
+        with self.assertRaises((ValueError, OSError)):
+            report.prepare(self.root, self.now, self.prev, 15, 0, "")
+        self.mark.with_suffix(".small.png").write_bytes(picture(4096))
+        view, body = report.prepare(self.root, self.now, self.prev, 15, 0, "")
+        self.assertIn(b"mark-20261230-100130.small.png (4096 bytes)", view)
 
     def test_unrelated_marks_and_unsafe_names(self):
         (self.logs / self.now).write_text("no marks this run\n")

@@ -70,7 +70,7 @@ struct Report {
             char chunk[16384];
             const size_t n = SDL_ReadIO(out, chunk, sizeof chunk);
             if (!n) {
-                if (SDL_GetIOStatus(out) == SDL_IO_STATUS_EOF || SDL_GetTicks() - started > 90000)
+                if (SDL_GetIOStatus(out) == SDL_IO_STATUS_EOF || SDL_GetTicks() - started > (stage == Stage::Sending ? 240000u : 90000u))
                     fail("timeout");
                 return;
             }

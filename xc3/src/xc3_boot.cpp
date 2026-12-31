@@ -492,7 +492,7 @@ void bug_mark() {
     char base[96];
     std::snprintf(base, sizeof base, "reports/marks/mark-%04u%02u%02u-%02u%02u%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     const std::string png = std::string(base) + ".png", txt = std::string(base) + ".txt";
-    if (g_renderer) g_renderer->request_screenshot(png.c_str());
+    if (g_renderer) g_renderer->request_screenshot(png, 12ull << 20);   // 12 MiB: PICTURE in game_report.py
     if (FILE* f = std::fopen(txt.c_str(), "wb")) {
         const std::string dump = nxrt::diag_thread_dump();
         std::fwrite(dump.data(), 1, dump.size(), f);

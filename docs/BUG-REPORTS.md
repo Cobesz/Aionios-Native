@@ -29,7 +29,9 @@ Reporting is optional. Opening this page or pressing F8 sends nothing.
 - The inbox scans reports privately for malware. It rejects reports it cannot check. It rebuilds
   accepted PNG screenshots from their pixels and discards the original. Visible personal details remain.
   An integrity check protects stored reports against changes before review.
-- If an attachment is too large, omit it and preview again. The combined upload limit is 5 MiB compressed.
+- A report can hold both logs, the thread details and the screenshot together. The limit is 12 MiB for the screenshot
+  and 16 MiB compressed for everything. When a screenshot is larger, as at 4K, F8 also saves a half size copy and the
+  report takes that one. If an attachment is still too large, omit it and preview again.
   There is no automatic retry. A missing receipt can also mean the response was lost.
 
 The log can show focus, window and controller changes before a crash. When the launcher survives

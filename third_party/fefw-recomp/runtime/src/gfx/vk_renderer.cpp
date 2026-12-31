@@ -9,6 +9,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <filesystem>
 #include <thread>
 
 #include "nxrt/config.h"
@@ -113,6 +114,19 @@ bool save_png_rgba(const std::string& path, const uint8_t* rgba, uint32_t w, uin
     return ok;
 }
 
+// Half the width and height, each pixel the mean of four.
+std::vector<uint8_t> half_rgba(const uint8_t* rgba, uint32_t w, uint32_t h) {
+    const size_t hw = w / 2, hh = h / 2, row = static_cast<size_t>(w) * 4;
+    std::vector<uint8_t> out(hw * hh * 4);
+    for (size_t y = 0; y < hh; ++y)
+        for (size_t x = 0; x < hw; ++x)
+            for (size_t c = 0; c < 4; ++c) {
+                const uint8_t* p = rgba + 2 * y * row + 8 * x + c;
+                out[(y * hw + x) * 4 + c] = static_cast<uint8_t>((p[0] + p[4] + p[row] + p[row + 4] + 2) / 4);
+            }
+    return out;
+}
+
 bool load_png_rgba(const std::string& path, std::vector<uint8_t>* rgba, uint32_t* w, uint32_t* h) {
     SDL_Surface* s = SDL_LoadPNG(path.c_str());
     if (!s) return false;
@@ -211,6 +225,7 @@ struct Renderer::Impl {
     // set by the thread that asks for a screenshot, read by end_frame and by capture_pending() (overlay, presenting thread)
     std::atomic<bool> cap_pending{false};
     std::string cap_path;
+    uint64_t cap_small_over = 0;   // a half size copy too when the file is larger than this; 0: never
     std::vector<uint8_t>* cap_out = nullptr;
     uint32_t* cap_w = nullptr;
     uint32_t* cap_h = nullptr;
@@ -1207,8 +1222,11 @@ void Renderer::end_frame(SubmitPrefix* prefix) {
         }
         if (!s.cap_path.empty()) {
             // the PNG encode takes seconds: write it on a worker so the frame is not held up (wait_screenshot_writes before exit)
-            std::thread([path = s.cap_path, data = s.cap_out ? px : std::move(px), w, h]() {
+            std::thread([path = s.cap_path, small_over = s.cap_small_over, data = s.cap_out ? px : std::move(px), w, h]() {
                 if (save_png_rgba(path, data.data(), w, h)) NXLOG_I(kTag, "screenshot %ux%u written to %s", w, h, path.c_str());
+                std::error_code ec;
+                const uint64_t bytes = small_over ? std::filesystem::file_size(path, ec) : 0;
+                if (!ec && bytes > small_over) save_png_rgba(std::filesystem::path(path).replace_extension(".small.png").string(), half_rgba(data.data(), w, h).data(), w / 2, h / 2);
                 g_png_writes.fetch_sub(1);
             }).detach();
         }
@@ -1276,9 +1294,10 @@ uint32_t Renderer::image_count() const { return static_cast<uint32_t>(impl_->tar
 uint32_t Renderer::frames_in_flight() const { return impl_->desc.frames_in_flight; }
 bool Renderer::headless() const { return impl_->headless; }
 
-void Renderer::request_screenshot(const std::string& png_path) {
+void Renderer::request_screenshot(const std::string& png_path, uint64_t small_over) {
     g_png_writes.fetch_add(1);   // until the worker has written the file (wait_screenshot_writes)
     impl_->cap_path = png_path;
+    impl_->cap_small_over = small_over;
     impl_->cap_pending.store(true, std::memory_order_release);   // after the path is set: end_frame reads the path once it sees the flag
 }
 

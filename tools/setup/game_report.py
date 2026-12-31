@@ -4,6 +4,7 @@ import base64
 import gzip
 import hashlib
 import http.client
+import io
 import ipaddress
 import json
 import os
@@ -14,6 +15,8 @@ import stat
 import sys
 
 MIB = 1024 * 1024
+# The inbox takes the same: 12 MiB of picture, 16 MiB compressed, 24 MiB unpacked (what its virus scanner reads in one piece).
+PICTURE = 12 * MIB
 PLAY = re.compile(r"play-\d{8}-\d{6}\.log", re.ASCII)
 MARK = re.compile(rb"F8: BUG MARK reports/marks/(mark-\d{8}-\d{6}) ")
 HOST = "puddz.org"
@@ -137,27 +140,32 @@ def prepare(root, current, previous, flags, category, note):
             manifest.append("F8 / " + mark.name + ".txt")
             preview += ["--- " + mark.name + ".txt ---", data["markText"]]
         if flags & 8:
-            png = read_file(mark.with_suffix(".png"), 3 * MIB, False)
+            picture = mark.with_suffix(".png")
+            if picture.lstat().st_size > PICTURE:   # F8 leaves a half size copy beside one that is too large, as at 4K
+                picture = mark.with_suffix(".small.png")
+            png = read_file(picture, PICTURE, False)
             if not png.startswith(b"\x89PNG\r\n\x1a\n") or not png.endswith(b"IEND\xaeB\x60\x82"):
                 raise ValueError("image")
             data["screenshotConsent"] = True
             data["screenshotPng"] = base64.b64encode(png).decode("ascii")
-            manifest.append("F8 / %s.png (%d bytes)" % (mark.name, len(png)))
+            manifest.append("F8 / %s (%d bytes)" % (picture.name, len(png)))
     if len(data["description"].encode()) > 4096:
         raise ValueError("size")
     raw = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
     body = gzip.compress(raw, compresslevel=3)
     display = ("\n".join(manifest) + "\n\n" + "\n\n".join(preview)).encode()
-    if len(body) > 5*MIB or len(raw) > 12*MIB or len(display) > 5*MIB:
+    if len(body) > 16*MIB or len(raw) > 24*MIB or len(display) > 5*MIB:
         raise ValueError("size")
     return display, body
 
 
 def send(body):
     # Fixed endpoint. No redirects, local proxy settings, cookies, or automatic retries.
-    conn = http.client.HTTPSConnection(HOST, timeout=20, context=ssl.create_default_context())
+    # The timeout holds for each block, so a slow line has time for a large report.
+    conn = http.client.HTTPSConnection(HOST, timeout=60, context=ssl.create_default_context(), blocksize=65536)
     try:
-        conn.request("POST", ROUTE, body, {"Content-Type": "application/json", "Content-Encoding": "gzip"})
+        conn.request("POST", ROUTE, io.BytesIO(body), {"Content-Type": "application/json", "Content-Encoding": "gzip",
+                                                       "Content-Length": str(len(body))})
         response = conn.getresponse()
         if response.status != 201:
             return "error " + str(response.status)
