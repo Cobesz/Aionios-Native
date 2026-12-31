@@ -244,6 +244,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [Aurora-Viewer/sl-ngx](https://github.com/Aurora-Viewer/sl-ngx) (MIT) | Linux Vulkan DLSS/DLAA/DLSS-G provider sources over NVIDIA NGX, built on the player's PC from NVIDIA's DLSS SDK |
 | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | FidelityFX SDK v2.4.0 sources for the built-in Linux FSR 3.1 upscaling and FSR 3 frame generation and the Windows DLLs |
 | [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrappers and shader permutation generators |
+| Sylvie Boldo and Guillaume Melquiond, [Emulation of a FMA and correctly rounded sums](https://inria.hal.science/inria-00080427) | Published method behind the exact double-precision multiply-add on processors without FMA |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |
 
 See [project provenance](xc3/PROVENANCE.md), [runtime modifications](third_party/fefw-recomp/MODIFICATIONS.md)

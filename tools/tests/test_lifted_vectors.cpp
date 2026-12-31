@@ -76,6 +76,27 @@ template <int Op> static void one_all(int r) {
     if constexpr (Op < F1_CMLE0) one_all<Op + 1>(r);
 }
 
+// The measure for the fused operations is the processor's own instruction where it has one, also in the build that does not use it: the C
+// library's software fma is one step off now and then, just below a power of two.
+#ifdef NX_X86_VEC
+#include <cpuid.h>
+__attribute__((target("fma"), noinline)) static float cpu_fmaf(float n, float m, float a) { return _mm_cvtss_f32(_mm_fmadd_ss(_mm_set_ss(n), _mm_set_ss(m), _mm_set_ss(a))); }
+__attribute__((target("fma"), noinline)) static double cpu_fma(double n, double m, double a) { return _mm_cvtsd_f64(_mm_fmadd_sd(_mm_set_sd(n), _mm_set_sd(m), _mm_set_sd(a))); }
+static bool has_fma() { unsigned a, b, c = 0, d; return __get_cpuid(1, &a, &b, &c, &d) && (c >> 12 & 1) && (c >> 27 & 1) && (c >> 28 & 1); }
+#else
+static float cpu_fmaf(float n, float m, float a) { return fmaf(n, m, a); }
+static double cpu_fma(double n, double m, double a) { return fma(n, m, a); }
+static bool has_fma() { return false; }
+#endif
+static const bool g_cpu_fma = has_fma();
+// What nx_fma (fpexact.h) works out itself; at more extreme exponents it asks the C library.
+static bool in_reach(double n, double m, double a) {
+    const auto e = [](double x) { return (int)(fp_bits64(x) >> 52 & 0x7ff); };
+    return e(n) >= 623 && e(n) <= 1423 && e(m) >= 623 && e(m) <= 1423 && e(a) <= 1923;
+}
+static float true_fmaf(float n, float m, float a) { return g_cpu_fma ? cpu_fmaf(n, m, a) : fmaf(n, m, a); }
+static double true_fma(double n, double m, double a) { return g_cpu_fma && in_reach(n, m, a) ? cpu_fma(n, m, a) : fma(n, m, a); }
+
 // The Arm rule for a NaN result, written out once more: the first signalling operand made quiet, else the first quiet one, else the default.
 static uint32_t arm_nan32(const uint32_t* o, int n) {
     for (int i = 0; i < n; ++i) if ((o[i] & 0x7fffffff) > 0x7f800000 && !(o[i] & 0x400000)) return o[i] | 0x400000;
@@ -114,13 +135,37 @@ static void scalars(uint32_t a, uint32_t b, uint32_t c, uint64_t p, uint64_t q, 
     // Fused: an invalid product (infinity times zero) beside a quiet NaN addend gives the default NaN.
     const bool bad32 = (fp_inf32b(a) && fp_zero32b(b)) || (fp_zero32b(a) && fp_inf32b(b));
     const bool bad64 = (fp_inf64b(p) && fp_zero64b(q)) || (fp_zero64b(p) && fp_inf64b(q));
-    scalar32("fp_fma32", bad32 && fp_nan32b(c) && !fp_snan32b(c) ? 0x7fc00000 : NUM32(fmaf(x, y, z), f, 3), fp_fma32(x, y, z));
-    scalar64("fp_fma64", bad64 && fp_nan64b(s) && !fp_snan64b(s) ? 0x7ff8000000000000 : NUM64(fma(u, v, w), F, 3), fp_fma64(u, v, w));
+    scalar32("fp_fma32", bad32 && fp_nan32b(c) && !fp_snan32b(c) ? 0x7fc00000 : NUM32(true_fmaf(x, y, z), f, 3), fp_fma32(x, y, z));
+    scalar64("fp_fma64", bad64 && fp_nan64b(s) && !fp_snan64b(s) ? 0x7ff8000000000000 : NUM64(true_fma(u, v, w), F, 3), fp_fma64(u, v, w));
     V128 want{}, got;
     std::memset(&got, 0xaa, sizeof got); want.w[0] = a; vlow32(&got, a); same("vlow32", 0, 0, 1, want, got);
     std::memset(&got, 0xaa, sizeof got); vlow32f(&got, x); same("vlow32f", 0, 0, 1, want, got);
     std::memset(&got, 0xaa, sizeof got); want.d[0] = p; vlow64(&got, p); same("vlow64", 0, 1, 1, want, got);
     std::memset(&got, 0xaa, sizeof got); vlow64f(&got, u); same("vlow64f", 0, 1, 1, want, got);
+}
+
+// Where rounding twice differs from rounding once: a product beside an addend many places larger or smaller, a sum next to a halfway point,
+// results that cancel or go below the smallest normal number.
+static uint32_t near32(int exponent) { return (uint32_t)(next() & 1) << 31 | (uint32_t)exponent << 23 | (next() % 3 ? (uint32_t)(next() & 0x7fffff) : next() % 2 ? 0u : 0x7fffffu >> next() % 23); }
+static uint64_t near64(int exponent) { return (next() & 1) << 63 | (uint64_t)exponent << 52 | (next() % 3 ? next() & 0xfffffffffffffull : next() % 2 ? 0ull : 0xfffffffffffffull >> next() % 52); }
+static int within(int v, int top) { return v < 0 ? 0 : v > top ? top : v; }
+static void fused(int rounds) {
+    volatile float r; volatile double R;
+    for (int k = 0; k < rounds; ++k) {
+        const int e1 = next() % 4 ? 90 + (int)(next() % 70) : (int)(next() % 255), e2 = next() % 4 ? 90 + (int)(next() % 70) : (int)(next() % 255);
+        const float n = fp_from_bits32(near32(e1)), m = fp_from_bits32(near32(e2)), near_product = n * m;
+        float a = fp_from_bits32(near32(within(e1 + e2 - 127 + (int)(next() % 61) - 30, 254)));
+        if (next() % 4 == 0 && near_product - near_product == 0) a = fp_from_bits32(fp_bits32(-near_product) + (uint32_t)(next() % 5) - 2);
+        r = true_fmaf(n, m, a); if (r == r) scalar32("fp_fma32 near", fp_bits32(r), fp_fma32(n, m, a));
+        { V128 vn, vm, va; for (int i = 0; i < 4; ++i) { vn.f[i] = i & 1 ? m : n; vm.f[i] = i & 1 ? n : m; va.f[i] = i & 2 ? -a : a; if (i & 2) vn.f[i] = -vn.f[i]; }
+          V128 got = va, want; for (int i = 0; i < 4; ++i) want.f[i] = true_fmaf(vn.f[i], vm.f[i], va.f[i]);
+          v_f3v(&got, &vn, &vm, F_MLA, 0, 4); if (r == r) same("v_f3v near", F_MLA, 0, 4, want, got); }
+        const int E1 = next() % 4 ? 900 + (int)(next() % 250) : (int)(next() % 2047), E2 = next() % 4 ? 900 + (int)(next() % 250) : (int)(next() % 2047);
+        const double N = fp_from_bits64(near64(E1)), M = fp_from_bits64(near64(E2)), near_Product = N * M;
+        double A = fp_from_bits64(near64(within(E1 + E2 - 1023 + (int)(next() % 121) - 60, 2046)));
+        if (next() % 4 == 0 && near_Product - near_Product == 0) A = fp_from_bits64(fp_bits64(-near_Product) + next() % 5 - 2);
+        R = true_fma(N, M, A); if (R == R && (g_cpu_fma || !in_reach(N, M, A))) scalar64("fp_fma64 near", fp_bits64(R), fp_fma64(N, M, A));
+    }
 }
 
 static void loads() {
@@ -146,6 +191,7 @@ int main() {
     for (uint32_t a : kSpecial32) for (uint32_t b : kSpecial32) for (uint32_t c : kSpecial32) scalars(a, b, c, bits64(), bits64(), bits64());
     for (uint64_t a : kSpecial64) for (uint64_t b : kSpecial64) for (uint64_t c : kSpecial64) scalars(bits32(), bits32(), bits32(), a, b, c);
     for (int k = 0; k < 400000; ++k) scalars(bits32(), bits32(), bits32(), bits64(), bits64(), bits64());
+    fused(4000000);
     loads();
-    std::printf("vector helpers of the lifted code: %llu results equal\n", g_calls);
+    std::printf("vector helpers of the lifted code: %llu results equal, fused ones measured by the %s\n", g_calls, g_cpu_fma ? "processor" : "C library");
 }

@@ -265,6 +265,75 @@ static inline double fp_sqrt64(double a) { double r = sqrt(a); return FP_NUM(r) 
 static inline double fp_neg64(double a) { return fp_from_bits64(fp_bits64(a) ^ 0x8000000000000000ull); }
 static inline double fp_abs64(double a) { return fp_from_bits64(fp_bits64(a) & 0x7fffffffffffffffull); }
 
+/* The fused multiply-add of the host. A processor without FMA3 has none, and the C library then works each one out in software:
+ * measured for four lanes, 10 to 13 ns with the Windows target and glibc 2.44, 71 ns with glibc 2.41 and 2.42, against 0.4 with FMA3. The
+ * game's sound thread could not keep up with that (#92). These take 2.5 ns and give the same bits with ordinary SSE2 arithmetic. */
+#if defined(NX_X86_VEC) && !defined(__FMA__) && (defined(__GNUC__) || defined(__clang__))
+#define NX_SOFT_FMA 1
+#define NX_SOFT_FMA_FN static __attribute__((noinline, const, unused))
+/* hi + lo with the error of the sum folded in as "round to odd": of the two doubles around the exact value the one with an odd last
+ * place. Rounding that once more to fewer places gives what one rounding of the exact value gives. */
+static inline __m128d nx_round_odd(__m128d s, __m128d e) {
+    const __m128i si = _mm_castpd_si128(s), one = _mm_set1_epi64x(1);
+    /* e is a NaN beside an infinite or NaN sum: nothing to correct then. */
+    const __m128i inexact = _mm_castpd_si128(_mm_and_pd(_mm_cmpneq_pd(e, _mm_setzero_pd()), _mm_cmpord_pd(e, e)));
+    const __m128i even = _mm_sub_epi64(_mm_and_si128(si, one), one);
+    const __m128i toward = _mm_xor_si128(_mm_castpd_si128(e), si);     /* signs differ: the exact value is nearer to zero */
+    const __m128i neg = _mm_shuffle_epi32(_mm_srai_epi32(toward, 31), _MM_SHUFFLE(3, 3, 1, 1));
+    return _mm_castsi128_pd(_mm_add_epi64(si, _mm_and_si128(_mm_or_si128(neg, one), _mm_and_si128(inexact, even))));
+}
+static inline __m128d nx_two_sum(__m128d a, __m128d b, __m128d* e) {
+    const __m128d s = _mm_add_pd(a, b), t = _mm_sub_pd(s, a);
+    *e = _mm_add_pd(_mm_sub_pd(a, _mm_sub_pd(s, t)), _mm_sub_pd(b, t));
+    return s;
+}
+/* Singles are worked out in double. The product is exact there, so only the sum has an error, and rounding a second time can only go wrong
+ * where the double sum lies halfway between two singles, or below the smallest normal single, where the singles stand further apart. */
+static inline __m128i nx_twice_rounded(__m128d s) {                    /* all ones in the upper half of such a sum */
+    const __m128i si = _mm_castpd_si128(s), low = _mm_and_si128(si, _mm_set1_epi64x(0x1fffffff));
+    const __m128i half = _mm_shuffle_epi32(_mm_cmpeq_epi32(low, _mm_set1_epi64x(0x10000000)), _MM_SHUFFLE(2, 2, 0, 0));
+    const __m128d mag = _mm_andnot_pd(_mm_set1_pd(-0.0), s);
+    return _mm_or_si128(half, _mm_castpd_si128(_mm_and_pd(_mm_cmplt_pd(mag, _mm_set1_pd(1.1754943508222875e-38)), _mm_cmpneq_pd(mag, _mm_setzero_pd()))));
+}
+static inline __m128d nx_sum_odd(__m128d p, __m128d c) {
+    __m128d e;
+    const __m128d s = nx_two_sum(p, c, &e);
+    return nx_round_odd(s, e);
+}
+NX_SOFT_FMA_FN __attribute__((vectorcall)) __m128 nx_soft_fmadd_ps(__m128 a, __m128 b, __m128 c) {
+    const __m128d pl = _mm_mul_pd(_mm_cvtps_pd(a), _mm_cvtps_pd(b)), cl = _mm_cvtps_pd(c);
+    const __m128d ph = _mm_mul_pd(_mm_cvtps_pd(_mm_movehl_ps(a, a)), _mm_cvtps_pd(_mm_movehl_ps(b, b))), ch = _mm_cvtps_pd(_mm_movehl_ps(c, c));
+    __m128d l = _mm_add_pd(pl, cl), h = _mm_add_pd(ph, ch);
+    if (__builtin_expect(_mm_movemask_pd(_mm_castsi128_pd(_mm_or_si128(nx_twice_rounded(l), nx_twice_rounded(h)))), 0)) {
+        l = nx_sum_odd(pl, cl); h = nx_sum_odd(ph, ch);
+    }
+    return _mm_movelh_ps(_mm_cvtpd_ps(l), _mm_cvtpd_ps(h));
+}
+NX_SOFT_FMA_FN float nx_fmaf_twice(double p, double a) { return (float)_mm_cvtsd_f64(nx_sum_odd(_mm_set_sd(p), _mm_set_sd(a))); }
+static inline float nx_fmaf(float n, float m, float a) {
+    const double p = (double)n * (double)m, s = p + (double)a;
+    if (__builtin_expect(((uint32_t)fp_bits64(s) & 0x1fffffffu) == 0x10000000u || (fabs(s) < 1.1754943508222875e-38 && s != 0), 0)) return nx_fmaf_twice(p, (double)a);
+    return (float)s;
+}
+/* Doubles: Boldo and Melquiond, "Emulation of a FMA and correctly rounded sums: proved algorithms using rounding to odd" (IEEE
+ * Transactions on Computers 57, 2008), with Dekker's exact product. It holds away from overflow and underflow; the library does the rest. */
+NX_SOFT_FMA_FN double nx_fma(double n, double m, double a) {
+    const uint32_t en = (uint32_t)(fp_bits64(n) >> 52) & 0x7ff, em = (uint32_t)(fp_bits64(m) >> 52) & 0x7ff, ea = (uint32_t)(fp_bits64(a) >> 52) & 0x7ff;
+    if (__builtin_expect(en - 623u > 800u || em - 623u > 800u || ea > 1923u, 0)) return fma(n, m, a);    /* 2^-400 .. 2^400, 2^900 */
+    const double p = n * m, cn = n * 134217729.0, cm = m * 134217729.0;                                  /* 2^27 + 1 */
+    const double nh = cn - (cn - n), nl = n - nh, mh = cm - (cm - m), ml = m - mh;
+    const double pe = nl * ml - (((p - nh * mh) - nl * mh) - nh * ml);
+    __m128d te, ve;
+    const __m128d t = nx_two_sum(_mm_set_sd(a), _mm_set_sd(pe), &te), v = nx_two_sum(_mm_set_sd(p), t, &ve);
+    __m128d ze;
+    const __m128d z = nx_two_sum(te, ve, &ze);
+    return _mm_cvtsd_f64(_mm_add_sd(v, nx_round_odd(z, ze)));
+}
+#else
+#define nx_fmaf fmaf
+#define nx_fma fma
+#endif
+
 /* Fused n * m + a. NaN order is addend, n, m (measured on Unicorn, not the order of the operands in the encoding). A quiet
  * NaN addend with an invalid product (inf * 0) gives the default NaN, not the addend. */
 FP_COLD float fp_fma_nan32(float n, float m, float a) {
@@ -274,7 +343,7 @@ FP_COLD float fp_fma_nan32(float n, float m, float a) {
         return fp_from_bits32(0x7fc00000u);
     return fp_nan_result32(3, a, n, m);       /* the addend has the first place (Unicorn, probed), then n, then m */
 }
-static inline float fp_fma32(float n, float m, float a) { float r = fmaf(n, m, a); return FP_NUM(r) ? r : fp_fma_nan32(n, m, a); }
+static inline float fp_fma32(float n, float m, float a) { float r = nx_fmaf(n, m, a); return FP_NUM(r) ? r : fp_fma_nan32(n, m, a); }
 FP_COLD double fp_fma_nan64(double n, double m, double a) {
     uint64_t bn = fp_bits64(n), bm = fp_bits64(m), ba = fp_bits64(a);
     if (fp_nan64b(ba) && !fp_snan64b(ba) &&
@@ -282,7 +351,7 @@ FP_COLD double fp_fma_nan64(double n, double m, double a) {
         return fp_from_bits64(0x7ff8000000000000ull);
     return fp_nan_result64(3, a, n, m);
 }
-static inline double fp_fma64(double n, double m, double a) { double r = fma(n, m, a); return FP_NUM(r) ? r : fp_fma_nan64(n, m, a); }
+static inline double fp_fma64(double n, double m, double a) { double r = nx_fma(n, m, a); return FP_NUM(r) ? r : fp_fma_nan64(n, m, a); }
 
 /* FPRecipStepFused (FRECPS) and FPRecipSqrtStepFused (FRSQRTS): the inf * 0 cases are fixed values, else a fused step. */
 static inline float fp_recps32(float a, float b) {
@@ -297,8 +366,8 @@ static inline float fp_rsqrts32(float a, float b) {
      * cannot overflow in the intermediate product (a = 1.5, b = FLT_MAX has the finite result -0.75 * FLT_MAX). */
     float na = fp_neg32(a);
     if (a == a && b == b) {
-        if (fabsf(a) >= 2.0f * 1.17549435e-38f) return fmaf(na * 0.5f, b, 1.5f);
-        if (fabsf(b) >= 2.0f * 1.17549435e-38f) return fmaf(na, b * 0.5f, 1.5f);
+        if (fabsf(a) >= 2.0f * 1.17549435e-38f) return nx_fmaf(na * 0.5f, b, 1.5f);
+        if (fabsf(b) >= 2.0f * 1.17549435e-38f) return nx_fmaf(na, b * 0.5f, 1.5f);
     }
     return fp_fma32(na, b, 3.0f) * 0.5f;
 }
@@ -312,8 +381,8 @@ static inline double fp_rsqrts64(double a, double b) {
     if ((fp_inf64b(ba) && fp_zero64b(bb)) || (fp_zero64b(ba) && fp_inf64b(bb))) return 1.5;
     double na = fp_neg64(a);
     if (a == a && b == b) {
-        if (fabs(a) >= 2.0 * 2.2250738585072014e-308) return fma(na * 0.5, b, 1.5);
-        if (fabs(b) >= 2.0 * 2.2250738585072014e-308) return fma(na, b * 0.5, 1.5);
+        if (fabs(a) >= 2.0 * 2.2250738585072014e-308) return nx_fma(na * 0.5, b, 1.5);
+        if (fabs(b) >= 2.0 * 2.2250738585072014e-308) return nx_fma(na, b * 0.5, 1.5);
     }
     return fp_fma64(na, b, 3.0) * 0.5;
 }

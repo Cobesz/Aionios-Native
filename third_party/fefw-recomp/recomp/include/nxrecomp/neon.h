@@ -6,8 +6,8 @@
 
 /* x86-64 hosts: the single-precision vector forms (v_f3v, v_f3e, v_f1v) run the whole register through the host's packed SSE
  * instructions, which give the IEEE result of the scalar ones in every lane, and hand the instruction to the element-by-element
- * code (the *_ref functions, out of line) when a result lane is a NaN, so the Arm NaN rules stay exact. The fused forms need FMA3
- * (-mfma); without it they stay element by element. NX_NO_SIMD turns all of this off. */
+ * code (the *_ref functions, out of line) when a result lane is a NaN, so the Arm NaN rules stay exact. The fused forms use FMA3
+ * (-mfma), or the exact SSE2 code of fpexact.h without it. NX_NO_SIMD turns all of this off. */
 #if (defined(__x86_64__) || defined(_M_X64)) && defined(__SSE2__) && !defined(NX_NO_SIMD)
 #include <immintrin.h>
 #define NX_X86_SIMD 1
@@ -135,6 +135,13 @@ NX_HOT int nx_nanps(__m128 r, int n) {
     return _mm_movemask_ps(_mm_cmpunord_ps(r, r)) & nx_lanes(n);
 }
 NX_HOT __m128 nx_signps(void) { return _mm_castsi128_ps(_mm_set1_epi32((int)0x80000000u)); }
+#ifdef __FMA__
+NX_HOT __m128 nx_fmadd_ps(__m128 a, __m128 b, __m128 c) { return _mm_fmadd_ps(a, b, c); }
+NX_HOT __m128 nx_fnmadd_ps(__m128 a, __m128 b, __m128 c) { return _mm_fnmadd_ps(a, b, c); }
+#elif defined(NX_SOFT_FMA)                                             /* fpexact.h: the same results without FMA3 */
+NX_HOT __m128 nx_fmadd_ps(__m128 a, __m128 b, __m128 c) { return nx_soft_fmadd_ps(a, b, c); }
+NX_HOT __m128 nx_fnmadd_ps(__m128 a, __m128 b, __m128 c) { return nx_soft_fmadd_ps(_mm_xor_ps(a, nx_signps()), b, c); }
+#endif
 
 /* The packed form of f3s on lanes 0..n-1 of a and b (acc: the destination's old value, for the accumulating forms). *ok = 0 when the
  * element-by-element code must run instead: a NaN result (or, for the max/min family, a NaN operand), a form without a packed
@@ -154,12 +161,12 @@ NX_HOT __m128 v_f3s_fast(__m128 a, __m128 b, __m128 acc, int op, int n, int *ok)
     case F_MUL: r = _mm_mul_ps(a, b); break;
     case F_DIV: r = _mm_div_ps(a, b); break;
     case F_ABD: r = _mm_sub_ps(a, b); *ok = !nx_nanps(r, n); return nx_only(_mm_andnot_ps(sign, r), n);
-#ifdef __FMA__
-    case F_MLA: r = _mm_fmadd_ps(a, b, acc); break;
-    case F_MLS: r = _mm_fnmadd_ps(a, b, acc); break;                   /* fma(-a, b, acc): the negation is exact */
-    case F_RECPS: r = _mm_fnmadd_ps(a, b, _mm_set1_ps(2.0f)); break;   /* inf * 0 gives a NaN here: the element code returns 2.0 */
+#if defined(__FMA__) || defined(NX_SOFT_FMA)
+    case F_MLA: r = nx_fmadd_ps(a, b, acc); break;
+    case F_MLS: r = nx_fnmadd_ps(a, b, acc); break;                    /* fma(-a, b, acc): the negation is exact */
+    case F_RECPS: r = nx_fnmadd_ps(a, b, _mm_set1_ps(2.0f)); break;    /* inf * 0 gives a NaN here: the element code returns 2.0 */
     case F_RSQRTS:                                                     /* fp_rsqrts32's main case: |a| >= 2 * FLT_MIN, a halved */
-        r = _mm_fmadd_ps(_mm_mul_ps(_mm_xor_ps(a, sign), _mm_set1_ps(0.5f)), b, _mm_set1_ps(1.5f));
+        r = nx_fmadd_ps(_mm_mul_ps(_mm_xor_ps(a, sign), _mm_set1_ps(0.5f)), b, _mm_set1_ps(1.5f));
         *ok = (_mm_movemask_ps(_mm_cmpge_ps(_mm_andnot_ps(sign, a), _mm_set1_ps(2.0f * 1.17549435e-38f))) & nx_lanes(n)) == nx_lanes(n) && !nx_nanps(r, n);
         return nx_only(r, n);
 #endif
