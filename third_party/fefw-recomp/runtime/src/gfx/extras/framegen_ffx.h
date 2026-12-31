@@ -30,6 +30,7 @@ void ffx_fg_install(gfx::Device& dev, uint32_t extra_queues, uint32_t family, ui
 struct FfxFgFrame {
     VkImage depth = VK_NULL_HANDLE, motion = VK_NULL_HANDLE;   // render size, GENERAL, oriented as the backbuffer (framegen.cpp)
     VkExtent2D render = {};
+    VkExtent2D max_render = {};                                 // largest scene render size (keeps the effect's render-side resources small)
     float jitter[2] = {}, mv_scale[2] = {};
     bool reset = false, depth_inverted = true, inputs = false, enable = false;
     VkImage hudless = VK_NULL_HANDLE;                           // backbuffer size and format, GENERAL; may be null

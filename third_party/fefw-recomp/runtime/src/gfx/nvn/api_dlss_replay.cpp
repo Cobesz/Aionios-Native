@@ -741,6 +741,17 @@ void feed_framegen(Frame& f, NetGpu& n, const extras::TaauPrepFrame& prep, VkExt
     fi.depth = n.sdk[1].img.image;
     fi.motion = n.sdk[2].img.image;
     fi.size = in;
+    {
+        // The scene targets are the console's 1280x720 scaled by the active render scale; their maximum is known even
+        // while the game's dynamic resolution renders below it. FSR 3 frame generation allocates its render-side
+        // resources up to maxRenderSize, so keeping that at the scene maximum instead of the display size saves
+        // hundreds of MiB at 4K balanced/performance.
+        const float sc = gpu::render_scale_live();
+        if (sc > 0.0f) {
+            fi.max_render.width = static_cast<uint32_t>(std::max(1L, std::lround(1280.0f * sc)));
+            fi.max_render.height = static_cast<uint32_t>(std::max(1L, std::lround(720.0f * sc)));
+        }
+    }
     fi.jitter_px[0] = jitter[0];
     fi.jitter_px[1] = jitter[1];
     fi.reset = reset;
