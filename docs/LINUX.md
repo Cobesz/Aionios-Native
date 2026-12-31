@@ -92,7 +92,8 @@ The player's own `.nup` stays local; no game data enters the repository, the App
 - Graphics presets: a fresh install on a detected Steam Deck (SMBIOS `Jupiter`/`Galileo` or `SteamDeck=1`) or
   Steam Machine (SMBIOS product containing `Fremont`) is seeded with that device's preset (Deck: 1280x720, 16:10,
   handheld mode, 30 fps, mailbox, Auto low latency; Steam Machine: no resolution/aspect/HUD change, 60 fps, mailbox,
-  Auto low latency, 67% render quality). Only the Steam Deck preset on a handheld host selects handheld mode; every
+  Auto low latency, 67% render quality, default draw distances/shadows and AMD FSR with automatic version selection). Only the Steam Deck
+  preset on a handheld host selects handheld mode; every
   other preset and desktop host stays docked, while a manual Custom handheld choice is preserved. The runtime reads
   `/sys/class/dmi/id` directly on native Linux; the launcher and RecompLauncher expose the same presets. Values are
   starting points until the Deck and Steam Machine hardware validation below is done.

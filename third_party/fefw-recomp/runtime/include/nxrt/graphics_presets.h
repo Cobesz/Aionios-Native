@@ -39,10 +39,13 @@ const GraphicsPreset* graphics_preset_at(size_t index);
 const GraphicsPreset* graphics_preset_find(const char* id);       // null for custom/unknown
 bool graphics_preset_valid(const char* id);                       // includes "custom"
 
-// Every key any preset owns (the union), sorted; .value carries the built-in default from launcher/settings.json.
+// Every key any preset owns (the union, excluding player-choice keys such as the upscaler), sorted; .value carries the built-in default from launcher/settings.json.
 size_t graphics_preset_key_count();
 const GraphicsPresetValue* graphics_preset_key(size_t index);
 const GraphicsPresetValue* graphics_preset_default(const char* config, const char* section, const char* key);
+// False for the player-choice keys presets may apply as a suggested default but never own/restore or use to switch
+// to Custom: [dlss] upscaler and frame_gen. Changing them keeps the active preset.
+bool graphics_preset_key_owned(const char* config, const char* section, const char* key);
 bool graphics_preset_owns_in(const GraphicsPreset& preset, const char* config, const char* section, const char* key);
 
 // The value a preset really writes for one of its keys on this host: only the Steam Deck preset on a handheld host may

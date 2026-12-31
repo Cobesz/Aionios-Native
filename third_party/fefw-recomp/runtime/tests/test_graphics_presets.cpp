@@ -67,21 +67,35 @@ NXTEST(preset_table_values_and_invariants) {
     CHECK(value_of(machine, "main", "xc3", "aspect") == nullptr);
     CHECK(value_of(machine, "main", "xc3", "hud") == nullptr);
     CHECK(value_of(machine, "main", "gfx", "present_mode") && std::string(value_of(machine, "main", "gfx", "present_mode")->value) == "mailbox");
+    CHECK(value_of(machine, "main", "dlss", "upscaler") && std::string(value_of(machine, "main", "dlss", "upscaler")->value) == "fsr");
+    CHECK(value_of(machine, "main", "upscale", "render_quality") && std::string(value_of(machine, "main", "upscale", "render_quality")->value) == "quality");
+    for (const char* key : {"field_model_distance", "grass_dense_distance", "grass_distance", "pickup_distance", "scenery_distance", "shadow_distance", "shadow_quality"}) {
+        const GraphicsPresetValue* v = value_of(machine, "main", "xc3", key);
+        CHECK_MSG(v && std::string(v->value) == "1", key);
+    }
     CHECK(value_of(machine, "controls", "display", "fps_limit") && std::string(value_of(machine, "controls", "display", "fps_limit")->value) == "60");
     CHECK(value_of(machine, "controls", "latency", "mode") && std::string(value_of(machine, "controls", "latency", "mode")->value) == "auto");
     for (size_t i = 0; i < graphics_preset_count(); ++i) {
         const GraphicsPreset* p = graphics_preset_at(i);
         REQUIRE(p != nullptr);
         const bool is_deck = std::string(p->id) == "steam_deck";
+        const bool is_machine = std::string(p->id) == "steam_machine";
         CHECK(std::string(value_of(p, "main", "am", "operation_mode")->value) == (is_deck ? "handheld" : "docked"));
         CHECK(std::string(value_of(p, "main", "gfx", "present_mode")->value) == "mailbox");
         CHECK(std::string(value_of(p, "controls", "latency", "mode")->value) == "auto");
-        CHECK(value_of(p, "main", "dlss", "upscaler") == nullptr);
+        const GraphicsPresetValue* up = value_of(p, "main", "dlss", "upscaler");
+        if (is_machine) CHECK(up && std::string(up->value) == "fsr");
+        else CHECK(up == nullptr);
         CHECK(value_of(p, "main", "dlss", "frame_gen") == nullptr);
         CHECK(value_of(p, "main", "upscale", "frame_generation") == nullptr);
         CHECK(value_of(p, "main", "upscale", "mode") == nullptr);
         if (!is_deck) CHECK(value_of(p, "main", "am", "resolution") == nullptr);
     }
+    // Steam Machine applies FSR 4 as a suggested default, but the upscaler stays a player-choice key (not owned).
+    CHECK(!graphics_preset_key_owned("main", "dlss", "upscaler"));
+    CHECK(!graphics_preset_key_owned("main", "dlss", "frame_gen"));
+    CHECK(!graphics_preset_owns_in(*machine, "main", "dlss", "upscaler"));
+    CHECK(graphics_preset_key_owned("main", "upscale", "render_quality"));
     // Only the Steam Deck preset on a handheld host selects handheld console mode.
     CHECK(graphics_preset_value_for_host(*deck, "main", "am", "operation_mode", "handheld", true) == "handheld");
     CHECK(graphics_preset_value_for_host(*deck, "main", "am", "operation_mode", "handheld", false) == "docked");
@@ -474,6 +488,100 @@ NXTEST(hydrate_game3d_keeps_dlss_for_streamline_or_ngx) {
     CHECK(g.upscaler == "dlss");   // Windows Streamline and Linux NGX both keep the DLSS choice
     std::error_code ec;
     std::filesystem::remove(path, ec);
+}
+
+NXTEST(preset_steam_machine_applies_fsr_without_owning_upscaler) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("machine_fsr");
+    const auto controls_path = temp_ini("machine_fsr_controls");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    const nxrt::GraphicsPreset* machine = graphics_preset_find("steam_machine");
+    REQUIRE(machine != nullptr);
+    CHECK(play::preset_apply(*machine, "custom", &s));
+    graphics_preset_write_marker("steam_machine");
+    graphics_preset_write_applied("steam_machine");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
+    for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read())
+        CHECK(e.section != "dlss");
+    // Changing the upscaler afterwards keeps the preset active and does not restore a saved baseline for it.
+    CHECK(config_write("dlss", "upscaler", "fsr3"));
+    CHECK(!play::preset_load_reconcile(&s, controls_path.string()));
+    CHECK(graphics_preset_current() == "steam_machine");
+    CHECK(graphics_preset_applied() == "steam_machine");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr3");
+    CHECK(!graphics_preset_note_config_value("main", "dlss", "upscaler", "fsr3"));
+    CHECK(!graphics_preset_note_config_value("main", "dlss", "upscaler", "taau"));
+    CHECK(config_write("dlss", "upscaler", "taau"));
+    CHECK(!play::preset_load_reconcile(&s, controls_path.string()));
+    CHECK(config_get_str("dlss", "upscaler", "") == "taau");
+    CHECK(graphics_preset_current() == "steam_machine");
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+    std::filesystem::remove(controls_path, ec);
+}
+
+NXTEST(preset_steam_machine_old_workload_and_upscaler_migrate) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("machine_old");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = docked\nresolution = 1920x1080\n"
+               "[gfx]\npresent_mode = fifo\n[nvn]\nmirror_capture = auto\n"
+               "[dlss]\nupscaler = taau\n"
+               "[upscale]\nrender_quality = quality\n"
+               "[xc3]\nfield_model_distance = 1.25\ngrass_dense_distance = 1.25\ngrass_distance = 1.5\n"
+               "pickup_distance = 2\nscenery_distance = 1.5\nshadow_distance = 1.25\nshadow_quality = 2\n"
+               "scene_scaling = true\ngraphics_preset = steam_machine\ngraphics_preset_applied = steam_machine\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    s.display.fps_cap = -1;
+    s.display.anisotropy = 16;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Off;
+    CHECK(play::preset_load_reconcile(&s, temp_ini("unused_machine_old").string()));
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
+    for (const char* key : {"field_model_distance", "grass_dense_distance", "grass_distance", "pickup_distance", "scenery_distance", "shadow_distance", "shadow_quality"})
+        CHECK_MSG(config_get_str("xc3", key, "") == "1", key);
+    CHECK(config_get_str("gfx", "present_mode", "") == "mailbox");
+    CHECK(s.display.fps_cap == 60);
+    CHECK(s.extras.latency.mode == nxrt::extras::LatencyMode::Auto);
+    CHECK(graphics_preset_current() == "steam_machine");
+    CHECK(graphics_preset_applied() == "steam_machine");
+    CHECK(!graphics_preset_saved_read().empty());
+    for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read())
+        CHECK(e.section != "dlss");
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
+}
+
+NXTEST(preset_steam_machine_preserves_manually_chosen_upscaler_on_migration) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("machine_manual_upscaler");
+    {
+        std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
+        out << "[am]\noperation_mode = docked\nresolution = 1920x1080\n[gfx]\npresent_mode = mailbox\n"
+               "[nvn]\nmirror_capture = auto\n"
+               "[dlss]\nupscaler = fsr3\n[upscale]\nrender_quality = quality\n"
+               "[xc3]\nfield_model_distance = 1\ngrass_dense_distance = 1\ngrass_distance = 1\n"
+               "pickup_distance = 1\nscenery_distance = 1\nshadow_distance = 1\nshadow_quality = 1\n"
+               "scene_scaling = true\ngraphics_preset = steam_machine\ngraphics_preset_applied = steam_machine\n";
+    }
+    CHECK(config_load_file(main_path.string().c_str()));
+    play::Settings s;
+    s.display.fps_cap = 60;
+    s.display.anisotropy = 16;
+    s.extras.latency.mode = nxrt::extras::LatencyMode::Auto;
+    CHECK(!play::preset_load_reconcile(&s, temp_ini("unused_machine_manual").string()));
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr3");
+    CHECK(graphics_preset_current() == "steam_machine");
+    CHECK(graphics_preset_applied() == "steam_machine");
+    std::error_code ec;
+    std::filesystem::remove(main_path, ec);
 }
 
 NXTEST(preset_mark_custom_clears_saved_baseline) {

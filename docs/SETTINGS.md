@@ -127,7 +127,7 @@ seed table; CI runs its `--check`.
 |---|---|
 | Low / Medium / High / Ultra | Quality: render quality (`performance`, `quality`, `native`, `native`), texture filtering (2x, 8x, 16x, 16x), scene scaling and the XC3 draw distances/shadow quality, plus frame-generation-friendly `mailbox` present mode, Auto low latency and docked console mode. They never change the output resolution, fps limit, upscaler or frame generation. Ultra turns scene scaling off and raises the distances and shadow quality. |
 | Steam Deck | On a handheld host: `1280x720` output, `handheld` mode, `16:10`, HUD fit, `console` render quality, 4x filtering, `30` fps cap, `mailbox` present mode, Auto low latency. On a desktop host the preset stays docked instead of selecting handheld. It leaves the upscaler and frame generation alone (a fresh install starts on built-in temporal). |
-| Steam Machine | Leaves `[am] resolution`, `[xc3] aspect` and `[xc3] hud` untouched, so the TV's/PC's display setup stays as it is. Docked mode, `quality` render quality (67%), raised XC3 distances and shadow quality, 16x filtering, `60` fps cap, `mailbox` present mode, Auto low latency. It leaves the upscaler and frame generation alone. |
+| Steam Machine | Leaves `[am] resolution`, `[xc3] aspect` and `[xc3] hud` untouched, so the TV's/PC's display setup stays as it is. Docked mode, `quality` render quality (67%), the game's default XC3 distances and shadow quality (no raised multipliers), 16x filtering, `60` fps cap, `mailbox` present mode, Auto low latency and AMD FSR (FSR 4 when available, otherwise FSR 3.1) as a suggested default. It leaves frame generation alone. |
 
 Selecting a preset materializes its concrete values into `nxrt.ini` and `controls.ini`. `[xc3] graphics_preset` is
 the user's marker; the runtime also keeps `[xc3] graphics_preset_applied` internally so a marker written by
@@ -144,13 +144,17 @@ key the previous preset changed, that saved value is put back (or the key remove
 were in use before, while Ultra still applies its quality and frame-friendly pacing values (`mailbox`, Auto low latency,
 docked). All presets own `am/operation_mode`, `gfx/present_mode` and `latency/mode`: only Steam Deck on a handheld host
 can materialize `handheld`; every other preset and desktop host writes `docked` when a preset is applied. A manual
-Custom `handheld` choice is left alone. `[dlss] upscaler` and `[dlss] frame_gen` are never preset-owned, so changing
-them never turns the preset into Custom.
+Custom `handheld` choice is left alone. `[dlss] upscaler` and `[dlss] frame_gen` are never preset-owned: Steam Machine
+applies `dlss/upscaler = fsr` as a suggested default when selected, but it is not stored in the saved baseline and
+changing the upscaler afterwards never turns the preset into Custom (other presets leave it alone). No preset changes
+frame generation.
 Keys with no saved baseline (fresh Steam Deck seeds and files written by older builds) return to the default from
 `launcher/settings.json` only when a known previous preset owns them and their current value still equals that preset's
 effective value. Values from Custom, or values that no longer match the previous preset, are preserved instead of being
 matched against another preset (so a manually chosen 1280x720/30 fps setup survives selecting Ultra). Old defaults
-(`fifo`, low-latency `off`, old Steam Machine fps `auto`, stale handheld) migrate once without switching to Custom.
+(`fifo`, low-latency `off`, old Steam Machine fps `auto`, stale handheld, the old heavy Steam Machine draw/shadow
+multipliers and its `taau` upscaler default) migrate once without switching to Custom; a manually chosen upscaler is
+preserved. Console mode is under the Graphics group/page.
 Switching to `custom` or editing a preset-owned option clears the saved baseline and keeps the concrete values as the
 player's own.
 
