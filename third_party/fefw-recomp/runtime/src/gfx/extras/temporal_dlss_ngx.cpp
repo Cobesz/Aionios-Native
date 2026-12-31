@@ -86,6 +86,7 @@ struct Sl {
     void* mod = nullptr;
     void* vk_global = nullptr;
     bool tried = false;
+    bool nvidia = true;        // allow pre-instance queries until Vulkan selects the adapter
     bool loaded = false;       // sl-ngx loaded and slInit returned eOk
     bool started = false;      // same meaning as the Windows path: provider initialised before the Vulkan instance
     bool device_ready = false; // slSetVulkanInfo with the VkDevice succeeded and NGX started on it
@@ -486,10 +487,11 @@ void set_dlss_preset_live(const char* preset) {
 std::string dlss_preset_current() { return dlss_preset_label(dlss_preset_now()); }
 
 bool temporal_dlss_available() {
+    if (!dlss_ngx_gpu_supported()) return false;
     const std::string dir = sl_dir();
     return exists(dir + kProviderSo) && has_ngx_model(dir);
 }
-bool temporal_dlss_started() { return sl_state().started; }
+bool temporal_dlss_started() { return sl_state().device_ready; }
 
 void* streamline_proc(const char* name) {
     Sl& s = sl_state();
@@ -507,12 +509,42 @@ bool dlss_startup_wanted() {
 }
 
 PFN_vkGetInstanceProcAddr streamline_preinit() {
-    if (dlss_startup_wanted()) load_provider();   // slInit now, matching the Windows start-up point
+    // Linux uses the normal loader. Query provider extensions once volk is ready.
     return nullptr;
 }
 
+// NGX can request instance extensions, so a device-only check would still load sl-ngx on AMD.
+// Only probe when DLSS is requested. On uncertain enumeration retain the provider's normal query.
+// Look up the temporary instance's entry points without replacing the process-wide volk table.
+static bool may_have_nvidia() {
+    VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
+    app.apiVersion = VK_API_VERSION_1_3;
+    VkInstanceCreateInfo ci = {VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+    ci.pApplicationInfo = &app;
+    VkInstance inst = VK_NULL_HANDLE;
+    if (vkCreateInstance(&ci, nullptr, &inst) != VK_SUCCESS) return true;
+    auto enumerate = reinterpret_cast<PFN_vkEnumeratePhysicalDevices>(vkGetInstanceProcAddr(inst, "vkEnumeratePhysicalDevices"));
+    auto properties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(vkGetInstanceProcAddr(inst, "vkGetPhysicalDeviceProperties"));
+    auto destroy = reinterpret_cast<PFN_vkDestroyInstance>(vkGetInstanceProcAddr(inst, "vkDestroyInstance"));
+    bool possible = true;
+    uint32_t n = 0;
+    if (enumerate && properties && enumerate(inst, &n, nullptr) == VK_SUCCESS && n) {
+        std::vector<VkPhysicalDevice> devices(n);
+        if (enumerate(inst, &n, devices.data()) == VK_SUCCESS && n) {
+            possible = false;
+            for (uint32_t i = 0; i < n; ++i) {
+                VkPhysicalDeviceProperties props{};
+                properties(devices[i], &props);
+                if (props.vendorID == 0x10de) { possible = true; break; }
+            }
+        }
+    }
+    destroy(inst, nullptr);
+    return possible;
+}
+
 bool dlss_ngx_instance_extensions(std::vector<const char*>& out) {
-    if (!dlss_startup_wanted()) return false;
+    if (!dlss_startup_wanted() || !exists(sl_dir() + kProviderSo) || !may_have_nvidia()) return false;
     Sl& s = sl_state();
     if (!load_provider()) return false;
     bool any = false;
@@ -619,7 +651,16 @@ bool streamline_framegen_available() {
     Sl& s = sl_state();
     return framegen_dlss() && s.started && s.device_ready && s.dlssg_supported && s.fg_queue_ok;
 }
-void streamline_check_framegen(VkPhysicalDevice) {}
+bool dlss_ngx_gpu_supported() { return sl_state().nvidia; }
+
+void streamline_check_framegen(VkPhysicalDevice physical) {
+    // Hybrid systems can enumerate NVIDIA and still select an integrated GPU.
+    VkPhysicalDeviceProperties props{};
+    vkGetPhysicalDeviceProperties(physical, &props);
+    if (props.vendorID != 0x10de && dlss_startup_wanted())
+        NXLOG_I(kTag, "Selected GPU is not NVIDIA: skipping NGX and DLSS Frame Generation");
+    sl_state().nvidia = props.vendorID == 0x10de;
+}
 
 void streamline_shutdown() {
     Sl& s = sl_state();
@@ -634,6 +675,7 @@ void streamline_shutdown() {
 }
 
 TemporalBackend* temporal_dlss(void* gfx_device, bool dlaa) {
+    if (!dlss_ngx_gpu_supported()) return nullptr;
     static Dlss* inst = nullptr;
     static bool tried = false;
     Sl& s = sl_state();

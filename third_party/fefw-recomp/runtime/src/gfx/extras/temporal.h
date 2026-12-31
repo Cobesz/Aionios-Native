@@ -93,7 +93,7 @@ TemporalBackend* temporal_dlss(void* gfx_device, bool dlaa);
 // True when the backend's DLLs can be found (for the F1 page; does not load anything).
 bool temporal_ffx_available();
 bool temporal_dlss_available();
-bool temporal_dlss_started();   // Streamline was initialised before the Vulkan instance (needed for DLSS; set by streamline_preinit)
+bool temporal_dlss_started();   // Streamline started on Windows or NGX ready on the selected Vulkan device on Linux
 // [dlss] preset: the DLSS model ("default", "J", "K", "L", "M") for every mode; the live call applies on the next evaluation.
 void set_dlss_preset_live(const char* preset);
 std::string dlss_preset_current();
@@ -112,6 +112,7 @@ void streamline_check_framegen(VkPhysicalDevice physical);
 void streamline_shutdown();   // after swapchains/resources, before destroying the Vulkan device; keep interposer mapped
 #ifndef _WIN32
 // Linux NGX (sl-ngx) provider hooks: called by vk_device.cpp before/after Vulkan instance and device creation.
+bool dlss_ngx_gpu_supported();   // Selected Vulkan adapter. Unknown until device selection.
 bool dlss_ngx_instance_extensions(std::vector<const char*>& out);
 bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, std::vector<const char*>& out);
 bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index,

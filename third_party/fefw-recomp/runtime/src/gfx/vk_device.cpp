@@ -1219,7 +1219,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         }
     }
 #ifndef _WIN32
-    if (props_.vendorID == 0x10DE) {   // NVIDIA NGX DLSS: device extensions sl-ngx/NGX needs (manual hooking)
+    if (extras::dlss_ngx_gpu_supported()) {   // NVIDIA NGX DLSS: device extensions sl-ngx/NGX needs (manual hooking)
         std::vector<const char*> ngx_dexts;
         if (extras::dlss_ngx_device_extensions(instance_, physical_, ngx_dexts)) {
             for (const char* e : ngx_dexts) {
@@ -1263,7 +1263,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     cmd_thread_install();
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
 #ifndef _WIN32
-    extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0, ngx_fg_queue_index);
+    if (extras::dlss_ngx_gpu_supported()) extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0, ngx_fg_queue_index);
 #endif
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues, fg_family, fg_first);
 

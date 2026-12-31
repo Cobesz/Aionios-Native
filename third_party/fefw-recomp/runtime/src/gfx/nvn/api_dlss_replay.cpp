@@ -810,6 +810,10 @@ void dlss_replay(gpu::Frame& f, Obj* o) {
 
     Upscaler u = s.upscaler;
     if (u == Upscaler::Auto) u = extras::temporal_dlss_started() ? Upscaler::Dlss : extras::temporal_ffx_available() ? Upscaler::Fsr3 : Upscaler::Taau;
+#ifndef _WIN32
+    // Resolve unsupported DLSS before reporting the active upscaler or preparing SDK resources.
+    if (u == Upscaler::Dlss && !extras::dlss_ngx_gpu_supported()) u = Upscaler::Taau;
+#endif
     if (!n.logged) {
         n.logged = true;
         log_first(*e, c, ro, u);

@@ -50,7 +50,7 @@ int fg_setting() { return fg_mode().load(std::memory_order_relaxed); }
 bool fsr_fg() { return fg_setting() == 3; }
 bool dlss_fg() {
     const int m = fg_setting();
-    return m == 1 || m == 2 || m == 4;
+    return (m == 1 || m == 2 || m == 4) && dlss_ngx_gpu_supported();
 }
 
 // ---- dynamic mode (4): generation on only while the game's frame rate is under the target ----
@@ -475,7 +475,7 @@ bool create_timeline_semaphore(gfx::Device* dev, VkSemaphore* out) {
 }  // namespace
 
 int framegen_mode() { return fg_setting(); }
-bool framegen_requested() { return fg_setting() != 0; }
+bool framegen_requested() { return fsr_fg() || dlss_fg(); }
 bool framegen_dlss() { return dlss_fg(); }
 bool framegen_running() {
     if (fsr_fg()) return ffx_fg_swapchain_active();
