@@ -18,6 +18,7 @@
 #include "nxrt/config.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/gfx.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "nxrt/platform.h"
 
@@ -577,7 +578,8 @@ void ffx_present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, cons
     FfxFgFrame f = s.ffx;
     f.frame_ms = s.last_present_ns ? static_cast<float>(std::clamp(static_cast<double>(now - s.last_present_ns) * 1e-6, 1.0, 100.0)) : 16.7f;
     s.last_present_ns = now;
-    const bool want = fsr_fg() && s.inputs && !again;
+    const bool film = nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed);
+    const bool want = fsr_fg() && s.inputs && !again && !film;
     s.streak = want ? s.streak + 1 : 0;
     f.enable = want && s.streak >= 2;
     f.inputs = s.inputs;
@@ -607,7 +609,8 @@ void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2
     if (s.fg) {
         int32_t rect[4];
         picture_rect(backbuffer, src, crop, keep_aspect, rect);
-        const bool want = s.inputs && !again && (fg_setting() == 1 || (fg_setting() == 4 && s.dyn_want)) &&
+        const bool film = nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed);
+        const bool want = s.inputs && !again && !film && (fg_setting() == 1 || (fg_setting() == 4 && s.dyn_want)) &&
                           backbuffer.width >= s.min_dimension && backbuffer.height >= s.min_dimension;
         s.streak = want ? s.streak + 1 : 0;
         const bool on = want && s.streak >= 2;

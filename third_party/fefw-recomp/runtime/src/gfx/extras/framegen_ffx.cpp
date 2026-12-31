@@ -235,6 +235,10 @@ bool sdr8_frame_format(VkFormat fmt) {
     return fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_R8G8B8A8_UNORM || fmt == VK_FORMAT_A8B8G8R8_UNORM_PACK32;
 }
 
+bool hdr_frame_format(VkFormat fmt) {
+    return fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32 || fmt == VK_FORMAT_A2R10G10B10_UNORM_PACK32 || fmt == VK_FORMAT_R16G16B16A16_SFLOAT;
+}
+
 float frame_gen_sharpen_amount() {
     static const float v = std::clamp(static_cast<float>(config_get_double("dlss", "frame_gen_sharpen", 0.18)), 0.0f, 1.0f);
     return v;
@@ -564,6 +568,7 @@ ffxReturnCode_t compose(ffxCallbackDescFrameGenerationPresent* d, void*) {
         r.srcSubresource = r.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
         r.extent = {std::min(w, d->outputSwapChainBuffer.description.width), std::min(h, d->outputSwapChainBuffer.description.height), 1};
         vkCmdCopyImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &r);
+        img_barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, sl);
     }
     // The presented picture is in dst now (TRANSFER_DST_OPTIMAL): the optional debug dump reads it from there.
     const int k = f.next;
@@ -770,7 +775,8 @@ bool create_effect_contexts(Ffx& f, const FfxFgFrame& fr) {
     ver.version = FFX_FRAMEGENERATION_VERSION;
     ffxCreateContextDescFrameGeneration cd = {};
     cd.header.type = FFX_API_CREATE_CONTEXT_DESC_TYPE_FRAMEGENERATION;
-    cd.flags = (fr.depth_inverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0u) | FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
+    cd.flags = (fr.depth_inverted ? FFX_FRAMEGENERATION_ENABLE_DEPTH_INVERTED : 0u) |
+               (hdr_frame_format(f.format) ? FFX_FRAMEGENERATION_ENABLE_HIGH_DYNAMIC_RANGE : 0u) | FFX_FRAMEGENERATION_ENABLE_DEBUG_CHECKING;
     cd.displaySize = {display.width, display.height};
     cd.maxRenderSize = {mx.width, mx.height};
     cd.backBufferFormat = ffxApiGetSurfaceFormatVK(f.format);
@@ -1106,7 +1112,9 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& fr) {
     c.swapChain = reinterpret_cast<void*>(f.sc);
     c.frameGenerationCallback = gen ? &fg_dispatch : nullptr;
     c.frameGenerationCallbackUserContext = &f.fg_ctx;
-    if (dump_every() > 0 || frame_gen_sharpen_amount() > 0.001f) {
+    // The custom callback is only needed for generated-frame sharpening (SDR 8-bit swapchains) or debug dumps.
+    // HDR and all other paths keep FidelityFX's own UI-composition callback, which restores every layout itself.
+    if (dump_every() > 0 || (frame_gen_sharpen_amount() > 0.001f && sdr8_frame_format(f.format))) {
         c.presentCallback = &compose;
         c.presentCallbackUserContext = nullptr;
     }
