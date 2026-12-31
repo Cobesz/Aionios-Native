@@ -13,6 +13,7 @@
 #include "nvn_spirv_blur_history.h"
 #include "nvn_spirv_menu_blur.h"
 #include "nvn_spirv_quad_slope.h"
+#include "nvn_spirv_exact_halves.h"
 #include "nvn_spirv_dither.h"
 #include "nvn_spirv_exact_depth.h"
 #include "nvn_spirv_nan.h"
@@ -891,6 +892,14 @@ bool quad_slopes_on() {
     return by_card ? vendor != 0 && vendor != 0x10DE : on;
 }
 
+// [nvn] exact_halves = auto (every card but NVIDIA's) | true | false
+bool exact_halves_on() {
+    static const bool by_card = nxrt::config_get_str("nvn", "exact_halves", "auto") == "auto";
+    static const bool on = !by_card && nxrt::config_get_bool("nvn", "exact_halves", true);
+    const uint32_t vendor = by_card ? nxrt::gfx::render_gpu_info().vendor_id : 0;
+    return by_card ? vendor != 0 && vendor != 0x10DE : on;
+}
+
 // [nvn] split_depth = auto (NVIDIA's and Intel's cards) | true | false
 bool split_depth_on() {
     static const bool by_card = nxrt::config_get_str("nvn", "split_depth", "auto") == "auto";
@@ -928,6 +937,12 @@ bool move_pool_arrays(std::vector<uint32_t>& w, ShaderReflection& refl, std::str
     if (!planes.empty() && refl.stage == ShaderStage::Vertex) {
         const bool split = split_depth_on();
         refl.split_depth = nxrt::nvn::exact_depth(w, planes.data(), planes.size(), 1e-6f, split) && split;
+    }
+    if (refl.stage == ShaderStage::Vertex) {
+        const bool exact = exact_halves_on();
+        static std::once_flag said;
+        std::call_once(said, [&] { NXLOG_I("nvn", "half floats of vertex shaders: %s", exact ? "cut before they are converted" : "the driver's"); });
+        if (exact) nxrt::nvn::exact_halves(w);
     }
     auto fail = [&](std::string why) {
         if (error) *error = std::move(why);

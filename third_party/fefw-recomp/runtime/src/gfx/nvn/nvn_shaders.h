@@ -217,6 +217,7 @@ int pool_binding_of(const DescriptorBinding& b);    // its binding in kPoolSet; 
 // [nvn] quad_slopes, `auto` settled by the card in use (false before one is chosen).
 bool quad_slopes_on();
 bool split_depth_on();
+bool exact_halves_on();
 // Moves the pool arrays of a module to kPoolSet: rewrites their DescriptorSet / Binding decorations, found by the translator's numbers
 // (declared_set / declared_binding, so words read again can be moved with a reflection moved before), and the reflection. False with a
 // reason when an array has a shape or length the set does not have.

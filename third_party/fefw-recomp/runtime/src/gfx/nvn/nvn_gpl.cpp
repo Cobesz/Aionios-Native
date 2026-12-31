@@ -1134,6 +1134,7 @@ std::string prepare_options() {
     if (!config_get_str("nvn", "exact_depth", "").empty()) s += " exact_depth_fade=true";
     if (split_depth_on()) s += " split_depth=true";
     if (quad_slopes_on()) s += " quad_slopes=true";   // named only where it is on: an NVIDIA card need not prepare again for it
+    if (exact_halves_on()) s += " exact_halves=true"; // the same
     return s;
 }
 
