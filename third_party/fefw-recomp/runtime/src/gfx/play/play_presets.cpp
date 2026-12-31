@@ -114,6 +114,9 @@ bool old_steam_machine_quality(const GraphicsPresetValue& v, const std::string& 
 bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* settings) {
     bool controls_changed = false;
     int migrated = 0;
+    // Read the old preset signature before changing any values. TAAU is also a valid later player choice.
+    const bool old_machine = std::strcmp(preset.id, "steam_machine") == 0 &&
+                             same_text(config_get_str("xc3", "field_model_distance", ""), "1.25");
     for (size_t i = 0; i < preset.count; ++i) {
         const GraphicsPresetValue& v = preset.values[i];
         const std::string want = effective_value(preset, v);
@@ -122,8 +125,8 @@ bool migrate_old_preset_defaults(const GraphicsPreset& preset, Settings* setting
             const bool steam_machine = std::strcmp(preset.id, "steam_machine") == 0;
             const bool old = (std::strcmp(v.section, "am") == 0 && std::strcmp(v.key, "operation_mode") == 0 && same_text(cur, "handheld") && !same_text(want, "handheld")) ||
                              (std::strcmp(v.section, "gfx") == 0 && std::strcmp(v.key, "present_mode") == 0 && same_text(cur, "fifo") && same_text(want, "mailbox")) ||
-                             (steam_machine && std::strcmp(v.section, "dlss") == 0 && std::strcmp(v.key, "upscaler") == 0 &&
-                              (cur.empty() || same_text(cur, "taau")) && same_text(want, "fsr4")) ||
+                             (old_machine && std::strcmp(v.section, "dlss") == 0 && std::strcmp(v.key, "upscaler") == 0 &&
+                              (cur.empty() || same_text(cur, "taau")) && same_text(want, "fsr")) ||
                              (steam_machine && old_steam_machine_quality(v, cur) && same_text(want, "1"));
             if (!old || same_text(cur, want)) continue;
             if (set_main_value(v.section, v.key, want)) ++migrated;

@@ -37,6 +37,22 @@ unsigned g_since_flush = 0;
 long long g_freq = 1;
 long long g_t0 = 0;         // QueryPerformanceCounter at log_init
 
+// RecompLauncher can retain just 200,000 bytes. Leave room for a complete prior
+// summary even if the file ends mid-write. Never call the renderer from the logger.
+constexpr size_t kReportInterval = 96 * 1024;
+struct Fact {
+    double time;
+    char text[640];
+};
+struct Report {
+    Fact fields[static_cast<size_t>(ReportField::Count)];
+    Fact first_retry;
+    Fact imports[4];
+    size_t bytes;
+    bool dirty;
+};
+Report g_report{};
+
 thread_local char t_name[64] = {};
 
 struct Resolved {
@@ -91,6 +107,7 @@ void apply(const Resolved& r, bool only_if_uninit) {
     g_level.store(static_cast<int>(r.level), std::memory_order_relaxed);
     g_to_stderr = r.to_stderr;
     g_stderr_all = r.stderr_all;
+    g_report = {};
     std::memset(g_counts, 0, sizeof g_counts);
     g_since_flush = 0;
 
@@ -118,7 +135,53 @@ double seconds_since_init_locked() {
     return static_cast<double>(now.QuadPart - g_t0) / static_cast<double>(g_freq);
 }
 
+// g_mu held. Replays are labelled with the original sample time. Do not count
+// them as new events, send them to the sink or replay warnings to stderr.
+void write_report_locked() {
+    if (!g_file || !log_enabled(LogLevel::Info)) return;
+    if (!g_report.dirty && g_report.bytes < kReportInterval) return;
+    const double now = seconds_since_init_locked();
+    const auto tid = static_cast<unsigned long>(GetCurrentThreadId());
+    auto write = [&](const Fact& f) {
+        if (f.text[0]) std::fprintf(g_file, "[%10.6f I t%lu -] report: @%.6f %s\n", now, tid, f.time, f.text);
+    };
+    if (g_report.first_retry.text[0]) write(g_report.first_retry);
+    for (const auto& fact : g_report.fields) write(fact);
+    for (const auto& fact : g_report.imports) write(fact);
+    g_report.dirty = false;
+    g_report.bytes = 0;
+}
+
 }  // namespace
+
+void log_report(ReportField field, const char* fmt, ...) {
+    std::lock_guard<std::recursive_mutex> g(g_mu);
+    const size_t i = static_cast<size_t>(field);
+    if (!g_file || !log_enabled(LogLevel::Info) || i >= static_cast<size_t>(ReportField::Count)) return;
+    Fact* fact = &g_report.fields[i];
+    if ((field == ReportField::FirstOOM || field == ReportField::FirstRefusal) && fact->text[0]) return;
+    if (field == ReportField::Retry && fact->text[0] && !g_report.first_retry.text[0]) g_report.first_retry = *fact;
+    if (field == ReportField::Import) {
+        auto& imports = g_report.imports;
+        std::memmove(imports, imports + 1, sizeof imports - sizeof(Fact));
+        fact = &imports[sizeof imports / sizeof(Fact) - 1];
+    }
+    fact->time = seconds_since_init_locked();
+    va_list ap;
+    va_start(ap, fmt);
+    auto& text = fact->text;
+    const int n = std::vsnprintf(text, sizeof text, fmt, ap);
+    va_end(ap);
+    if (n < 0) text[0] = 0;
+    else if (static_cast<size_t>(n) >= sizeof text) {
+        size_t cut = sizeof text - 4;
+        while (cut && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) --cut;
+        std::memcpy(text + cut, "...", 4);
+    }
+    for (char* p = text; *p; ++p)
+        if (*p == '\r' || *p == '\n') *p = ' ';
+    g_report.dirty = true;
+}
 
 void log_init(const LogOptions& opt) {
     Resolved r = resolve(opt);  // config reads happen before the log lock is taken
@@ -128,6 +191,7 @@ void log_init(const LogOptions& opt) {
 void log_shutdown() {
     std::lock_guard<std::recursive_mutex> g(g_mu);
     if (g_file) {
+        write_report_locked();
         std::fflush(g_file);
         std::fclose(g_file);
         g_file = nullptr;
@@ -138,6 +202,7 @@ void log_shutdown() {
 
 void log_flush() {
     std::lock_guard<std::recursive_mutex> g(g_mu);
+    write_report_locked();
     if (g_file) std::fflush(g_file);
 }
 
@@ -237,7 +302,10 @@ void logv(LogLevel l, const char* tag, const char* fmt, va_list ap) {
     if (g_file) {
         std::fwrite(line.data(), 1, line.size(), g_file);
         std::fputc('\n', g_file);
-        if (li <= static_cast<int>(LogLevel::Warn) || ++g_since_flush >= kFlushEvery) {
+        g_report.bytes += line.size() + 2;  // include CRLF on Windows
+        const bool recap = g_report.bytes >= kReportInterval && log_enabled(LogLevel::Info);
+        if (recap) write_report_locked();
+        if (recap || li <= static_cast<int>(LogLevel::Warn) || ++g_since_flush >= kFlushEvery) {
             std::fflush(g_file);
             g_since_flush = 0;
         }

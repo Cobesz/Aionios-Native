@@ -89,7 +89,7 @@ static const GraphicsPresetValue kGraphicsPresetValues_steam_machine[] = {
     {"controls", "display", "fps_limit", "60"},
     {"controls", "latency", "mode", "auto"},
     {"main", "am", "operation_mode", "docked"},
-    {"main", "dlss", "upscaler", "fsr4"},
+    {"main", "dlss", "upscaler", "fsr"},
     {"main", "gfx", "present_mode", "mailbox"},
     {"main", "nvn", "mirror_capture", "auto"},
     {"main", "upscale", "render_quality", "quality"},

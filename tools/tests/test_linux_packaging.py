@@ -63,22 +63,35 @@ class RecompLauncherManifestTests(unittest.TestCase):
         self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "src" / "fsr4fg.cpp").is_file())
         self.assertTrue((ROOT / "third_party" / "fsr4fg-vk" / "data" / "model.json").is_file())
 
+    def test_linux_package_ships_the_sl_ngx_source(self):
+        src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")
+        self.assertIn('"sl-ngx"', src)
+        self.assertTrue((ROOT / "third_party" / "sl-ngx" / "src" / "sl_ngx.cpp").is_file())
+        self.assertTrue((ROOT / "third_party" / "sl-ngx" / "include" / "sl" / "sl_helpers_vk.h").is_file())
+
 
 class ReleaseWorkflowTests(unittest.TestCase):
-    def test_linux_ci_checks_for_a_real_clang_candidate(self):
+    def test_linux_builds_share_compiler_setup(self):
         for name in ("cpp-build.yml", "release.yml"):
             wf = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-            self.assertNotIn("apt-cache show clang-18", wf, name)
-            self.assertIn("apt-cache policy clang-18", wf, name)
-            self.assertIn("Candidate: [0-9]", wf, name)
+            self.assertIn("uses: ./.github/actions/linux-cpp", wf, name)
+        setup = (ROOT / ".github/actions/linux-cpp/action.yml").read_text(encoding="utf-8")
+        for required in ("apt-cache policy clang-18", "Candidate: [0-9]", "libxtst-dev",
+                         "cmake-3.31.6-linux-x86_64.tar.gz", '= "3.22.1"', "nxrt_tests --all"):
+            self.assertIn(required, setup)
+        self.assertNotIn("apt-cache show clang-18", setup)
+        self.assertNotIn("glslang-tools", setup)
 
-    def test_linux_ci_bootstraps_a_new_enough_cmake(self):
-        for name in ("cpp-build.yml", "release.yml"):
-            wf = (ROOT / ".github" / "workflows" / name).read_text(encoding="utf-8")
-            self.assertIn("cmake-3.31.6-linux-x86_64.tar.gz", wf, name)
-            self.assertIn('= "3.22.1"', wf, name)
-            self.assertIn("libxtst-dev", wf, name)
-            self.assertNotIn("glslang-tools", wf, name)
+    def test_release_assembly_requires_tests_and_checked_components(self):
+        wf = (ROOT / ".github/workflows/release.yml").read_text(encoding="utf-8")
+        tests = wf.split("  linux-tests:\n")[1].split("  linux-components:\n")[0]
+        components, assembly = wf.split("  linux-components:\n")[1].split("  linux-appimage:\n")
+        self.assertIn("target: tests", tests)
+        self.assertIn("target: runtime", components)
+        self.assertLess(components.index("check_package_private.py"), components.index("upload-artifact"))
+        self.assertIn("needs: [linux-tests, linux-components]", assembly)
+        self.assertLess(assembly.index("sha256sum --check SHA256SUMS"), assembly.index("build-linux.py"))
+        self.assertLess(assembly.index("--appimage-extract"), assembly.index("upload-artifact"))
 
     def test_linux_package_ships_the_fsr4_source(self):
         src = (ROOT / "tools" / "build" / "build-linux.py").read_text(encoding="utf-8")

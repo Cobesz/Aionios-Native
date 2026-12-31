@@ -168,6 +168,8 @@ bool should_save_pipeline_cache(const std::string& mode, uint32_t vendor_id);
 bool pipeline_cache_dirty();
 void pipeline_cache_save();
 void pipeline_cache_flush();
+void pipeline_cache_checkpoint();
+bool defer_pipeline_cache_write(size_t previous, size_t current);
 
 // ---- prewarm (nvn_prewarm.cpp) ----------------------------------------------------------------------------------------------
 // Every pipeline that had to be created at a draw is recorded in a key file ([nvn] pipeline_keys). The next run compiles the recorded

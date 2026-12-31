@@ -16,6 +16,7 @@
 
 #include "blur_history_spirv.inc"
 #include "nvn/nvn_spirv_blur_history.h"
+#include "nvn/nvn_spirv_nan.h"
 
 NXTEST_GROUP(blur_history)
 
@@ -120,7 +121,35 @@ NXTEST(xc3_cache_counts) {
         f.seekg(0);
         f.read(reinterpret_cast<char*>(w.data()), static_cast<std::streamsize>(w.size() * 4));
         ++tried;
+        // Match move_pool_arrays: saturation becomes NClamp before the history pass.
+        nxrt::nvn::fix_nan_minmax(w);
+        const auto original_size = w.size();
         if (!nxrt::nvn::blur_history(w, 8.0f)) continue;
+        // Four selects become smooth ramps. The two negative sides need negation.
+        CHECK_EQ(w.size(), original_size + 24);
+        int ramps = 0, capped = 0;
+        uint32_t cap = 0;
+        for (size_t i = 5; i < w.size(); i += w[i] >> 16) {
+            const auto op = w[i] & 0xffffu;
+            if (op == 43 && (w[i] >> 16) == 4 && w[i + 3] == 0x3c23d70au) cap = w[i + 2];
+            if (op != 12 || (w[i] >> 16) != 8) continue;
+            if (w[i + 4] == 49) ++ramps;
+            if (w[i + 4] == 81 && w[i + 7] == cap) ++capped;
+        }
+        CHECK_EQ(ramps, 4);
+        CHECK_EQ(capped, 4);
+        // If the motion scale differs, keep the original cutoffs and only
+        // apply the existing history weight. Never convert just some sides.
+        std::vector<uint32_t> other(original_size);
+        f.seekg(0);
+        f.read(reinterpret_cast<char*>(other.data()), static_cast<std::streamsize>(other.size() * 4));
+        nxrt::nvn::fix_nan_minmax(other);
+        for (size_t i = 5; i < other.size(); i += other[i] >> 16)
+            if ((other[i] & 0xffffu) == 43 && (other[i] >> 16) == 4 && other[i + 3] == 0x42c80000u)
+                other[i + 3] = 0x42480000u;  // 100 -> 50
+        REQUIRE(nxrt::nvn::blur_history(other, 8.0f));
+        CHECK_EQ(other.size(), original_size + 4);
+        CHECK(valid(other));
         ++hits;
         bad += !valid(w);
         std::printf("  blur_history: %s\n", ent.path().stem().string().c_str());

@@ -15,7 +15,9 @@ class Device;
 
 namespace nxrt::extras {
 
-// [dlss] frame_gen = fsr3 / fsr4, and a provider is available (read once; before device creation for the extra queues).
+// [dlss] frame_gen can use FSR (fsr, or legacy fsr3/fsr4) and a provider is available (read once; before device creation
+// for the extra queues). On Linux the provider is built in, so the swapchain hook is installed even while frame_gen is off
+// and the F1 menu can toggle generation live; on Windows it is installed when FSR is selected (or off with AMD's DLL there).
 bool ffx_fg_wanted();
 // Device creation (vk_device.cpp): the queues to add to the graphics family (present, image acquire, async compute; 0 = none),
 // then the install once the device and its first queue exist (before any swapchain).
@@ -45,6 +47,7 @@ bool ffx_fg_frame(VkCommandBuffer cb, const FfxFgFrame& f);
 uint64_t ffx_fg_present_count();   // presents of the FFX swapchain so far (generated ones included)
 // True while the renderer's swapchain is the FFX replacement: the present call is made without the device queue lock.
 bool ffx_fg_swapchain_active();
+bool ffx_fg_is_fsr4();             // the selected effect provider is FSR 4 (else FSR 3)
 // Renderer is idle before replacing/destroying the swapchain: stop the presenter thread and wait for its GPU work.
 void ffx_fg_swapchain_reset();
 // Device destruction: drop contexts, swapchain and loaded modules (the Vulkan device must still exist).

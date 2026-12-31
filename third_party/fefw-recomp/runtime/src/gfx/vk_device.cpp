@@ -692,6 +692,22 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     dbg.pUserData = impl_;
     if (vfeat_ok) vfeat.pNext = &dbg;   // messages from instance creation and destruction too
 
+#ifndef _WIN32
+    {   // Linux NGX DLSS: sl-ngx asks for instance extensions before the instance exists (manual hooking).
+        std::vector<const char*> ngx_iexts;
+        if (extras::dlss_ngx_instance_extensions(ngx_iexts)) {
+            for (const char* e : ngx_iexts) {
+                if (!e || !*e) continue;
+                bool have = false;
+                for (const char* x : inst_exts) if (!std::strcmp(x, e)) { have = true; break; }
+                if (have) continue;
+                if (has_iext(e)) inst_exts.push_back(e);
+                else NXLOG_W(kTag, "DLSS: required Vulkan instance extension %s is not available", e);
+            }
+        }
+    }
+#endif
+
     VkApplicationInfo app = {VK_STRUCTURE_TYPE_APPLICATION_INFO};
     app.pApplicationName = desc.app_name.c_str();
     app.applicationVersion = 1;
@@ -846,6 +862,8 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     vkGetPhysicalDeviceProperties2(physical_, &drv2);
     NXLOG_I(kTag, "using GPU %zu: %s%s, driver %s %s", pick, gpus_[pick].name.c_str(), gpu_want.empty() ? " (default rule)" : " (override)",
             drv.driverName, drv.driverInfo);
+    log_report(ReportField::Adapter, "GPU %s driver %s %s (raw %u)", gpus_[pick].name.c_str(),
+               drv.driverName, drv.driverInfo, drv2.properties.driverVersion);
     // Also on the console, which gets warnings and errors only: a player's report often is a copy of that.
     std::fprintf(stderr, "graphics card: %s (%.1f GiB), driver %s %s\n", gpus_[pick].name.c_str(),
                  static_cast<double>(gpus_[pick].vram_bytes) / (1024.0 * 1024.0 * 1024.0), drv.driverName, drv.driverInfo);
@@ -1119,6 +1137,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         NXLOG_I(kTag, "memory limits: buffer %llu bytes allocation %llu bytes count %u host alignment %llu",
                 (unsigned long long)p13.maxBufferSize, (unsigned long long)p11.maxMemoryAllocationSize,
                 props_.limits.maxMemoryAllocationCount, (unsigned long long)limits_.min_imported_host_alignment);
+        log_report(ReportField::Limits, "max buffer %llu B allocation %llu B count %u host alignment %llu B",
+                   (unsigned long long)p13.maxBufferSize, (unsigned long long)p11.maxMemoryAllocationSize,
+                   props_.limits.maxMemoryAllocationCount, (unsigned long long)limits_.min_imported_host_alignment);
         limits_.min_subgroup_size = p13.minSubgroupSize;
         limits_.max_subgroup_size = p13.maxSubgroupSize;
         limits_.max_compute_workgroup_subgroups = p13.maxComputeWorkgroupSubgroups;
@@ -1139,7 +1160,7 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
         features_.full_screen_exclusive = true;
     }
 #endif
-    // [dlss] frame_gen = fsr3/fsr4: the FidelityFX swapchain presents and acquires on queues of its own (framegen_ffx.h).
+    // [dlss] frame_gen = fsr: the FidelityFX swapchain presents and acquires on queues of its own (framegen_ffx.h).
     // Prefer spare queues in the graphics family; when it has only one queue (RADV, some AMD Windows drivers), use a
     // second queue family with three queues and present support (typically the compute/transfer family).
     uint32_t fg_queues = 0, fg_family = queue_family_, fg_first = 0;
@@ -1150,6 +1171,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     qcis[0].queueCount = 1;
     qcis[0].pQueuePriorities = prio;
     uint32_t qci_count = 1;
+#ifndef _WIN32
+    // Linux DLSS Frame Generation: the sl-ngx presenter owns a second graphics queue of the family that writes the images.
+    uint32_t ngx_fg_queue_index = UINT32_MAX;
+    if (!headless && extras::framegen_dlss()) {
+        uint32_t nfam = 0;
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
+        std::vector<VkQueueFamilyProperties> fams(nfam);
+        vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, fams.data());
+        if (queue_family_ < nfam && fams[queue_family_].queueCount >= 2) {
+            qcis[0].queueCount = 2;
+            ngx_fg_queue_index = 1;
+            NXLOG_I(kTag, "DLSS Frame Generation: second graphics queue %u in family %u for the sl-ngx presenter", 1u, queue_family_);
+        } else {
+            NXLOG_W(kTag, "DLSS Frame Generation needs a second graphics queue in family %u: none; frame generation off", queue_family_);
+        }
+    }
+#endif
     if (!headless && extras::ffx_fg_extra_queues(1)) {
         uint32_t nfam = 0;
         vkGetPhysicalDeviceQueueFamilyProperties(physical_, &nfam, nullptr);
@@ -1180,6 +1218,23 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
                 NXLOG_W(kTag, "FSR frame generation needs 3 spare queues in the graphics family or a second present-capable family: none; frame generation off");
         }
     }
+#ifndef _WIN32
+    if (extras::dlss_ngx_gpu_supported()) {   // NVIDIA NGX DLSS: device extensions sl-ngx/NGX needs (manual hooking)
+        std::vector<const char*> ngx_dexts;
+        if (extras::dlss_ngx_device_extensions(instance_, physical_, ngx_dexts)) {
+            for (const char* e : ngx_dexts) {
+                if (!e || !*e) continue;
+                if (!has_dext(e)) {
+                    NXLOG_W(kTag, "DLSS: required Vulkan device extension %s is not available on this driver", e);
+                    continue;
+                }
+                bool have = false;
+                for (const char* x : dev_exts) if (!std::strcmp(x, e)) { have = true; break; }
+                if (!have) dev_exts.push_back(e);
+            }
+        }
+    }
+#endif
     VkDeviceCreateInfo dci = {VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, &en};
     dci.queueCreateInfoCount = qci_count;
     dci.pQueueCreateInfos = qcis;
@@ -1207,6 +1262,9 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
     count_view_destroys();
     cmd_thread_install();
     vkGetDeviceQueue(device_, queue_family_, 0, &queue_);
+#ifndef _WIN32
+    if (extras::dlss_ngx_gpu_supported()) extras::dlss_ngx_device_created(instance_, physical_, device_, queue_family_, 0, ngx_fg_queue_index);
+#endif
     if (fg_queues) extras::ffx_fg_install(*this, fg_queues, fg_family, fg_first);
 
     uint32_t nq = 0;
@@ -1263,7 +1321,13 @@ bool Device::init(const DeviceDesc& desc, std::string* error) {
 }
 
 Device::~Device() {
+#ifndef _WIN32
+    extras::framegen_presenter_pause();
+#endif
     if (device_) vkDeviceWaitIdle(device_);
+#ifndef _WIN32
+    extras::framegen_presenter_resume();
+#endif
     if (impl_) {
         if (impl_->once_fence) { vkDestroyFence(device_, impl_->once_fence, nullptr); vk_gauge_fences().sub(1); }
         if (impl_->once_pool) { vkDestroyCommandPool(device_, impl_->once_pool, nullptr); vk_gauge_command_pools().sub(1); }
@@ -1602,10 +1666,17 @@ bool Device::submit_once(const std::function<void(VkCommandBuffer)>& fn) {
 void Device::wait_idle() {
     if (!device_ || device_lost()) return;
     VkResult r = VK_SUCCESS;
+#ifndef _WIN32
+    // The sl-ngx presenter has its own queue and thread; pause it around a whole-device wait.
+    extras::framegen_presenter_pause();
+#endif
     {
         std::lock_guard<std::mutex> ql(queue_mutex_);
         r = vkDeviceWaitIdle(device_);
     }
+#ifndef _WIN32
+    extras::framegen_presenter_resume();
+#endif
     note_device_lost(r, "Device::wait_idle");
 }
 
@@ -1626,17 +1697,37 @@ void Device::memory_snapshot(const char* where, VkResult result) {
         limit = U(pi.CommitLimit) * pi.PageSize;
     }
 #endif
+    const auto imports = (long long)vk_gauge_memory_allocs().get();
+    const auto bytes = (long long)vk_gauge_memory_bytes().get();
+    const auto compiling = vk_pipeline_compiles().load(std::memory_order_relaxed);
+    const U process = memguard_footprint();
     NXLOG_I(kTag, "memory snapshot %s rc %d: pool imports %lld bytes %lld, compiling %d, process commit %llu, system commit %llu limit %llu (0 unavailable)",
-            where, int(result), (long long)vk_gauge_memory_allocs().get(), (long long)vk_gauge_memory_bytes().get(),
-            vk_pipeline_compiles().load(std::memory_order_relaxed), U(memguard_footprint()), commit, limit);
+            where, int(result), imports, bytes, compiling, process, commit, limit);
+    char usage[384]{};
+    size_t used = 0;
+    U allocations = 0;
+    constexpr U mib = 1u << 20;
     for (uint32_t i = 0; i < props.memoryProperties.memoryHeapCount; ++i) {
         const auto& heap = props.memoryProperties.memoryHeaps[i];
         const auto& stats = heaps[i].statistics;
+        allocations += stats.allocationCount;
+        if (features_.memory_budget && used < sizeof usage) {
+            const int n = std::snprintf(usage + used, sizeof usage - used, " %u=%llu/%llu", i,
+                                        U(budget.heapUsage[i]) / mib, U(budget.heapBudget[i]) / mib);
+            if (n > 0) used += size_t(n);
+        }
         NXLOG_I(kTag, "memory %s heap %u flags %#x size %llu usage %llu budget %llu (%s), VMA blocks %u bytes %llu allocations %u bytes %llu",
                 where, i, heap.flags, U(heap.size), U(budget.heapUsage[i]), U(budget.heapBudget[i]),
                 features_.memory_budget ? "driver" : "unavailable", stats.blockCount, U(stats.blockBytes),
                 stats.allocationCount, U(stats.allocationBytes));
     }
+    const bool oom = result == VK_ERROR_OUT_OF_DEVICE_MEMORY || result == VK_ERROR_OUT_OF_HOST_MEMORY;
+    log_report(oom ? ReportField::FirstOOM : ReportField::Memory,
+               "%s %s rc %d, imports %lld MiB (%lld) VMA allocs %llu compiling %d process %llu MiB system %llu/%llu MiB "
+               "(0 commit unavailable) heaps usage/budget MiB%s",
+               oom ? "first OOM" : "memory sample", where, int(result), bytes / (1ll << 20), imports, allocations,
+               compiling, process / mib, commit / mib, limit / mib, features_.memory_budget ? usage : " unavailable");
+    if (oom) log_flush();
 }
 
 void Device::large_import_finished() {
@@ -1650,6 +1741,7 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
         memory_snapshot(where);
     VkResult r = vkQueueSubmit2(queue_, 1, &info, fence);
     if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
+    log_report(ReportField::FirstRefusal, "first refused submit %s rc %d", where, int(r));
     NXLOG_W(kTag, "%s: submission refused (%d), checking queue progress", where, int(r));
     memory_snapshot(where, r);
     // Vulkan leaves commands, resources and synchronization untouched on submit OOM.
@@ -1661,7 +1753,11 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
         if (health == VK_ERROR_DEVICE_LOST || (health == VK_SUCCESS && value == UINT64_MAX))
             return VK_ERROR_DEVICE_LOST;
         if (health == VK_SUCCESS && !device_lost()) {
+            const VkResult refused = r;
             r = vkQueueSubmit2(queue_, 1, &info, fence);
+            log_report(ReportField::Retry, "submit retry %s rc %d -> %d prior timeline %llu",
+                       where, int(refused), int(r), (unsigned long long)value);
+            log_flush();
             NXLOG_W(kTag, "%s: single retry returned %d, prior timeline %llu", where, int(r), (unsigned long long)value);
             if (r != VK_ERROR_OUT_OF_DEVICE_MEMORY && r != VK_ERROR_OUT_OF_HOST_MEMORY) return r;
         }
@@ -1675,6 +1771,8 @@ VkResult Device::submit_locked(const VkSubmitInfo2& info, VkFence fence, VkSemap
             NXLOG_E(kTag, "queue drain failed (%d), cannot confirm completion of prior work", int(idle));
         if (idle == VK_SUCCESS) {
             impl_->queue_stopped.store(true, std::memory_order_release);
+            log_report(ReportField::QueueStop, "queue stopped %s rc %d", where, int(r));
+            log_flush();
             NXLOG_E(kTag, "graphics queue stopped after submission memory exhaustion (%d)", int(r));
         }
     }
@@ -1692,6 +1790,8 @@ bool Device::note_device_lost(VkResult r, const char* where) {
         // Querying the driver can take seconds. Preserve the first observer even if the query stalls.
         const auto detected = std::chrono::steady_clock::now();
         NXLOG_E(kTag, "first device loss detected at %s, collecting fault data", where ? where : "(unknown)");
+        log_report(ReportField::DeviceLoss, "device loss %s rc %d", where ? where : "(unknown)", int(r));
+        log_flush();
         memory_snapshot(where ? where : "device loss", r);
         const std::string why = query_device_fault();
         const std::string cps = query_checkpoints();

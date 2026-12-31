@@ -273,6 +273,26 @@ void gamepad_closed(SDL_JoystickID id, uint64_t ts) {
 // Turns one SDL event into zero or one nxrt input events and updates the quit flag.
 void translate(const SDL_Event& ev) {
     const uint64_t ts = ev.common.timestamp;
+    // Record transitions before callbacks that may never return. No key or button data.
+    const char* change = nullptr;
+    switch (ev.type) {
+        case SDL_EVENT_QUIT: change = "quit requested"; break;
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: change = "close requested"; break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED: change = "focus gained"; break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST: change = "focus lost"; break;
+        case SDL_EVENT_WINDOW_MINIMIZED: change = "minimized"; break;
+        case SDL_EVENT_WINDOW_RESTORED: change = "restored"; break;
+        case SDL_EVENT_WINDOW_HIDDEN: change = "hidden"; break;
+        case SDL_EVENT_WINDOW_SHOWN: change = "shown"; break;
+        case SDL_EVENT_GAMEPAD_ADDED: change = "controller added"; break;
+        case SDL_EVENT_GAMEPAD_REMOVED: change = "controller removed"; break;
+        case SDL_EVENT_GAMEPAD_REMAPPED: change = "controller remapped"; break;
+        default: break;
+    }
+    if (change) {
+        NXLOG_I(kTag, "SDL event: %s", change);
+        log_flush();
+    }
     switch (ev.type) {
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:

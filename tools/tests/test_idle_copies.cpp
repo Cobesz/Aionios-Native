@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nvn_idle_copies.h"
+#include "nvn_slow_gpu.h"
 #include "../extras/ffx_cache.h"
 #ifdef NDEBUG
 #undef NDEBUG
@@ -10,6 +11,13 @@
 using namespace nxrt::nvn;
 
 int main() {
+    be::gpu::SlowGpuWindow waits;
+    for (unsigned i = 0; i < 100; ++i) assert(!waits.observe(i, 19999));
+    assert(!waits.observe(200, 250000)); // a single hitch expires
+    for (unsigned i = 0; i < 7; ++i) assert(!waits.observe(1201 + i * 100, 20000));
+    assert(waits.observe(2201, 20000));
+    assert(!waits.observe(2300, 30000)); // trigger resets the count
+
     // An 8 GB card: 512 MiB are to stay free.
     assert(vram_short_mb(4000, 7000, 8192) == 0);
     assert(vram_short_mb(6400, 7000, 8192) == 0 && vram_short_mb(6600, 7000, 8192) == 112);

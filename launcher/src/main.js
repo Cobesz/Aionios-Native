@@ -70,6 +70,7 @@ async function refresh() {
   if (eng.game && !ui.game.value) ui.game.value = eng.game;
   setBusy(status.busy ? running || 'prepare' : null);
   if (status.notice) ui.playState.textContent = status.notice;
+  applyDeviceCaps();
   await loadSettings();
   await loadMods();
 }
@@ -217,6 +218,26 @@ function showAdvanced() {
   }
 }
 
+// Options the device cannot run (DLSS / DLSS Frame Generation off non-NVIDIA cards) are hidden instead of shown
+// as choices that would silently fall back. The runtime F1 menu applies the same rule.
+function choiceAllowed(choice) {
+  if (!choice.requires) return true;
+  const d = status && status.device;
+  if (!d) return true;   // an older engine does not report device caps: keep every choice
+  return d[choice.requires] !== false;
+}
+
+function applyDeviceCaps() {
+  for (const c of Object.values(controls)) {
+    const s = c.setting;
+    if (s.dynamic || !s.choices.some((ch) => ch.requires)) continue;
+    const current = c.input.value;
+    c.input.length = 0;
+    for (const ch of s.choices) if (choiceAllowed(ch)) c.input.add(new Option(ch.label, ch.value));
+    if ([...c.input.options].some((o) => o.value === current)) c.input.value = current;
+  }
+}
+
 function fillDynamic(c, value) {
   const list = (dynamicChoices && dynamicChoices[c.setting.dynamic]) || [];
   if (!list.length) return;
@@ -271,14 +292,15 @@ async function loadSettings() {
 }
 
 // Whose files an upscaler needs: 'dlss' (NVIDIA's), 'fsr' (AMD's) or null. It is also the name of the engine's download
-// and of the "are they here" flag in its status.
+// and of the "are they here" flag in its status. AMD FSR is one choice: engine.fsr is its FSR 4 provider (on Linux FSR 3.1
+// is built into the runtime, so a failed preparation still leaves FSR 3 working).
 const upscalerFiles = (value, engine) =>
-  (value === 'dlss' ? 'dlss' : value === 'fsr3' ? (engine && engine.fsr3 ? null : 'fsr')
-    : value === 'fsr4' ? (engine && engine.fsr ? null : 'fsr') : null);
-// AMD frame generation needs AMD's files/provider on Windows and for FSR 4 on Linux; FSR 3 is built into the Linux runtime.
+  (value === 'dlss' ? (engine && engine.dlss ? null : 'dlss')
+    : (value === 'fsr' || value === 'fsr3' || value === 'fsr4') ? (engine && engine.fsr ? null : 'fsr') : null);
+// AMD frame generation is one choice too: engine.frame_gen_fsr4 is its FSR 4 provider; Linux links FSR 3 frame generation.
 const frameGenFiles = (value, engine) =>
-  (value === 'fsr3' ? (engine && engine.frame_gen_fsr3 ? null : 'fsr')
-    : value === 'fsr4' ? (engine && engine.frame_gen_fsr4 ? null : 'fsr') : null);
+  ((value === 'fsr' || value === 'fsr3' || value === 'fsr4')
+    ? (engine && engine.frame_gen_fsr4 ? null : 'fsr') : null);
 const filesName = { dlss: 'NVIDIA DLSS', fsr: 'AMD FSR' };
 
 function showUpscalerNotes(value) {
@@ -307,7 +329,7 @@ async function saveSetting(s, value) {
       }
       upscalerBefore = value;
     }
-    if (s.id === 'frame_gen' && (value === 'fsr3' || value === 'fsr4')) {
+    if (s.id === 'frame_gen' && (value === 'fsr' || value === 'fsr3' || value === 'fsr4')) {
       // AMD FSR frame generation: FSR 3 is built into Linux; FSR 4 builds its Linux provider on first use and Windows needs AMD's DLL.
       const files = frameGenFiles(value, status && status.engine);
       if (files) {
@@ -390,12 +412,24 @@ listen('engine-done', async ({ payload }) => {
       const name = dlssFor === 'frame_gen' ? 'DLSS Frame Generation' : dlssFor === 'frame_gen_fsr' ? 'AMD FSR Frame Generation' : filesName[job];
       toast(name + ' is ready. It applies the next time the game starts.');
     } else if (dlssFor === 'frame_gen' || dlssFor === 'frame_gen_fsr') {
-      await invoke('set_setting', { id: 'frame_gen', value: frameGenBefore || '0' }).catch(() => {});
-      toast((dlssFor === 'frame_gen_fsr' ? 'AMD FSR Frame Generation' : 'DLSS Frame Generation') + ' could not be prepared' + (lastError ? ': ' + lastError : '.'), true);
+      const eng = status && status.engine;
+      if (dlssFor === 'frame_gen_fsr' && eng && eng.frame_gen_fsr3) {
+        // Linux links FSR 3 frame generation into the runtime, so the unified choice still works without its FSR 4 provider.
+        toast('AMD FSR 4 frame generation could not be prepared; FSR 3 will be used' + (lastError ? ': ' + lastError : '.'), true);
+      } else {
+        await invoke('set_setting', { id: 'frame_gen', value: frameGenBefore || '0' }).catch(() => {});
+        toast((dlssFor === 'frame_gen_fsr' ? 'AMD FSR Frame Generation' : 'DLSS Frame Generation') + ' could not be prepared' + (lastError ? ': ' + lastError : '.'), true);
+      }
     } else {
-      // Without the DLLs the runtime would fall back on its own; say so now and put the old choice back.
-      await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore, status && status.engine) === job ? 'taau' : upscalerBefore }).catch(() => {});
-      toast(lastError || filesName[job] + ' could not be downloaded.', true);
+      // Without the DLLs the runtime would fall back on its own; say so now and put the old choice back (on Linux FSR 3.1
+      // is built into the runtime, so the unified FSR choice still works without its FSR 4 provider).
+      const eng = status && status.engine;
+      if (job === 'fsr' && eng && eng.fsr3) {
+        toast('AMD FSR 4 could not be prepared; FSR 3.1 will be used' + (lastError ? ': ' + lastError : '.'), true);
+      } else {
+        await invoke('set_setting', { id: 'upscaler', value: upscalerFiles(upscalerBefore, eng) === job ? 'taau' : upscalerBefore }).catch(() => {});
+        toast(lastError || filesName[job] + ' could not be downloaded.', true);
+      }
     }
   } else if (job === 'update') {
     if (await finishUpdate(code)) return;

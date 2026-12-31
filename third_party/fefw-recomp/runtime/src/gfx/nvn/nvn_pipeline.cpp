@@ -2,6 +2,7 @@
 // Pipeline layouts, shader modules and pipelines (see nvn_pipeline.h). Pipeline creation is synchronous on the render thread; a
 // VkPipelineCache persists between runs ([nvn] pipeline_cache, default "pipeline_cache.bin").
 #include "nvn_pipeline.h"
+#include "nvn_texdata.h"
 
 #include <algorithm>
 #include <atomic>
@@ -96,6 +97,10 @@ std::atomic<uint64_t> g_whole_deferred{0};                   // whole pipelines 
 std::atomic<uint64_t> g_built_at_draw{0};                    // whole pipelines built by the render thread at a draw
 std::atomic<bool> g_cache_dirty{false};
 std::atomic<uint32_t> g_new_since_save{0};      // pipelines and parts created since the cache file was last written
+// Fingerprint the data while it is already in memory. A collision can at
+// worst defer persisting new pipelines. It never supplies data to Vulkan.
+size_t g_saved_bytes = 0;
+uint64_t g_saved_hash = 0;
 std::atomic<bool> g_cache_big{false};         // the file loaded at start was large (a shader preparation made it): rewritten rarely, see pipeline_cache_dirty
 // Producer modules with extra outputs (nvn_spirv_patch.h): (shader, slots as location * 4 + scalar type).
 std::map<std::pair<const ShaderInfo*, std::vector<uint32_t>>, VkShaderModule> g_variants;
@@ -213,6 +218,8 @@ void ensure_cache() {
             std::fclose(f);
         }
     }
+    g_saved_bytes = data.size();
+    g_saved_hash = save_on && !data.empty() ? hash_bytes(data.data(), data.size()) : 0;
     g_cache_big.store(data.size() >= (64u << 20), std::memory_order_relaxed);
     VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     ci.initialDataSize = data.size();
@@ -244,43 +251,75 @@ void ensure_gpl_cache() {
     g_gpl_cache_ready.store(true, std::memory_order_release);
 }
 
-void save_cache() {
+}  // namespace
+
+// Background saves run under an exclusive Vulkan cache lock while the driver
+// copies the blob. Batch small additions to a large cache. The final flush
+// and explicit shader preparation always check the full result.
+bool defer_pipeline_cache_write(size_t previous, size_t current) {
+    return previous >= (64u << 20) && current >= previous &&
+           current - previous < std::min<size_t>(previous / 100, 16u << 20);
+}
+
+namespace {
+enum class CacheSave { Background, Flush, Prepare };
+
+void save_cache(CacheSave reason) {
     if (!g_cache_save_on.load(std::memory_order_relaxed) || g_cache_path.empty()) return;
     NXFT("pipe.cache.save");
+    using Clock = std::chrono::steady_clock;
+    const auto begin = Clock::now();
+    // Order snapshots as well as writes. A flush must not race an older
+    // background snapshot or exit in the middle of its replacement.
+    std::lock_guard<std::mutex> save_lk(g_save_mu);
+    if (reason == CacheSave::Flush && g_cache_big.load() && g_new_since_save.load() < 300) return;
     std::vector<char> data;
     size_t n = 0;
     std::string path;
+    auto locked = begin;
+    uint32_t pending = 0;
     {
         std::unique_lock<std::shared_mutex> lk(g_cache_rw_mu);
+        locked = Clock::now();
         if (!g_cache || g_cache_path.empty() || !g_cache_save_on.load(std::memory_order_relaxed) || device().device_lost()) return;
-        g_cache_dirty.store(false);
-        g_new_since_save.store(0);
         if (vkGetPipelineCacheData(vkdev(), g_cache, &n, nullptr) != VK_SUCCESS || !n) return;
+        if (reason == CacheSave::Background && defer_pipeline_cache_write(g_saved_bytes, n)) return;
         data.resize(n);
         if (vkGetPipelineCacheData(vkdev(), g_cache, &n, data.data()) != VK_SUCCESS || !n) return;
         path = g_cache_path;
+        g_cache_dirty.store(false);
+        pending = g_new_since_save.exchange(0);
     }
-    std::lock_guard<std::mutex> save_lk(g_save_mu);
-    // written to a temporary file and renamed, so a process that ends in the middle of it leaves the old cache intact
+    const auto snapshot = Clock::now();
+    // Entries can change without changing the length. Hash outside the
+    // compile lock and avoid a second multi-gigabyte read at exit.
+    const auto hash = hash_bytes(data.data(), n);
+    std::error_code stat_error;
+    const bool same = n == g_saved_bytes && hash == g_saved_hash &&
+                      std::filesystem::file_size(path, stat_error) == n && !stat_error;
+    if (!same) {
         const std::string tmp = path + ".tmp";
-    {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        if (!f) return;
-        f.write(data.data(), static_cast<std::streamsize>(n));
-        if (!f) return;
+        if (f) f.write(data.data(), static_cast<std::streamsize>(n));
+        f.close();
+        std::error_code ec;
+        if (f && !device().device_lost()) std::filesystem::rename(tmp, path, ec);
+        else ec = std::make_error_code(std::errc::io_error);
+        if (ec) {
+            NXLOG_W(kTag, "pipeline cache write failed (%s), keeping previous file", ec.message().c_str());
+            std::filesystem::remove(tmp, ec);
+            g_cache_dirty.store(true);
+            g_new_since_save.fetch_add(pending);
+            return;
+        }
+        g_saved_bytes = n;
+        g_saved_hash = hash;
+        g_cache_big.store(n >= (64u << 20), std::memory_order_relaxed);
     }
-    if (device().device_lost()) {
-        std::error_code ignored;
-        std::filesystem::remove(tmp, ignored);
-        return;
-    }
-    if (n >= (64u << 20)) g_cache_big.store(true, std::memory_order_relaxed);
-    std::error_code ec;
-    std::filesystem::rename(tmp, path, ec);
-    if (ec) {
-        std::filesystem::remove(path, ec);
-        std::filesystem::rename(tmp, path, ec);
-    }
+    const auto ms = [](auto duration) { return std::chrono::duration<double, std::milli>(duration).count(); };
+    NXLOG_I(kTag, "pipeline cache %s (%s): %zu bytes, wait %.1f ms, driver snapshot %.1f ms, compare/write %.1f ms",
+            same ? "unchanged" : "saved", reason == CacheSave::Background ? "background" : reason == CacheSave::Flush ? "exit" : "prepare",
+            n, ms(locked - begin), ms(snapshot - locked), ms(Clock::now() - snapshot));
 }
 
 }  // namespace
@@ -299,11 +338,10 @@ bool pipeline_cache_dirty() {
     if (!g_cache_dirty.load(std::memory_order_relaxed)) return false;
     return !g_cache_big.load(std::memory_order_relaxed) || g_new_since_save.load(std::memory_order_relaxed) >= 3000;
 }
-void pipeline_cache_save() { save_cache(); }
+void pipeline_cache_save() { save_cache(CacheSave::Prepare); }
+void pipeline_cache_checkpoint() { save_cache(CacheSave::Background); }
 // The write at the end of a session: skipped when the cache is the big one of a preparation and little was added.
-void pipeline_cache_flush() {
-    if (!g_cache_big || g_new_since_save.load(std::memory_order_relaxed) >= 300) save_cache();
-}
+void pipeline_cache_flush() { save_cache(CacheSave::Flush); }
 
 bool GraphicsKey::operator==(const GraphicsKey& o) const { return std::memcmp(this, &o, sizeof *this) == 0; }
 // Word by word: byte by byte it was ~300 dependent multiplies a lookup, and the render thread looks up a key for most draws (~1,700 a
@@ -2458,7 +2496,7 @@ void pipeline_shutdown() {
     VkDevice d = vkdev();
     prewarm_shutdown();
     gpl_stop();
-    if (!g_cache_big || g_new_since_save.load() >= 300) save_cache();
+    pipeline_cache_flush();
     for (auto& [h, bucket] : g_gfx)
         for (auto& e : bucket) {
             if (e.second) vkDestroyPipeline(d, e.second, nullptr);

@@ -104,4 +104,8 @@ uint64_t present_smooth_period_ns();
 // the player's limit or display takes. 0 (default) = every frame is shown. Safe from any thread.
 void set_present_skip_period_ns(uint64_t ns);
 uint64_t present_skip_period_ns();
+
+// Hold the last displayed menu during a page change. The game and frame limiter
+// keep running. The hold expires automatically if the menu stops updating.
+void set_menu_transition(bool active);
 }  // namespace nxrt

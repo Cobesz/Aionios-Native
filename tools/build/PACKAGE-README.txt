@@ -46,10 +46,13 @@ Render quality picks the DLSS mode; Native is DLAA.
 
 AMD FSR
 -------
-Two more choices in the same list. "AMD FSR 3.1" runs on any card. "AMD FSR 4" is for Radeon RX 6000 and newer; on
-any other card the game uses FSR 3.1 instead and says so in the F1 overlay. AMD's files are not part of this package
-either: they are downloaded once (about 35 MB) from AMD's own FidelityFX repository on GitHub, checked, and kept in
-recompdata\bin\upscalers\fsr3, with AMD's licence beside them. "FSR sharpness" sharpens the picture afterwards.
+One more choice in the same list, "AMD FSR": it uses FSR 4 automatically when the card and AMD's provider offer it
+(Radeon RX 6000, 7000 and 9000, or some newest Ryzen chips with built-in graphics), and FSR 3.1 on every other card.
+AMD's files are not part of this package either: they are downloaded once (about 35 MB) from AMD's own FidelityFX
+repository on GitHub, checked, and kept in recompdata\bin\upscalers\fsr3, with AMD's licence beside them. "FSR
+sharpness" sharpens the picture afterwards. The same wording applies to frame generation: choose "AMD FSR" for FSR 4
+on Radeon RX 9000 or FSR 3 elsewhere, and switch it on or off live in the F1 menu. DLSS and DLSS Frame Generation
+choices are only shown on Windows with an NVIDIA card.
 
 Requirements
 ------------

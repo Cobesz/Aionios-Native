@@ -46,9 +46,13 @@ namespace nxrt {
 namespace {
 std::atomic<uint64_t> g_smooth_period_ns{0};
 std::atomic<uint64_t> g_skip_period_ns{0};
+std::atomic<uint64_t> g_menu_until_ns{0};
 }
 void set_present_smooth_period_ns(uint64_t ns) { g_smooth_period_ns.store(ns, std::memory_order_relaxed); }
 uint64_t present_smooth_period_ns() { return g_smooth_period_ns.load(std::memory_order_relaxed); }
+void set_menu_transition(bool active) {
+    g_menu_until_ns.store(active ? FrameLimiter::now_ns() + 1200000000ull : 0, std::memory_order_relaxed);
+}
 void set_present_skip_period_ns(uint64_t ns) { g_skip_period_ns.store(ns, std::memory_order_relaxed); }
 uint64_t present_skip_period_ns() { return g_skip_period_ns.load(std::memory_order_relaxed); }
 }  // namespace nxrt
@@ -229,6 +233,13 @@ void present_on_render_thread(Window* w, int index, bool again) {
         }
     }
     const uint64_t frame_start = FrameLimiter::now_ns();
+    if (!again && frame_start < g_menu_until_ns.load(std::memory_order_relaxed)) {
+        submit_recorded();
+        hudless_end_present(w, false);
+        int mode = 0;
+        take_scene_depth(&mode);
+        return;
+    }
     g_shown_ns = frame_start;
     if (!again) {
         const int64_t n = static_cast<int64_t>(counters().presents.load());

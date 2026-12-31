@@ -14,6 +14,8 @@
 
 #include <cstdio>
 #include <cwchar>
+#include <cstring>
+#include <mutex>
 #include <vector>
 
 #include "extras/win_display.h"
@@ -199,6 +201,31 @@ bool query_display_hdr(void* hwnd, DisplayHdrInfo* out) {
         put(out->how, "unexpected exception");
     }
     return out->valid;
+}
+
+bool query_segment_usage(const uint8_t* luid, unsigned node, SegmentUsage* out) {
+    // Match the selected Vulkan GPU, including on hybrid laptops. Keep the
+    // adapter to avoid enumerating displays during play.
+    static std::mutex mu;
+    static ComPtr<IDXGIAdapter3> adapter;
+    static LUID selected{};
+    std::lock_guard<std::mutex> lock(mu);
+    if (!adapter || std::memcmp(&selected, luid, sizeof selected)) {
+        ComPtr<IDXGIFactory4> factory;
+        LUID id{};
+        std::memcpy(&id, luid, sizeof id);
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->EnumAdapterByLuid(id, IID_PPV_ARGS(&adapter)))) return false;
+        selected = id;
+    }
+    DXGI_QUERY_VIDEO_MEMORY_INFO local{}, other{};
+    if (FAILED(adapter->QueryVideoMemoryInfo(node, DXGI_MEMORY_SEGMENT_GROUP_LOCAL, &local)) ||
+        FAILED(adapter->QueryVideoMemoryInfo(node, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL, &other))) {
+        adapter.Reset();
+        return false;
+    }
+    *out = {local.CurrentUsage, local.Budget, other.CurrentUsage, other.Budget};
+    return true;
 }
 
 }  // namespace nxrt::extras

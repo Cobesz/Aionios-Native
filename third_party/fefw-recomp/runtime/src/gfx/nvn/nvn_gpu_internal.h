@@ -33,6 +33,7 @@ namespace nxrt::nvn::be::gpu {
 bool on_render_thread();
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
+gfx::Device* device_if_up();   // null before the GPU back end is installed (safe from the F1 menu)
 VkDevice vkdev();
 // The two internal timelines start at zero and never signal UINT64_MAX.
 enum class Timeline { Render, Present };
@@ -126,7 +127,7 @@ uint64_t completed_serial();      // cached timeline value; call poll_completed(
 uint64_t poll_completed();
 uint64_t current_serial();        // the serial of the submission being recorded (or the last one)
 
-// ---- GPU pass profiler ([prof] gpu_passes = true, needs the frame trace) --------------------------------------------------------------
+// ---- GPU pass profiler (continuous tracing or short stall samples) --------------------------------------------------------------
 // Writes a GPU timestamp after everything recorded so far; the time since the previous stamp of the submission becomes a trace event
 // `gp:<label>` (arg = draws or 0). No-ops when the profiler is off.
 bool gpass_on();
@@ -203,7 +204,7 @@ std::shared_ptr<void> mirror_capture_take();          // game thread, in the sub
 void mirror_capture_set(std::shared_ptr<void> cap);   // render thread: the capture of the submission about to start
 void mirror_capture_end(VkCommandBuffer cb);
 uint64_t mirror_capture_no_chunk_escapes();           // render thread: cumulative kEscNoChunk escape counter
-void vram_log_periodic();                             // thread-safe: periodic VRAM + pool copy usage log line
+void vram_log_periodic(bool slow);                             // thread-safe: periodic VRAM + pool copy usage log line
 uint64_t staging_overflow_count();                    // render thread: upload overflow allocations since start
 
 // ---- compute results held in the pool copy (nvn_gpu_pool.cpp, "compute out") ----------------------------------------------------

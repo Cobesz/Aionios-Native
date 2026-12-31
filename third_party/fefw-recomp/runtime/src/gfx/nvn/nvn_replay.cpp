@@ -40,6 +40,7 @@
 #include "nvn_format.h"
 #include "nvn_mask_clear.h"
 #include "nvn_gpu_internal.h"
+#include "nvn_support_scales.h"
 #include "nvn_tess_gen.h"
 #include "nvn_texture_layout.h"
 #include "nvn_ui_quad.h"
@@ -53,6 +54,7 @@
 #include "extras/framegen.h"
 #include "extras/temporal.h"
 #include "nvn_pipeline.h"
+#include "nvn_banner.h"
 #include "nvn_counter_scan.h"
 #include "nvn_spirv_patch.h"
 #include "nvn_shaders.h"
@@ -356,10 +358,7 @@ inline void bind_index_buffer_cached(VkBuffer buf, VkDeviceSize off, VkIndexType
 }
 UploadAlloc g_support;
 UploadAlloc g_draw_support;     // the support buffer the next descriptor sets bind: g_support, or one with render scales (support_for_draw)
-std::unordered_map<uint64_t, UploadAlloc> g_support_scaled;   // this submission's support buffers with render scales, by content
-uint64_t g_support_last_key = 0;
-bool g_support_last_valid = false;
-UploadAlloc g_support_last_alloc;
+SupportScaleCache<UploadAlloc> g_support_scaled;
 MaskClear g_mask;
 bool g_mask_ready = false, g_mask_ok = false;
 
@@ -4277,18 +4276,9 @@ VkDescriptorSet build_set(const ProgLayout& pl, uint32_t set, PushSet0* out_push
 void support_for_draw(const ProgLayout& pl, bool compute) {
     g_draw_support = UploadAlloc();
     if (!pl.uses_support_buffer || render_scale() == 1.0f) return;
-    float sc[73];
-    uint64_t dirty_lo = 0;
-    uint32_t dirty_hi = 0;
+    SupportScales scales;
     int frag_count = 0;
-    bool any = false;
-    auto set_slot = [&](int slot, float val) {
-        sc[slot] = val;
-        if (slot < 64) dirty_lo |= 1ull << slot;
-        else dirty_hi |= 1u << (slot - 64);
-        any = true;
-    };
-    if (!compute && P.scale != 1.0f) set_slot(0, P.scale);
+    if (!compute && P.scale != 1.0f) scales.set(0, P.scale);
     // the fragment shader's textures first, then the vertex shader's after them
     const ShaderInfo* fs = compute ? nullptr : S.stage[kFragment];
     const ShaderInfo* vs = compute ? S.stage[kCompute] : S.stage[kVertex];
@@ -4356,7 +4346,7 @@ void support_for_draw(const ProgLayout& pl, bool compute) {
             const auto at = std::find(imgs.begin(), imgs.end(), b.set << 16 | b.binding);
             const int slot = 1 + fs_meta->tex_n + static_cast<int>(at - imgs.begin());
             if (at == imgs.end() || slot >= 73) continue;
-            set_slot(slot, frag_sign(tex, s));
+            scales.set(slot, frag_sign(tex, s));
             continue;
         }
         if (d.type != VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER) continue;
@@ -4383,51 +4373,21 @@ void support_for_draw(const ProgLayout& pl, bool compute) {
             const float rw = static_cast<float>(rt->b.width), rh = static_cast<float>(rt->b.height);
             if (tex->b.width > 0 && tex->b.height > 0 && rw / static_cast<float>(tex->b.width) == rh / static_cast<float>(tex->b.height) ) s = -s;
         }
-        set_slot(slot, s);
+        scales.set(slot, s);
     }
-    if (!any) return;
-    uint64_t key = 1469598103934665603ull + static_cast<uint64_t>(frag_count);
-    key = (key ^ dirty_lo) * 1099511628211ull;
-    key = (key ^ dirty_hi) * 1099511628211ull;
-    auto hash_slot = [&](int slot) {
-        uint32_t u;
-        std::memcpy(&u, &sc[slot], 4);
-        key = (key ^ u) * 1099511628211ull;
-    };
-    for (int base = 0; base < 64; base += 8) {
-        const uint32_t byte = static_cast<uint32_t>((dirty_lo >> base) & 0xffu);
-        if (!byte) continue;
-        for (int bit = 0; bit < 8; ++bit) if (byte & (1u << bit)) hash_slot(base + bit);
-    }
-    if (dirty_hi) {
-        for (int bit = 0; bit < 9; ++bit) if (dirty_hi & (1u << bit)) hash_slot(64 + bit);
-    }
-    if (g_support_last_valid && g_support_last_key == key) { g_draw_support = g_support_last_alloc; return; }
-    auto it = g_support_scaled.find(key);
-    if (it != g_support_scaled.end()) {
-        g_support_last_valid = true;
-        g_support_last_key = key;
-        g_support_last_alloc = it->second;
-        g_draw_support = it->second;
+    if (!scales.low && !scales.high) return;
+    scales.frag_count = frag_count;
+    if (const auto* hit = g_support_scaled.find(scales)) {
+        g_draw_support = *hit;
         return;
     }
     UploadAlloc u = F->upload(sizeof(SupportBuffer), 256);
     if (!u) return;
     SupportBuffer sb = support_buffer_defaults();
-    sb.frag_scale_count[0] = frag_count;
-    for (int base = 0; base < 64; base += 8) {
-        const uint32_t byte = static_cast<uint32_t>((dirty_lo >> base) & 0xffu);
-        if (!byte) continue;
-        for (int bit = 0; bit < 8; ++bit) if (byte & (1u << bit)) sb.render_scale[base + bit][0] = sc[base + bit];
-    }
-    if (dirty_hi) {
-        for (int bit = 0; bit < 9; ++bit) if (dirty_hi & (1u << bit)) sb.render_scale[64 + bit][0] = sc[64 + bit];
-    }
+    sb.frag_scale_count[0] = scales.frag_count;
+    scales.for_each_slot([&](int slot) { sb.render_scale[slot][0] = std::bit_cast<float>(scales.bits[slot]); });
     std::memcpy(u.ptr, &sb, sizeof sb);
-    g_support_scaled[key] = u;
-    g_support_last_valid = true;
-    g_support_last_key = key;
-    g_support_last_alloc = u;
+    g_support_scaled.insert(scales, u);
     g_draw_support = u;
 }
 
@@ -4701,6 +4661,7 @@ bool build_key(GraphicsKey& key, VkPrimitiveTopology topo) {
     key.depth_clamp = S.depth_clamp && device().features().depth_clamp;
     key.alpha_to_coverage = S.ms.alpha_to_coverage && S.ms.enable ? 1 : 0;
     key.depth_neg_one = S.depth_mode == NVN_DEPTH_MODE_NEAR_IS_MINUS_W ? 1 : 0;
+    if (!P.ncolor) fix_banner_depth_layout(key, S.stream[0].stride);
     // Diagnostic (HANDOVER 33): the global-probe draw writes the list AND the stencil; mask its colour writes to tell which one
     // makes the black region. Only with NXRT_NVN_TEST_MASK0 set.
     static const bool test_mask0 = std::getenv("NXRT_NVN_TEST_MASK0") != nullptr;   // read once: build_key runs for ~1,100 keys a frame (HANDOVER 52.1 #1)
@@ -9145,6 +9106,7 @@ void run_list(const CmdList& list, int depth, const CounterCaller* caller,
             case Op::ResolveDepth: note_unsupported("ResolveDepthBuffer"); break;
             case Op::EvaluateDlss:                                                    // the host upscaler (api_dlss_replay.cpp) binds its own compute state
                 end_pass();
+                gstamp("before upscaler");
                 dlss_replay(*F, r.payload<P_EvaluateDlss>().eval);
                 g_dirty = kAllDirty;
                 gstamp("dlss");
@@ -9404,8 +9366,6 @@ void replay_begin_submit(Frame& f) {
     // one support buffer per submission (Ryujinx SupportBuffer: render scales 1.0, no BGRA remap)
     g_support = f.upload(sizeof(SupportBuffer), 256);
     g_support_scaled.clear();
-    g_support_last_valid = false;
-    g_support_last_alloc = UploadAlloc();
     g_draw_support = UploadAlloc();
     if (g_support) {
         SupportBuffer sb = support_buffer_defaults();

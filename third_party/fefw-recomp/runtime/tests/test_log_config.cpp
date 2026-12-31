@@ -104,6 +104,91 @@ bool file_exists(const std::string& p) {
 
 // ---------------------------------------------------------------- log
 
+NXTEST(report_survives_clipping_before_shutdown) {
+    clear_env();
+    config_clear();
+    const std::string path = temp_path("clipped");
+    LogOptions o;
+    o.path = path.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    Capture capture;
+    SinkGuard guard(&capture);
+    log_report(ReportField::Build, "build 42");
+    log_report(ReportField::Adapter, "test GPU\r\ndriver");
+    for (int i = 0; i < 6; ++i) log_report(ReportField::Import, "large pool %d", i);
+    log_report(ReportField::FirstOOM, "submit rc -2");
+    log_report(ReportField::Retry, "retry rc 0");
+    log_report(ReportField::Retry, "retry rc -1");
+    log_report(ReportField::Retry, "retry rc -2");
+    log_report(ReportField::FirstOOM, "another rc -1");
+    log_report(ReportField::Memory, "latest sample");
+    log_report(ReportField::SlowWait, "GPU stall: 8 waits");
+    log_report(ReportField::SlowMemory, "stall DXGI local 6000/6100");
+    log_report(ReportField::SlowPass, "top groups upscaler 2.5");
+    log_report(ReportField::ChunkReuse, "rebuilt 160 MiB");
+    log_report(ReportField::ChunkActivity, "chunk activity 320 MiB");
+    log_report(ReportField::SegmentUse, "later DXGI local 5000/6500");
+    NXLOG_I("test", "private path");
+    const std::string noise(1000, 'x');
+    for (int i = 0; i < 1100; ++i) NXLOG_I("noise", "%s", noise.c_str());
+    const auto log = read_file(path);
+    CHECK(log.size() > 1000000);
+    for (size_t cap : {200000u, 380000u}) {
+        const auto tail = log.substr(log.size() > cap ? log.size() - cap : 0);
+        CHECK(contains(tail, "report: @"));
+        CHECK(contains(tail, "build 42"));
+        CHECK(contains(tail, "test GPU  driver"));
+        CHECK(contains(tail, "submit rc -2"));
+        CHECK(contains(tail, "retry rc 0"));
+        CHECK(contains(tail, "retry rc -2"));
+        CHECK(!contains(tail, "retry rc -1"));
+        CHECK(contains(tail, "latest sample"));
+        CHECK(contains(tail, "GPU stall: 8 waits"));
+        CHECK(contains(tail, "stall DXGI local 6000/6100"));
+        CHECK(contains(tail, "top groups upscaler 2.5"));
+        CHECK(contains(tail, "rebuilt 160 MiB"));
+        CHECK(contains(tail, "chunk activity 320 MiB"));
+        CHECK(contains(tail, "later DXGI local 5000/6500"));
+        CHECK(contains(tail, "large pool 2"));
+        CHECK(contains(tail, "large pool 5"));
+        CHECK(!contains(tail, "large pool 1"));
+        CHECK(!contains(tail, "another rc"));
+        CHECK(!contains(tail, "private path"));
+    }
+    CHECK_EQ(log_count(LogLevel::Info), 1101u);
+    CHECK_EQ(capture.lines.size(), 1101u);
+    log_shutdown();
+    remove_log_files(path);
+}
+
+NXTEST(report_flush_filter_and_session_reset) {
+    clear_env();
+    config_clear();
+    const std::string path = temp_path("summary");
+    LogOptions o;
+    o.path = path.c_str();
+    o.to_stderr = false;
+    log_init(o);
+    log_report(ReportField::Build, "previous run");
+    log_flush();
+    const auto once = read_file(path);
+    CHECK(contains(once, "previous run"));
+    log_flush();
+    CHECK(read_file(path) == once);
+    log_init(o);
+    log_set_level(LogLevel::Warn);
+    log_report(ReportField::Adapter, "hidden");
+    log_set_level(LogLevel::Info);
+    log_report(ReportField::DeviceLoss, "lost");
+    log_shutdown();
+    const auto log = read_file(path);
+    CHECK(contains(log, "lost"));
+    CHECK(!contains(log, "previous run"));
+    CHECK(!contains(log, "hidden"));
+    remove_log_files(path);
+}
+
 NXTEST(log_parse_level_names) {
     CHECK(log_parse_level("error", LogLevel::Info) == LogLevel::Error);
     CHECK(log_parse_level("WARN", LogLevel::Info) == LogLevel::Warn);

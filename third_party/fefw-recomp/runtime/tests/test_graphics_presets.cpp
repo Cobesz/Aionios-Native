@@ -67,7 +67,7 @@ NXTEST(preset_table_values_and_invariants) {
     CHECK(value_of(machine, "main", "xc3", "aspect") == nullptr);
     CHECK(value_of(machine, "main", "xc3", "hud") == nullptr);
     CHECK(value_of(machine, "main", "gfx", "present_mode") && std::string(value_of(machine, "main", "gfx", "present_mode")->value) == "mailbox");
-    CHECK(value_of(machine, "main", "dlss", "upscaler") && std::string(value_of(machine, "main", "dlss", "upscaler")->value) == "fsr4");
+    CHECK(value_of(machine, "main", "dlss", "upscaler") && std::string(value_of(machine, "main", "dlss", "upscaler")->value) == "fsr");
     CHECK(value_of(machine, "main", "upscale", "render_quality") && std::string(value_of(machine, "main", "upscale", "render_quality")->value) == "quality");
     for (const char* key : {"field_model_distance", "grass_dense_distance", "grass_distance", "pickup_distance", "scenery_distance", "shadow_distance", "shadow_quality"}) {
         const GraphicsPresetValue* v = value_of(machine, "main", "xc3", key);
@@ -84,7 +84,7 @@ NXTEST(preset_table_values_and_invariants) {
         CHECK(std::string(value_of(p, "main", "gfx", "present_mode")->value) == "mailbox");
         CHECK(std::string(value_of(p, "controls", "latency", "mode")->value) == "auto");
         const GraphicsPresetValue* up = value_of(p, "main", "dlss", "upscaler");
-        if (is_machine) CHECK(up && std::string(up->value) == "fsr4");
+        if (is_machine) CHECK(up && std::string(up->value) == "fsr");
         else CHECK(up == nullptr);
         CHECK(value_of(p, "main", "dlss", "frame_gen") == nullptr);
         CHECK(value_of(p, "main", "upscale", "frame_generation") == nullptr);
@@ -433,13 +433,13 @@ NXTEST(preset_frame_generation_and_upscaler_never_switch_to_custom) {
     const nxrt::GraphicsPreset* ultra = graphics_preset_find("ultra");
     REQUIRE(ultra != nullptr);
     CHECK(play::preset_apply(*ultra, "custom", &s));
-    CHECK(config_write("dlss", "frame_gen", "fsr4"));
-    CHECK(config_write("dlss", "upscaler", "fsr4"));
+    CHECK(config_write("dlss", "frame_gen", "fsr"));
+    CHECK(config_write("dlss", "upscaler", "fsr"));
     CHECK(!play::preset_load_reconcile(&s, controls_path.string()));
     CHECK(graphics_preset_current() == "ultra");
     CHECK(graphics_preset_applied() == "ultra");
-    CHECK(config_get_str("dlss", "frame_gen", "") == "fsr4");
-    CHECK(config_get_str("dlss", "upscaler", "") == "fsr4");
+    CHECK(config_get_str("dlss", "frame_gen", "") == "fsr");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
     for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read()) {
         CHECK(e.section != "dlss");
     }
@@ -476,10 +476,24 @@ NXTEST(preset_old_defaults_migrate_without_custom) {
     std::filesystem::remove(main_path, ec);
 }
 
-NXTEST(preset_steam_machine_applies_fsr4_without_owning_upscaler) {
+NXTEST(hydrate_game3d_keeps_dlss_for_streamline_or_ngx) {
     namespace play = nxrt::play;
-    const auto main_path = temp_ini("machine_fsr4");
-    const auto controls_path = temp_ini("machine_fsr4_controls");
+    const auto path = temp_ini("dlss_linux");
+    {
+        std::ofstream out(path, std::ios::binary | std::ios::trunc);
+        out << "[dlss]\nupscaler = dlss\n";
+    }
+    CHECK(config_load_file(path.string().c_str()));
+    const play::Game3dSettings g = play::hydrate_game3d_from_config();
+    CHECK(g.upscaler == "dlss");   // Windows Streamline and Linux NGX both keep the DLSS choice
+    std::error_code ec;
+    std::filesystem::remove(path, ec);
+}
+
+NXTEST(preset_steam_machine_applies_fsr_without_owning_upscaler) {
+    namespace play = nxrt::play;
+    const auto main_path = temp_ini("machine_fsr");
+    const auto controls_path = temp_ini("machine_fsr_controls");
     {
         std::ofstream out(main_path, std::ios::binary | std::ios::trunc);
         out << "[xc3]\ngraphics_preset = custom\ngraphics_preset_applied = custom\n";
@@ -491,7 +505,7 @@ NXTEST(preset_steam_machine_applies_fsr4_without_owning_upscaler) {
     CHECK(play::preset_apply(*machine, "custom", &s));
     graphics_preset_write_marker("steam_machine");
     graphics_preset_write_applied("steam_machine");
-    CHECK(config_get_str("dlss", "upscaler", "") == "fsr4");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
     for (const nxrt::GraphicsPresetSavedEntry& e : graphics_preset_saved_read())
         CHECK(e.section != "dlss");
     // Changing the upscaler afterwards keeps the preset active and does not restore a saved baseline for it.
@@ -502,6 +516,9 @@ NXTEST(preset_steam_machine_applies_fsr4_without_owning_upscaler) {
     CHECK(config_get_str("dlss", "upscaler", "") == "fsr3");
     CHECK(!graphics_preset_note_config_value("main", "dlss", "upscaler", "fsr3"));
     CHECK(!graphics_preset_note_config_value("main", "dlss", "upscaler", "taau"));
+    CHECK(config_write("dlss", "upscaler", "taau"));
+    CHECK(!play::preset_load_reconcile(&s, controls_path.string()));
+    CHECK(config_get_str("dlss", "upscaler", "") == "taau");
     CHECK(graphics_preset_current() == "steam_machine");
     std::error_code ec;
     std::filesystem::remove(main_path, ec);
@@ -527,7 +544,7 @@ NXTEST(preset_steam_machine_old_workload_and_upscaler_migrate) {
     s.display.anisotropy = 16;
     s.extras.latency.mode = nxrt::extras::LatencyMode::Off;
     CHECK(play::preset_load_reconcile(&s, temp_ini("unused_machine_old").string()));
-    CHECK(config_get_str("dlss", "upscaler", "") == "fsr4");
+    CHECK(config_get_str("dlss", "upscaler", "") == "fsr");
     for (const char* key : {"field_model_distance", "grass_dense_distance", "grass_distance", "pickup_distance", "scenery_distance", "shadow_distance", "shadow_quality"})
         CHECK_MSG(config_get_str("xc3", key, "") == "1", key);
     CHECK(config_get_str("gfx", "present_mode", "") == "mailbox");

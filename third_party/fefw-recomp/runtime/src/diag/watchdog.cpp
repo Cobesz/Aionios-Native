@@ -246,6 +246,7 @@ std::string emit_dump(const std::string& report_path, const std::string& header)
     text += kernel::sync_wait_report();
     text += extra_reports();
     log_lines(text);
+    log_flush();
     write_report(report_path, text);
     return text;
 }

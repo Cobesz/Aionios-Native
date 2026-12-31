@@ -221,11 +221,16 @@ after a successful build so a failed update is not mistaken for ready.
 
 The GitHub Actions workflow `.github/workflows/release.yml` builds the Linux AppImage and the Windows ZIP on a
 version tag (or manual dispatch) and uploads them as downloadable workflow artifacts only, without creating or
-changing a GitHub release (release publication stays with the maintainer's existing tested/scanned process). The Linux job installs clang-18 on
-`ubuntu-22.04` so the glibc baseline stays at 2.35, runs the Python/CI checks and `nxrt_tests --all` before
-packaging, and then unpacks the finished AppImage and smoke-tests its manifest, `AppRun`, root `Aionios` and engine
-CLI/status entry points (no game data). `.github/workflows/cpp-build.yml` runs the matching Linux C++/CMake build
-and `nxrt_tests` on pushes and pull requests.
+changing a GitHub release (release publication stays with the maintainer's existing tested/scanned process). Linux uses clang-18 on
+`ubuntu-22.04` to keep the glibc 2.35 baseline. The runtime tests run in parallel with the runtime and launcher
+build. Both jobs must pass before AppImage assembly. The intermediate component artifact expires after one day.
+Assembly verifies the transfer, runs the Python checks, and smoke-tests the unpacked image before upload.
+Windows overlaps launcher compilation with SDK setup and dependency downloads.
+
+Both workflows use the same Linux CMake configuration. Successful pushes to `main` can refresh a bounded
+ccache directory for future runs. The compiler cache is optional. Pull requests and releases still build
+the requested targets and run all applicable tests. A cache miss or unavailable usage information does
+not bypass validation. Release publication stays manual.
 
 ## 6. Releases
 

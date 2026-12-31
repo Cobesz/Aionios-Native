@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   windows-package:
@@ -43,72 +44,80 @@ jobs:
         with:
           arch: x64
 
-      - name: Cache FetchContent sources and shader harness inputs
-        uses: actions/cache@v4
+      - name: Restore FetchContent sources and shader harness inputs
+        id: package-deps
+        uses: actions/cache/restore@v4
         with:
           path: |
             work\deps
             work\dl
           key: aionios-win-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake') }}
 
-      - name: Install build tools (Ninja, vcpkg ports, Vulkan SDK)
+      # Use the same ports as main. vcpkg still checks the requested packages.
+      - name: Restore vcpkg ports
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-x64-windows-static-vpx-vorbis-v1
+
+      - name: Build launcher alongside tool setup and pinned downloads
         shell: pwsh
         run: |
-          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { & choco install ninja -y --no-progress } else { Write-Host "ninja already present" }
-          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libvpx:x64-windows-static libvorbis:x64-windows-static --clean-after-build
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $vk = @()
-          if ($env:VULKAN_SDK) { $vk += Join-Path $env:VULKAN_SDK 'Bin\spirv-val.exe' }
-          $vk += Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Bin\spirv-val.exe' }
-          if (-not ($vk | Where-Object { Test-Path $_ })) {
-            & choco install vulkan-sdk -y --no-progress
+          $log = Join-Path $env:RUNNER_TEMP 'launcher'
+          $launcher = Start-Process -FilePath pwsh -PassThru -WindowStyle Hidden `
+            -ArgumentList '-NoProfile', '-File', 'tools\build\build-launcher.ps1' `
+            -RedirectStandardOutput "$log.out" -RedirectStandardError "$log.err"
+          try {
+            if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) { & choco install ninja -y --no-progress } else { Write-Host "ninja already present" }
+            & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install libvpx:x64-windows-static libvorbis:x64-windows-static --clean-after-build
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $vk = @()
+            if ($env:VULKAN_SDK) { $vk += Join-Path $env:VULKAN_SDK 'Bin\spirv-val.exe' }
             $vk += Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Bin\spirv-val.exe' }
+            if (-not ($vk | Where-Object { Test-Path $_ })) {
+              & choco install vulkan-sdk -y --no-progress
+              $vk += Get-ChildItem 'C:\VulkanSDK' -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'Bin\spirv-val.exe' }
+            }
+            if (-not ($vk | Where-Object { Test-Path $_ })) { throw 'spirv-val.exe not found after installing the Vulkan SDK' }
+
+            New-Item -ItemType Directory -Force third_party\nxrecomp | Out-Null
+            $nx = 'third_party\nxrecomp\nxrecomp-e7a5a54-xc2.tar.gz'
+            Invoke-WebRequest -Uri 'https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz' -OutFile $nx -UseBasicParsing
+            $h = (Get-FileHash $nx -Algorithm SHA256).Hash.ToLower()
+            if ($h -ne '6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419') { throw "nxrecomp sha mismatch: $h" }
+            tar -xzf $nx -C third_party
+            if (-not (Test-Path third_party\nxrecomp\recomp\nxrecomp\__main__.py)) { throw 'nxrecomp archive layout changed' }
+            python tools\lifter\apply_patches.py
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            python tools/build/build-harness.py --stage-only
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # A clean runner builds the C++ transcoder with the decoder from the lock file.
+            $astc = (Get-Content tools/setup/deps.lock.json -Raw | ConvertFrom-Json).sources | Where-Object name -eq 'astc-encoder'
+            git init -q $astc.checkout
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C $astc.checkout fetch --depth=1 --no-tags $astc.url $astc.commit
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            git -C $astc.checkout checkout --quiet --detach $astc.commit
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $zdir = 'work\tools\zig-windows'
+            New-Item -ItemType Directory -Force $zdir | Out-Null
+            $zzip = 'work\tools\zig-windows-0.17.1.zip'
+            Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $zzip -UseBasicParsing
+            $z = (Get-FileHash $zzip -Algorithm SHA256).Hash.ToLower()
+            if ($z -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw "Zig sha mismatch: $z" }
+            Expand-Archive -Path $zzip -DestinationPath $zdir -Force
+            $zig = Get-ChildItem $zdir -Recurse -Filter zig.exe | Select-Object -First 1
+            if (-not $zig) { throw 'zig.exe missing from the Zig archive' }
+            "ZIG=$($zig.FullName)" | Add-Content $env:GITHUB_ENV
+          } finally {
+            $launcher.WaitForExit()
+            Get-Content "$log.out", "$log.err"
+            if ($launcher.ExitCode -ne 0) { throw "Launcher failed ($($launcher.ExitCode))" }
           }
-          if (-not ($vk | Where-Object { Test-Path $_ })) { throw 'spirv-val.exe not found after installing the Vulkan SDK' }
-
-      - name: Fetch pinned nxrecomp, Ryubing, ASTC decoder and Zig
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force third_party\nxrecomp | Out-Null
-          $nx = 'third_party\nxrecomp\nxrecomp-e7a5a54-xc2.tar.gz'
-          Invoke-WebRequest -Uri 'https://github.com/weile10000/xc2-ns2-recomp/releases/download/v0.1.0/nxrecomp-e7a5a54-xc2.tar.gz' -OutFile $nx -UseBasicParsing
-          $h = (Get-FileHash $nx -Algorithm SHA256).Hash.ToLower()
-          if ($h -ne '6b140959ada4d74b1843783736569db03ab307d8b84fb376da9c77cdc0729419') { throw "nxrecomp sha mismatch: $h" }
-          tar -xzf $nx -C third_party
-          if (-not (Test-Path third_party\nxrecomp\recomp\nxrecomp\__main__.py)) { throw 'nxrecomp archive layout changed' }
-          python tools\lifter\apply_patches.py
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python tools/build/build-harness.py --stage-only
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # A clean runner builds the C++ transcoder with the decoder from the lock file.
-          $astc = (Get-Content tools/setup/deps.lock.json -Raw | ConvertFrom-Json).sources | Where-Object name -eq 'astc-encoder'
-          git init -q $astc.checkout
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $astc.checkout fetch --depth=1 --no-tags $astc.url $astc.commit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          git -C $astc.checkout checkout --quiet --detach $astc.commit
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $zdir = 'work\tools\zig-windows'
-          New-Item -ItemType Directory -Force $zdir | Out-Null
-          $zzip = 'work\tools\zig-windows-0.17.1.zip'
-          Invoke-WebRequest -Uri 'https://ziglang.org/download/0.17.1/zig-x86_64-windows-0.17.1.zip' -OutFile $zzip -UseBasicParsing
-          $z = (Get-FileHash $zzip -Algorithm SHA256).Hash.ToLower()
-          if ($z -ne 'b03f477a1943673e02aca0f570e8030dffd536ce1f45cbc4d3326ec31159562e') { throw "Zig sha mismatch: $z" }
-          Expand-Archive -Path $zzip -DestinationPath $zdir -Force
-          $zig = Get-ChildItem $zdir -Recurse -Filter zig.exe | Select-Object -First 1
-          if (-not $zig) { throw 'zig.exe missing from the Zig archive' }
-          "ZIG=$($zig.FullName)" | Add-Content $env:GITHUB_ENV
-
-      - name: Build the launcher
-        shell: pwsh
-        run: |
-          pwsh -NoProfile -File tools\build\build-launcher.ps1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build the runtime, harness and Python bundle
         shell: pwsh
         run: |
-          $vpx = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed\x64-windows-static'
           pwsh -NoProfile -File tools\build\build-release.ps1 -SkipExe -Zig $env:ZIG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
@@ -120,6 +129,14 @@ jobs:
           $zip = Get-ChildItem xc3\build\package -Filter 'Aionios-Native-v*-Windows-x64.zip' | Select-Object -First 1
           if (-not $zip) { throw 'Windows package zip was not produced' }
 
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.package-deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            work\deps
+            work\dl
+          key: ${{ steps.package-deps.outputs.cache-primary-key }}
+
       - uses: actions/upload-artifact@v4
         with:
           name: windows-package
@@ -127,9 +144,20 @@ jobs:
             xc3/build/package/Aionios-Native-v*-Windows-x64.zip
             xc3/build/package/Aionios-Native-v*-Windows-x64.zip.sha256
 
-  linux-appimage:
+  linux-tests:
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/linux-cpp
+        with:
+          target: tests
+
+  linux-components:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
     env:
       CC: clang-18
       CXX: clang++-18
@@ -137,52 +165,79 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/linux-cpp
+        with:
+          target: runtime
 
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - uses: dtolnay/rust-toolchain@stable
 
+      - name: Build the Linux launcher
+        run: |
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev \
+            librsvg2-dev libssl-dev libayatana-appindicator3-dev libxdo-dev rpm
+          bash tools/build/build-launcher-linux.sh
+
+      # Transfer only the three checked package inputs within this run. The
+      # linker map must not expose the runner's paths in the intermediate file.
+      - name: Stage and check Linux components
+        run: |
+          mkdir -p work/components/usr/share/aionios/runtime
+          cp launcher/src-tauri/target/release/Aionios work/components/
+          cp xc3/build/linux-release/libxc3_rt.so work/components/usr/share/aionios/runtime/
+          sed "s|$GITHUB_WORKSPACE/||g" xc3/build/linux-release/xc3_rt.map > work/components/usr/share/aionios/runtime/xc3_rt.map
+          python tools/build/check_package_private.py work/components
+          cd work/components
+          sha256sum Aionios usr/share/aionios/runtime/{libxc3_rt.so,xc3_rt.map} > SHA256SUMS
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-components
+          path: work/components/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+  linux-appimage:
+    needs: [linux-tests, linux-components]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-components
+          path: work/components
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Verify the component transfer
+        working-directory: work/components
+        run: sha256sum --check SHA256SUMS
 
-      - name: Install Linux build packages
+      - name: Install packaging and smoke test dependencies
         run: |
-          set -eux
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ca-certificates curl gnupg
-          # apt-cache show returns 0 even when a package is unknown, so check for a real candidate.
-          if ! apt-cache policy clang-18 2>/dev/null | grep -Eq 'Candidate: [0-9]'; then
-            sudo install -d -m 0755 /etc/apt/keyrings
-            curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /etc/apt/keyrings/llvm.gpg
-            echo "deb [signed-by=/etc/apt/keyrings/llvm.gpg] http://apt.llvm.org/jammy/ llvm-toolchain-jammy-18 main" | sudo tee /etc/apt/sources.list.d/llvm18.list >/dev/null
-            sudo apt-get update
-          fi
-          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config \
-            git xz-utils unzip file clang-18 lld-18 tzdata \
-            libvorbis-dev libogg-dev libvpx-dev zlib1g-dev \
-            libasound2-dev libpulse-dev libpipewire-0.3-dev \
-            libudev-dev libusb-1.0-0-dev \
-            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
-            libwayland-dev libxkbcommon-dev wayland-protocols libegl1-mesa-dev libgles2-mesa-dev \
-            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libssl-dev libayatana-appindicator3-dev libxdo-dev rpm
-          if ! command -v cmake >/dev/null || [ "$(cmake --version | head -1 | awk '{print $3}')" = "3.22.1" ]; then
-            curl -fsSL https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-linux-x86_64.tar.gz -o /tmp/cmake.tar.gz
-            sudo tar -C /usr/local --strip-components=1 -xzf /tmp/cmake.tar.gz
-          fi
+          sudo apt-get install -y --no-install-recommends xz-utils unzip file \
+            libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev
           python -m pip install --quiet zstandard lz4
 
-      - name: Cache FetchContent sources, bundled Python and AppImage tools
-        uses: actions/cache@v4
+      - name: Restore bundled Python and AppImage tools
+        id: package-deps
+        uses: actions/cache/restore@v4
         with:
           path: |
-            work/deps
             work/linux-cache
             work/dl
           key: aionios-linux-deps-${{ hashFiles('tools/setup/deps.lock.json', 'third_party/fefw-recomp/runtime/cmake/gfx_deps.cmake', 'tools/build/build-linux.py') }}
@@ -216,38 +271,15 @@ jobs:
           python tools/lifter/apply_patches.py --check
           python -m unittest discover -s tools/tests -p "test_*.py" -v
 
-      - name: Build the runtime shared library
-        run: |
-          cmake -S xc3/release -B xc3/build/linux-release -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
-            -DXC2_BUILD_STAMP="$(git describe --tags --always --dirty)" \
-            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" -DNXRT_ASTC2BC7=OFF \
-            -DXC3_LTO=OFF -DXC3_PGO=off
-          cmake --build xc3/build/linux-release --target xc3_rt -j"$(nproc)"
-
-      - name: Build and run the runtime unit tests
-        run: |
-          cmake -S third_party/fefw-recomp/runtime -B xc3/build/linux-tests -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang-18 -DCMAKE_CXX_COMPILER=clang++-18 \
-            -DNXRT_BUILD_TESTS=ON -DNXRT_BUILD_GFX=ON -DNXRT_BUILD_GAMES=ON -DNXRT_ASTC2BC7=OFF \
-            -DNXRT_DEPS_DIR="$GITHUB_WORKSPACE/work/deps" \
-            -DNXRT_RECOMP_INCLUDE="$GITHUB_WORKSPACE/third_party/fefw-recomp/recomp/include" \
-            -DNXRT_TEST_GAME=xc3ns2
-          cmake --build xc3/build/linux-tests --target nxrt_tests -j"$(nproc)"
-          xc3/build/linux-tests/nxrt_tests --all
-
       - name: Build the shader harness (linux-x64)
         run: python tools/build/build-harness.py --out work/harness --rid linux-x64
-
-      - name: Build the Linux launcher
-        run: bash tools/build/build-launcher-linux.sh
 
       - name: Assemble the AppImage
         run: |
           python tools/build/build-linux.py \
-            --runtime xc3/build/linux-release \
+            --runtime work/components/usr/share/aionios/runtime \
             --harness work/harness \
-            --launcher launcher/src-tauri/target/release/Aionios \
+            --launcher work/components/Aionios \
             --cache work/linux-cache \
             --out xc3/build/package
           cd xc3/build/package
@@ -300,6 +332,14 @@ jobs:
           grep -q "usage:" "$tmp/help.txt"
           grep -q "usage:" "$tmp/help2.txt"
           rm -rf "$tmp" "$root"
+
+      - uses: actions/cache/save@v4
+        if: github.ref == 'refs/heads/main' && steps.package-deps.outputs.cache-hit != 'true'
+        with:
+          path: |
+            work/linux-cache
+            work/dl
+          key: ${{ steps.package-deps.outputs.cache-primary-key }}
 
       - uses: actions/upload-artifact@v4
         with:

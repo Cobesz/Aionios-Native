@@ -544,7 +544,7 @@
     },
     {
       "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics", "in": "main", "key": "xc3/graphics_preset", "default": "custom",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and the AMD FSR 4 upscaler. Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom (the upscaler and frame generation stay the player's choice). Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and AMD FSR (FSR 4 when available, otherwise FSR 3.1). Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom (the upscaler and frame generation stay the player's choice). Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
       "choices": [
         { "value": "custom", "label": "Custom" },
         { "value": "low", "label": "Low" },
@@ -586,12 +586,11 @@
     },
     {
       "id": "upscaler", "label": "Upscaler", "group": "Graphics", "in": "main", "key": "dlss/upscaler", "default": "taau",
-      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an RTX card. AMD FSR 3.1 works on every card. AMD FSR 4 needs a Radeon RX 6000, 7000 or 9000 card, or one of the newest Ryzen chips with built-in graphics; every other card gets FSR 3.1. NVIDIA's or AMD's files are downloaded and prepared the first time one of theirs is chosen.",
+      "help": "How the 3D picture is brought up to the resolution. NVIDIA DLSS needs an NVIDIA RTX card: Windows uses Streamline, Linux builds the NGX provider from NVIDIA's DLSS SDK on this PC when DLSS is chosen (hidden on other devices). AMD FSR is one choice: it uses FSR 4 automatically when the card and AMD's provider offer it (Radeon RX 6000, 7000 or 9000, or a newest Ryzen chip with built-in graphics), otherwise FSR 3.1 on every card. NVIDIA's or AMD's files are downloaded and prepared the first time one of theirs is chosen.",
       "choices": [
         { "value": "taau", "label": "Temporal (built in)" },
-        { "value": "dlss", "label": "NVIDIA DLSS (RTX cards)" },
-        { "value": "fsr3", "label": "AMD FSR 3.1 (any card)" },
-        { "value": "fsr4", "label": "AMD FSR 4 (Radeon RX 6000 and newer)" },
+        { "value": "dlss", "label": "NVIDIA DLSS (RTX cards)", "requires": "dlss" },
+        { "value": "fsr", "label": "AMD FSR (FSR 4 when supported, else 3)" },
         { "value": "bilinear", "label": "Bilinear" }
       ]
     },
@@ -610,13 +609,12 @@
     },
     {
       "id": "frame_gen", "label": "Frame generation", "group": "Graphics", "in": "main", "key": "dlss/frame_gen", "default": "0",
-      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs Windows and an RTX 40 or newer card; the launcher downloads NVIDIA's files the first time it is chosen. AMD FSR 3 works on Windows and Linux on any supported Vulkan card. AMD FSR 4 needs a Radeon RX 9000 card and uses FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Works with the preset defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to Custom. Takes effect after a restart.",
+      "help": "Frame generation shows a generated frame between every two the game draws: 60 fps looks like 120. NVIDIA DLSS Frame Generation needs an RTX 40 or newer card (hidden on other devices): Streamline on Windows, the sl-ngx NGX provider on Linux; the launcher downloads/builds the NVIDIA files the first time it is chosen. AMD FSR is one choice on Windows and Linux: it uses FSR 4 ML when the card offers it (Radeon RX 9000) and FSR 3 elsewhere; its Linux provider is built on first use from AMD's FidelityFX DLL (about 35 MiB, downloaded once). Works with the preset defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to Custom. In the F1 menu it applies live between loaded backends; a launcher change takes effect at the next start.",
       "choices": [
         { "value": "0", "label": "Off" },
-        { "value": "1", "label": "NVIDIA DLSS (RTX 40 and newer)" },
-        { "value": "dynamic", "label": "NVIDIA DLSS when needed (RTX 40 and newer)" },
-        { "value": "fsr3", "label": "AMD FSR 3 (Windows and Linux)" },
-        { "value": "fsr4", "label": "AMD FSR 4 (Radeon RX 9000; else FSR 3)" }
+        { "value": "1", "label": "NVIDIA DLSS (RTX 40 and newer)", "requires": "dlss_framegen" },
+        { "value": "dynamic", "label": "NVIDIA DLSS when needed (RTX 40 and newer)", "requires": "dlss_framegen" },
+        { "value": "fsr", "label": "AMD FSR (FSR 4 when supported, else 3)" }
       ]
     },
     {
@@ -1361,7 +1359,7 @@
             "nvn/mirror_capture": "auto",
             "am/operation_mode": "docked",
             "upscale/render_quality": "quality",
-            "dlss/upscaler": "fsr4",
+            "dlss/upscaler": "fsr",
             "gfx/present_mode": "mailbox"
           },
           "controls": {

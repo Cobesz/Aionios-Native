@@ -367,6 +367,18 @@ NXTEST(pipeline_cache_save_policy) {
     CHECK(!gpu::should_save_pipeline_cache("0", 0x10DEu));
 }
 
+NXTEST(cache_checkpoint_batches_small_additions) {
+    constexpr size_t mb = 1u << 20;
+    CHECK(!gpu::defer_pipeline_cache_write(0, 0));
+    CHECK(!gpu::defer_pipeline_cache_write(32 * mb, 32 * mb + 1));
+    CHECK(gpu::defer_pipeline_cache_write(100 * mb, 100 * mb));
+    CHECK(gpu::defer_pipeline_cache_write(100 * mb, 101 * mb - 1));
+    CHECK(!gpu::defer_pipeline_cache_write(100 * mb, 101 * mb));
+    CHECK(!gpu::defer_pipeline_cache_write(100 * mb, 99 * mb));
+    CHECK(gpu::defer_pipeline_cache_write(1800 * mb, 1816 * mb - 1));
+    CHECK(!gpu::defer_pipeline_cache_write(1800 * mb, 1816 * mb));
+}
+
 // Runtime GPL cache handle is distinct from the persisted cache handle, and [nvn] pipeline_cache_save = 0 skips disk writes on real Vulkan.
 NXTEST(cache_handles_separated_and_opt_out_respected) {
     TempDir td;
@@ -416,6 +428,17 @@ NXTEST(cache_handles_separated_and_opt_out_respected) {
         CHECK(gpu::pipeline_cache_dirty());
         gpu::pipeline_cache_save();
         CHECK(!gpu::pipeline_cache_dirty());
+        REQUIRE(fs::file_size(cache) > 0);
+        // An unchanged cache keeps its timestamp. Driver timing alone is
+        // insufficient evidence that a second snapshot needs a new file.
+        fs::last_write_time(cache, fs::last_write_time(cache) - std::chrono::hours(1));
+        const auto stamp = fs::last_write_time(cache);
+        gpu::note_pipeline_created(5.0, "test-whole", true);
+        gpu::pipeline_cache_flush();
+        CHECK(fs::last_write_time(cache) == stamp);
+        // A missing file must be restored even if the driver reports the same size.
+        REQUIRE(fs::remove(cache));
+        gpu::pipeline_cache_save();
         app.shutdown();
         std::error_code ec;
         CHECK(fs::exists(cache, ec));

@@ -91,6 +91,19 @@ fn low_word(v: &str) -> String {
     norm(v).trim_matches('\u{feff}').to_string()
 }
 
+/// Older launcher builds wrote fsr3 / fsr4 for the two FSR choices. They are one choice now (FSR 4 when the device
+/// supports it, FSR 3 otherwise), so the page shows the old values as the unified FSR choice.
+fn canonical_setting_value(id: &str, value: &str) -> String {
+    let low = norm(value);
+    if id == "upscaler" && matches!(low.as_str(), "fsr3" | "fsr4") {
+        return "fsr".into();
+    }
+    if id == "frame_gen" && matches!(low.as_str(), "fsr3" | "fsr4" | "3" | "5") {
+        return "fsr".into();
+    }
+    value.to_string()
+}
+
 fn dmi_product_family() -> (String, String) {
     for root in ["/sys/class/dmi/id", "Z:/sys/class/dmi/id"] {
         let read = |name: &str| {
@@ -185,6 +198,10 @@ impl Table {
         handheld_host: bool,
     ) -> BTreeSet<String> {
         let mut touched = BTreeSet::new();
+        // Inspect the old preset before changing any distances. Preserve TAAU selected after migration.
+        let old_machine = preset.id.eq_ignore_ascii_case("steam_machine")
+            && inis.get("main").and_then(|i| i.get("xc3", "field_model_distance"))
+                .is_some_and(|v| low_word(&v) == "1.25");
         for (cfg, values) in &preset.values {
             let Some(ini) = inis.get_mut(cfg) else { continue };
             for (key, raw) in values {
@@ -200,7 +217,7 @@ impl Table {
                     ("main", "am/operation_mode") => low_word(&cur) == "handheld" && low_word(want) != "handheld",
                     ("main", "gfx/present_mode") => low_word(&cur) == "fifo" && low_word(want) == "mailbox",
                     ("main", "dlss/upscaler") => {
-                        (low_word(&cur).is_empty() || low_word(&cur) == "taau") && low_word(want) == "fsr4"
+                        old_machine && (low_word(&cur).is_empty() || low_word(&cur) == "taau") && low_word(want) == "fsr"
                     }
                     ("main", "xc3/field_model_distance") => machine && low_word(&cur) == "1.25" && low_word(want) == "1",
                     ("main", "xc3/grass_dense_distance") => machine && low_word(&cur) == "1.25" && low_word(want) == "1",
@@ -527,6 +544,7 @@ impl Table {
             if self.is_marker(&s.id) {
                 v = if active.is_some() { raw_marker.clone() } else { "custom".into() };
             }
+            v = canonical_setting_value(&s.id, &v);
             out.insert(s.id.clone(), v);
         }
         out
@@ -537,6 +555,8 @@ impl Table {
     /// setting individually first materializes the active preset, then switches the marker to Custom.
     pub fn set(&self, data: &Path, id: &str, value: &str) -> Result<(), String> {
         let s = self.setting(id).ok_or_else(|| format!("{id} is not a launcher setting"))?;
+        let canonical = canonical_setting_value(id, value);
+        let value = canonical.as_str();
         if let Some(sl) = &s.slider {
             let x: f64 = value.parse().map_err(|_| format!("{id}: {value} is not a number"))?;
             if !(sl.min..=sl.max).contains(&x) {
@@ -804,18 +824,21 @@ mod tests {
         assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"));
         assert_eq!(vals.get("operation_mode").map(String::as_str), Some("docked"));
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"));
-        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr4"));
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr"));
         assert_eq!(vals.get("render_quality").map(String::as_str), Some("quality"));
-        assert!(main.contains("upscaler = fsr4"), "{main}");
+        assert!(main.lines().any(|line| line.trim() == "upscaler = fsr"), "{main}");
         assert!(main.contains("grass_distance = 1\n"), "{main}");
         assert!(main.contains("shadow_quality = 1\n"), "{main}");
         // The upscaler is a player choice: changing it does not switch Steam Machine to Custom or enter the baseline.
+        t.set(&data, "upscaler", "taau").unwrap();
+        assert_eq!(t.values(&data).get("upscaler").map(String::as_str), Some("taau"));
+        assert_eq!(t.values(&data).get("graphics_preset").map(String::as_str), Some("steam_machine"));
         t.set(&data, "upscaler", "fsr3").unwrap();
         let main = read(&data, "nxrt.ini");
-        assert!(main.contains("upscaler = fsr3"), "{main}");
+        assert!(main.lines().any(|line| line.trim() == "upscaler = fsr"), "{main}");
         assert!(main.contains("graphics_preset = steam_machine"), "{main}");
         assert!(main.contains("graphics_preset_applied = steam_machine"), "{main}");
-        assert_eq!(t.values(&data).get("upscaler").map(String::as_str), Some("fsr3"));
+        assert_eq!(t.values(&data).get("upscaler").map(String::as_str), Some("fsr"));
         let saved = main.lines().find(|l| l.trim_start().starts_with("graphics_preset_saved")).unwrap_or("");
         assert!(!saved.contains("dlss"), "{saved}");
         let _ = std::fs::remove_dir_all(&data);
@@ -847,17 +870,22 @@ mod tests {
         let data = temp_data("framegen");
         let t = table();
         t.set(&data, "graphics_preset", "ultra").unwrap();
-        t.set(&data, "frame_gen", "fsr4").unwrap();
-        t.set(&data, "upscaler", "fsr4").unwrap();
+        t.set(&data, "frame_gen", "fsr").unwrap();
+        t.set(&data, "upscaler", "fsr").unwrap();
         let main = read(&data, "nxrt.ini");
-        assert!(main.contains("frame_gen = fsr4"), "{main}");
-        assert!(main.contains("upscaler = fsr4"), "{main}");
+        assert!(main.contains("frame_gen = fsr"), "{main}");
+        assert!(main.lines().any(|line| line.trim() == "upscaler = fsr"), "{main}");
         assert!(main.contains("graphics_preset = ultra"), "{main}");
         assert!(main.contains("graphics_preset_applied = ultra"), "{main}");
         let vals = t.values(&data);
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("ultra"));
-        assert_eq!(vals.get("frame_gen").map(String::as_str), Some("fsr4"));
-        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr4"));
+        assert_eq!(vals.get("frame_gen").map(String::as_str), Some("fsr"));
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr"));
+        // Old launcher values (fsr3 / fsr4) still read as the unified FSR choice.
+        std::fs::write(data.join("nxrt.ini"), "[am]\nresolution = 1920x1080\n[dlss]\nupscaler = fsr4\nframe_gen = fsr3\n").unwrap();
+        let old = t.values(&data);
+        assert_eq!(old.get("upscaler").map(String::as_str), Some("fsr"));
+        assert_eq!(old.get("frame_gen").map(String::as_str), Some("fsr"));
         assert_eq!(t.setting_default("main", "dlss/frame_gen"), "0");
         let saved = main.lines().find(|l| l.trim_start().starts_with("graphics_preset_saved")).unwrap_or("");
         assert!(!saved.contains("dlss"), "{saved}");
@@ -909,7 +937,7 @@ mod tests {
         let t = table();
         let vals = t.values(&data);
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"), "{vals:?}");
-        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr4"), "{vals:?}");
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr"), "{vals:?}");
         assert_eq!(vals.get("present_mode").map(String::as_str), Some("mailbox"), "{vals:?}");
         assert_eq!(vals.get("low_latency").map(String::as_str), Some("auto"), "{vals:?}");
         assert_eq!(vals.get("fps_limit").map(String::as_str), Some("60"), "{vals:?}");
@@ -919,7 +947,7 @@ mod tests {
         // Persist the migrated values; the preset remains active.
         t.set(&data, "fps_limit", "60").unwrap();
         let main = read(&data, "nxrt.ini");
-        assert!(main.contains("upscaler = fsr4"), "{main}");
+        assert!(main.lines().any(|line| line.trim() == "upscaler = fsr"), "{main}");
         assert!(main.contains("present_mode = mailbox"), "{main}");
         assert!(main.contains("grass_distance = 1\n"), "{main}");
         assert!(main.contains("graphics_preset = steam_machine"), "{main}");
@@ -946,12 +974,12 @@ mod tests {
         let t = table();
         let vals = t.values(&data);
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"), "{vals:?}");
-        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr3"), "{vals:?}");
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr"), "{vals:?}");
         // Changing it through the launcher also keeps the preset active.
         t.set(&data, "upscaler", "fsr4").unwrap();
         let vals = t.values(&data);
         assert_eq!(vals.get("graphics_preset").map(String::as_str), Some("steam_machine"), "{vals:?}");
-        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr4"), "{vals:?}");
+        assert_eq!(vals.get("upscaler").map(String::as_str), Some("fsr"), "{vals:?}");
         let _ = std::fs::remove_dir_all(&data);
     }
 

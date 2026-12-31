@@ -40,9 +40,9 @@ class PresetTableTests(unittest.TestCase):
         low["values"]["main"]["xc3/grass_distance"] = "1;dropped"
         self.assertTrue(any("without ; = ~" in p for p in gen.validate(bad)))
 
-    def test_steam_machine_uses_fsr4_and_default_workload_without_owning_the_upscaler(self):
+    def test_steam_machine_uses_fsr_and_default_workload_without_owning_the_upscaler(self):
         machine = next(c for c in self.table["presets"]["choices"] if c["id"] == "steam_machine")
-        self.assertEqual(machine["values"]["main"]["dlss/upscaler"], "fsr4")
+        self.assertEqual(machine["values"]["main"]["dlss/upscaler"], "fsr")
         self.assertEqual(machine["values"]["main"]["upscale/render_quality"], "quality")
         for key in ("field_model_distance", "grass_dense_distance", "grass_distance", "pickup_distance",
                     "scenery_distance", "shadow_distance", "shadow_quality"):
@@ -64,14 +64,14 @@ class PresetTableTests(unittest.TestCase):
         self.assertTrue(any("frame generation" in p for p in problems), problems)
         bad = copy.deepcopy(self.table)
         low = next(c for c in bad["presets"]["choices"] if c["id"] == "low")
-        low["values"]["main"]["dlss/upscaler"] = "fsr4"
+        low["values"]["main"]["dlss/upscaler"] = "fsr"
         problems = gen.validate(bad)
-        self.assertTrue(any("only Steam Machine suggests FSR 4" in p for p in problems), problems)
+        self.assertTrue(any("only Steam Machine suggests FSR" in p for p in problems), problems)
         bad = copy.deepcopy(self.table)
         machine = next(c for c in bad["presets"]["choices"] if c["id"] == "steam_machine")
         machine["values"]["main"]["dlss/upscaler"] = "taau"
         problems = gen.validate(bad)
-        self.assertTrue(any("dlss/upscaler must be 'fsr4'" in p for p in problems), problems)
+        self.assertTrue(any("dlss/upscaler must be 'fsr'" in p for p in problems), problems)
 
     def test_preset_console_mode_and_frame_friendly_pacing_are_enforced(self):
         for cid in ("low", "medium", "high", "ultra", "steam_deck", "steam_machine"):
@@ -86,7 +86,7 @@ class PresetTableTests(unittest.TestCase):
         self.assertNotIn("xc3/aspect", machine["values"]["main"])
         self.assertNotIn("xc3/hud", machine["values"]["main"])
         self.assertEqual(machine["values"]["controls"]["display/fps_limit"], "60")
-        self.assertEqual(machine["values"]["main"]["dlss/upscaler"], "fsr4")
+        self.assertEqual(machine["values"]["main"]["dlss/upscaler"], "fsr")
 
         # Validation rejects a non-Deck preset with handheld, a preset without mailbox/Auto latency, or a Steam
         # Machine that writes the display shape again.
@@ -183,7 +183,7 @@ class FreshInstallSeedTests(unittest.TestCase):
         self.assertEqual(setup.ini_get(L.ini, "am", "resolution"), "3440x1440")
         self.assertEqual(setup.ini_get(L.ini, "am", "operation_mode"), "docked")
         self.assertEqual(setup.ini_get(L.ini, "gfx", "present_mode"), "mailbox")
-        self.assertEqual(setup.ini_get(L.ini, "dlss", "upscaler"), "fsr4")
+        self.assertEqual(setup.ini_get(L.ini, "dlss", "upscaler"), "fsr")
         self.assertEqual(setup.ini_get(L.ini, "upscale", "render_quality"), "quality")
         self.assertEqual(setup.ini_get(L.ini, "xc3", "grass_distance"), "1")
         self.assertEqual(setup.ini_get(L.ini, "xc3", "shadow_quality"), "1")

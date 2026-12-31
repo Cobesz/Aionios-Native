@@ -2,6 +2,7 @@
 #pragma once
 #include <cstdint>
 #include <cstring>
+#include <initializer_list>
 #include <map>
 #include <set>
 #include <vector>
@@ -17,16 +18,17 @@ namespace nxrt::nvn {
 // into a floor(). Returns true if the words were changed; the support buffer is then used by the shader. Same result at scale 1.
 inline bool dither_per_pixel(std::vector<uint32_t>& words) {
     enum : uint32_t {
-        OpExtInstImportOp = 11, OpExtInstOp = 12, OpEntryPointOp = 15, OpTypeIntOp = 21, OpTypeFloatOp = 22, OpTypeArrayOp = 28,
+        OpExtInstImportOp = 11, OpExtInstOp = 12, OpEntryPointOp = 15, OpTypeBoolOp = 20, OpTypeIntOp = 21, OpTypeFloatOp = 22, OpTypeArrayOp = 28,
         OpTypeStructOp = 30, OpTypePointerOp = 32, OpConstantOp = 43, OpFunctionOp = 54, OpVariableOp = 59, OpLoadOp = 61, OpStoreOp = 62,
-        OpAccessChainOp = 65, OpDecorateOp = 71, OpFMulOp = 133, OpKillOp = 252,
-        ModelFragment = 4, DecorationBinding = 33, DecorationDescriptorSet = 34, GlslFloor = 8,
+        OpAccessChainOp = 65, OpDecorateOp = 71, OpFMulOp = 133, OpFDivOp = 136, OpKillOp = 252,
+        ModelFragment = 4, DecorationBinding = 33, DecorationDescriptorSet = 34, GlslFloor = 8, GlslFma = 50, DecorationBuiltIn = 11, FragCoord = 15,
         kCommonBinding = 22, kPatternSize = 23, kRenderScaleMember = 5,   // uniform block c3; its member [23]; SupportBuffer::render_scale
     };
     const std::vector<uint32_t>& in = words;
     if (in.size() < 5 || in[0] != 0x07230203u) return false;
     bool fragment = false, discards = false;
     uint32_t f32 = 0, glsl = 0;
+    uint32_t bool_type = 0, int_type = 0, frag_coord = 0, quarter = 0, offset = 0, thresholds = 0;
     size_t first_function_at = 0;
     std::map<uint32_t, uint32_t> set_of, binding_of, int_const, int_ty_of, load_of, var_ty, pointee, array_elem;
     std::map<uint32_t, std::vector<uint32_t>> members, stored;
@@ -43,15 +45,29 @@ inline bool dither_per_pixel(std::vector<uint32_t>& words) {
             fragment = true;
         } else if (op == OpExtInstImportOp && len >= 6 && std::memcmp(w + 2, "GLSL.std.450", 13) == 0) glsl = w[1];
         else if (op == OpDecorateOp && len >= 4) {
-            if (w[2] == DecorationDescriptorSet) set_of[w[1]] = w[3];
+            if (w[2] == DecorationBuiltIn && w[3] == FragCoord) frag_coord = w[1];
+            else if (w[2] == DecorationDescriptorSet) set_of[w[1]] = w[3];
             else if (w[2] == DecorationBinding) binding_of[w[1]] = w[3];
-        } else if (op == OpTypeIntOp && len >= 4 && w[2] == 32) int_ty.insert(w[1]);
-        else if (op == OpTypeFloatOp && len >= 3 && w[2] == 32) f32 = w[1];
+        } else if (op == OpTypeIntOp && len >= 4 && w[2] == 32) {
+            int_ty.insert(w[1]);
+            if (w[3] == 1) int_type = w[1];
+        } else if (op == OpTypeFloatOp && len >= 3 && w[2] == 32) f32 = w[1];
+        else if (op == OpTypeBoolOp && len == 2) bool_type = w[1];
         else if (op == OpTypeArrayOp && len == 4) array_elem[w[1]] = w[2];
         else if (op == OpTypeStructOp) members[w[1]].assign(w + 2, w + len);
         else if (op == OpTypePointerOp && len == 4) pointee[w[1]] = w[3];
         else if (op == OpConstantOp && len == 4 && int_ty.count(w[1])) { int_const[w[2]] = w[3]; int_ty_of[w[2]] = w[1]; }
-        else if (op == OpVariableOp && len >= 4) var_ty[w[2]] = w[1];
+        else if (op == OpConstantOp && len == 4 && f32 && w[1] == f32) {
+            if (w[3] == 0x3e800000u) quarter = w[2];   // 0.25
+            if (w[3] == 0xbe000000u) offset = w[2];    // -0.125
+            // The effect's 4 x 4 ordered fade uses all sixteen thresholds n/17.
+            if (w[3] >= 0x3d70f0f1u && w[3] <= 0x3f70f0f1u) {
+                float v;
+                std::memcpy(&v, w + 3, sizeof v);
+                const auto n = static_cast<uint32_t>(v * 17.0f + 0.5f);
+                if (v == static_cast<float>(n) / 17.0f) thresholds |= 1u << n;
+            }
+        } else if (op == OpVariableOp && len >= 4) var_ty[w[2]] = w[1];
         else if (op == OpFunctionOp && !first_function_at) first_function_at = i;
         else if (op == OpAccessChainOp && len >= 5) chain[w[2]] = {w[1], w + 3, len - 3};
         else if (op == OpLoadOp && len >= 4) load_of[w[2]] = w[3];
@@ -67,6 +83,82 @@ inline bool dither_per_pixel(std::vector<uint32_t>& words) {
         return s != set_of.end() && b != binding_of.end() && s->second == 0 && b->second == binding;
     };
     auto value_is = [&](uint32_t id, uint32_t v) { const auto c = int_const.find(id); return c != int_const.end() && c->second == v; };
+    // Battle effects use a separate 4 x 4 ordered fade (#91). The translator divides
+    // FragCoord by the render scale. Indexing the matrix with those fractional
+    // coordinates repeats or skips cells. Use the actual pixel centres only in
+    // (coord * 0.25 - 0.125), keeping the game's threshold and all other uses intact.
+    if (frag_coord && quarter && offset && thresholds == 0x1fffeu && glsl) {
+        struct Axis { size_t operand = 0; uint32_t raw = 0, scale = 0, ptr_type = 0, index = 0; } axes[2];
+        auto source = [&](uint32_t id) -> const Chain* {
+            auto load = load_of.find(id);
+            if (load == load_of.end()) return nullptr;
+            auto p = chain.find(load->second);
+            return p == chain.end() ? nullptr : &p->second;
+        };
+        for (size_t i = first_function_at; i < in.size(); i += in[i] >> 16) {
+            const auto* div = &in[i];
+            if (div[0] != ((5u << 16) | OpFDivOp) || div[1] != f32 || in.size() - i < 13) continue;
+            const auto* fma = div + 5;
+            if (fma[0] != ((8u << 16) | OpExtInstOp) || fma[1] != f32 || fma[3] != glsl || fma[4] != GlslFma ||
+                fma[5] != div[2] || fma[6] != quarter || fma[7] != offset) continue;
+            const Chain* coord = source(div[3]);
+            const Chain* scale = source(div[4]);
+            if (!coord || coord->n != 2 || coord->w[0] != frag_coord || !scale || scale->n != 3 ||
+                !at_binding(scale->w[0], 0) || !value_is(scale->w[1], kRenderScaleMember) || !value_is(scale->w[2], 0)) continue;
+            for (unsigned axis = 0; axis < 2; ++axis) {
+                if (!value_is(coord->w[1], axis)) continue;
+                if (axes[axis].operand) return false;
+                axes[axis] = {i + 10, div[3], div[4], coord->type, coord->w[1]};
+            }
+        }
+        if (axes[0].operand && axes[1].operand && int_type && bool_type) {
+            // A regular two-pixel repeat can alias again in a temporal upscaler.
+            // Swap columns and rows independently inside each 2 x 2 group. The
+            // choice depends only on the group position, never on frame time.
+            // Each 4 x 4 block still visits all 16 thresholds exactly once.
+            enum : uint32_t {
+                ToInt = 110, ToFloat = 111, IAdd = 128, FAdd = 129, IMul = 132, Select = 169,
+                Equal = 180, ShiftRight = 194, Xor = 198, And = 199,
+            };
+            uint32_t next = words[3];
+            std::vector<uint32_t> constants, code;
+            auto emit = [&](std::vector<uint32_t>& dst, uint32_t op, uint32_t type, std::initializer_list<uint32_t> args) {
+                const uint32_t id = next++;
+                dst.insert(dst.end(), {((3u + static_cast<uint32_t>(args.size())) << 16) | op, type, id});
+                dst.insert(dst.end(), args);
+                return id;
+            };
+            auto integer = [&](uint32_t n) { return emit(constants, OpConstantOp, int_type, {n}); };
+            auto binary = [&](uint32_t op, uint32_t a, uint32_t b) { return emit(code, op, int_type, {a, b}); };
+            const uint32_t zero = integer(0), one = integer(1);
+            const uint32_t half = emit(constants, OpConstantOp, f32, {0x3f000000u});
+            const uint32_t unit = emit(constants, OpConstantOp, f32, {0x3f800000u});
+            const unsigned first = axes[0].operand < axes[1].operand ? 0 : 1;
+            const auto& other = axes[1 - first];
+            // Load both components before the first matrix index. The original
+            // division is still available to any unrelated coordinate math.
+            const uint32_t ptr = emit(code, OpAccessChainOp, other.ptr_type, {frag_coord, other.index});
+            uint32_t pixel[2];
+            pixel[first] = emit(code, ToInt, int_type, {axes[first].raw});
+            pixel[1 - first] = emit(code, ToInt, int_type, {emit(code, OpLoadOp, f32, {ptr})});
+            const uint32_t x = binary(ShiftRight, pixel[0], one);
+            const uint32_t y = binary(ShiftRight, pixel[1], one);
+            const uint32_t seed = binary(IAdd, x, binary(IMul, y, integer(65537)));
+            const uint32_t mixed = binary(IMul, binary(Xor, seed, binary(ShiftRight, seed, integer(8))), integer(0x9e3779b9u));
+            const uint32_t bits = binary(ShiftRight, mixed, integer(30));
+            const uint32_t native = emit(code, Equal, bool_type, {axes[first].scale, unit});
+            const uint32_t swaps = emit(code, Select, int_type, {native, zero, bits});
+            for (unsigned a = 0; a < 2; ++a) {
+                const uint32_t bit = a ? binary(ShiftRight, swaps, one) : binary(And, swaps, one);
+                const uint32_t pos = emit(code, ToFloat, f32, {binary(Xor, pixel[a], bit)});
+                words[axes[a].operand] = emit(code, FAdd, f32, {pos, half});
+            }
+            words.insert(words.begin() + static_cast<std::ptrdiff_t>(axes[first].operand - 5), code.begin(), code.end());
+            words.insert(words.begin() + static_cast<std::ptrdiff_t>(first_function_at), constants.begin(), constants.end());
+            words[3] = next;
+            return true;
+        }
+    }
     auto pattern_factor = [&](uint32_t id) -> const Chain* {  // a load of c3[23].x, .y, .z or .w
         const auto l = load_of.find(id);
         const auto c = l == load_of.end() ? chain.end() : chain.find(l->second);
