@@ -2,6 +2,7 @@
 // Frame generation (framegen.h, notes/framegen.md): DLSS-G through Streamline, or FSR 3 (framegen_ffx.cpp).
 #include "extras/framegen.h"
 #include "extras/framegen_ffx.h"
+#include "extras/framegen_words.h"
 #include "extras/temporal.h"
 
 #include <windows.h>
@@ -34,22 +35,22 @@ constexpr const char* kTag = "framegen";
 // DLSS-G reads viewport 0 at present (ProgrammingGuideDLSS_G, tagging checklist).
 // SR uses a separate viewport so its unflipped inputs/constants cannot replace ours.
 
-int fg_setting() {
-    static const int v = [] {
-        std::string m = config_get_str("dlss", "frame_gen", "0");
-        for (char& c : m) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        if (m == "1" || m == "dlss" || m == "dlssg" || m == "on") return 1;
-        if (m == "2") return 2;
-        if (m == "3" || m == "fsr3" || m == "fsr") return 3;
-        if (m == "4" || m == "dynamic") return 4;
-        if (m == "5" || m == "fsr4") return 5;
-        if (m != "0" && m != "off" && !m.empty()) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
-        return 0;
+std::atomic<int>& fg_mode() {
+    static std::atomic<int> v = [] {
+        const std::string m = config_get_str("dlss", "frame_gen", "0");
+        bool known = true;
+        const int mode = framegen_parse_word(m, &known);
+        if (!known) NXLOG_W(kTag, "[dlss] frame_gen = %s is not known: off", m.c_str());
+        return mode;
     }();
     return v;
 }
-bool dlss_fg() { return fg_setting() == 1 || fg_setting() == 2 || fg_setting() == 4; }
-bool fsr_fg() { return fg_setting() == 3 || fg_setting() == 5; }
+int fg_setting() { return fg_mode().load(std::memory_order_relaxed); }
+bool dlss_fg() {
+    const int m = fg_setting();
+    return m == 1 || m == 2 || m == 4;
+}
+bool fsr_fg() { return fg_setting() == 3; }
 // [dlss] frame_gen = dynamic: generation is on only while the game's own frame rate is under the target. Streamline's own
 // DLSSGMode::eDynamic is D3D12 only (ProgrammingGuideDLSS_G 6.3; DLSSGState::bIsDynamicMFGSupported is false on Vulkan), and an
 // interpolated frame goes between every two game frames or none, so the choice here is on or off, with a gap between the two
@@ -382,8 +383,32 @@ void report(State& s) {
 int framegen_mode() { return fg_setting(); }
 bool framegen_requested() { return fg_setting() != 0; }
 bool framegen_dlss() { return dlss_fg(); }
-bool framegen_running() { return fsr_fg() ? ffx_fg_wanted() && (ffx_fg_present_count() > 0 || st().on) : st().fg; }
-bool framegen_swapchain_owned() { return fsr_fg() && ffx_fg_swapchain_active(); }
+bool framegen_running() {
+    if (fsr_fg()) return ffx_fg_swapchain_active();
+    return dlss_fg() && st().fg;
+}
+bool framegen_swapchain_owned() { return ffx_fg_swapchain_active(); }
+bool framegen_live_available() { return ffx_fg_swapchain_active() || streamline_framegen_available(); }
+bool framegen_apply_live(const char* word) {
+    bool known = true;
+    const int next = framegen_parse_word(word ? word : "", &known);
+    if (!known) return false;
+    const int cur = fg_setting();
+    if (next == cur) return true;
+    const bool fsr_ready = ffx_fg_swapchain_active() && (cur == 0 || cur == 3);
+    const bool dlss_ready = streamline_framegen_available() && !ffx_fg_swapchain_active();
+    bool ok = false;
+    if (next == 0) ok = true;
+    else if (next == 3) ok = fsr_ready;
+    else if (next == 1 || next == 2 || next == 4) ok = dlss_ready;
+    if (!ok) {
+        NXLOG_I(kTag, "frame generation -> %s saved; it applies at the next start (that backend is not ready live)", word ? word : "");
+        return false;
+    }
+    fg_mode().store(next, std::memory_order_relaxed);
+    NXLOG_I(kTag, "frame generation -> %s (live)", word ? word : "");
+    return true;
+}
 FramegenTelemetry framegen_telemetry() {
     const TelemetryAtomic& a = tel();
     FramegenTelemetry r;
@@ -552,7 +577,7 @@ void ffx_present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, cons
     FfxFgFrame f = s.ffx;
     f.frame_ms = s.last_present_ns ? static_cast<float>(std::clamp(static_cast<double>(now - s.last_present_ns) * 1e-6, 1.0, 100.0)) : 16.7f;
     s.last_present_ns = now;
-    const bool want = s.inputs && !again;
+    const bool want = fsr_fg() && s.inputs && !again;
     s.streak = want ? s.streak + 1 : 0;
     f.enable = want && s.streak >= 2;
     f.inputs = s.inputs;
@@ -563,15 +588,14 @@ void ffx_present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, cons
         publish_hud_state(false, false);
         return;
     }
-    if (f.enable != s.on) NXLOG_I(kTag, "FSR %d frame generation %s at frame %u", fg_setting() == 5 ? 4 : 3, f.enable ? "on" : "off", s.index);
+    if (f.enable != s.on) NXLOG_I(kTag, "FSR %d frame generation %s at frame %u", ffx_fg_is_fsr4() ? 4 : 3, f.enable ? "on" : "off", s.index);
     s.on = f.enable;
     publish_hud_state(true, s.on);
 }
 }  // namespace
 
 void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2D src, const int32_t crop[4], bool keep_aspect, bool again) {
-    if (fsr_fg()) {
-        if (!ffx_fg_wanted()) return;
+    if (ffx_fg_swapchain_active()) {
         int32_t rect[4];
         picture_rect(backbuffer, src, crop, keep_aspect, rect);
         ffx_present_begin(st(), cb, backbuffer, rect, again);
@@ -609,50 +633,60 @@ void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2
 
 void framegen_present_end() {
     State& s = st();
-    if (fsr_fg()) {
-        if (!ffx_fg_wanted()) return;
-        const uint64_t now = FrameLimiter::now_ns();
-        const uint64_t c = ffx_fg_present_count();
-        publish_hud_state(c > 0 || s.on, s.on);
-        if (!s.t0 || c < s.ffx_count0) {
-            // Baseline starts here (or resets cleanly if swapchain recreation restarted ffx_fg_present_count() from 0).
-            s.t0 = now;
-            s.ffx_count0 = c;
-            s.n_game = s.n_on = s.n_extra_inputs = 0;
-        } else {
-            ++s.n_game;
-            s.n_on += s.on ? 1 : 0;
-            if (now - s.t0 >= 2000000000ull) {
-                const double sec = static_cast<double>(now - s.t0) * 1e-9;
-                NXLOG_I(kTag, "FSR %d: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames%s",
-                        fg_setting() == 5 ? 4 : 3, s.n_game / sec, static_cast<double>(c - s.ffx_count0) / sec, s.n_on, s.n_game,
-                        s.n_extra_inputs ? ", some frames had more than one DLSS evaluation" : "");
+    const bool ffx_active = ffx_fg_swapchain_active();
+    if (ffx_active) {
+        if (fsr_fg()) {
+            const uint64_t now = FrameLimiter::now_ns();
+            const uint64_t c = ffx_fg_present_count();
+            publish_hud_state(c > 0 || s.on, s.on);
+            if (!s.t0 || c < s.ffx_count0) {
+                // Baseline starts here (or resets cleanly if swapchain recreation restarted ffx_fg_present_count() from 0).
                 s.t0 = now;
                 s.ffx_count0 = c;
                 s.n_game = s.n_on = s.n_extra_inputs = 0;
+            } else {
+                ++s.n_game;
+                s.n_on += s.on ? 1 : 0;
+                if (now - s.t0 >= 2000000000ull) {
+                    const double sec = static_cast<double>(now - s.t0) * 1e-9;
+                    NXLOG_I(kTag, "FSR %d: %.1f game fps, %.1f shown fps (swapchain presents), generation on %u of %u frames%s",
+                            ffx_fg_is_fsr4() ? 4 : 3, s.n_game / sec, static_cast<double>(c - s.ffx_count0) / sec, s.n_on, s.n_game,
+                            s.n_extra_inputs ? ", some frames had more than one DLSS evaluation" : "");
+                    s.t0 = now;
+                    s.ffx_count0 = c;
+                    s.n_game = s.n_on = s.n_extra_inputs = 0;
+                }
             }
-        }
-        if (!s.hud_t0 || c < s.hud_ffx0) {
-            s.hud_t0 = now;
-            s.hud_ffx0 = c;
-            s.hud_n_game = 0;
-        } else {
-            ++s.hud_n_game;
-            if (now - s.hud_t0 >= 500000000ull) {
-                const double sec = static_cast<double>(now - s.hud_t0) * 1e-9;
-                TelemetryAtomic& t = tel();
-                t.game_fps.store(s.hud_n_game / sec, std::memory_order_relaxed);
-                t.shown_fps.store(static_cast<double>(c - s.hud_ffx0) / sec, std::memory_order_relaxed);
+            if (!s.hud_t0 || c < s.hud_ffx0) {
                 s.hud_t0 = now;
                 s.hud_ffx0 = c;
                 s.hud_n_game = 0;
+            } else {
+                ++s.hud_n_game;
+                if (now - s.hud_t0 >= 500000000ull) {
+                    const double sec = static_cast<double>(now - s.hud_t0) * 1e-9;
+                    TelemetryAtomic& t = tel();
+                    t.game_fps.store(s.hud_n_game / sec, std::memory_order_relaxed);
+                    t.shown_fps.store(static_cast<double>(c - s.hud_ffx0) / sec, std::memory_order_relaxed);
+                    s.hud_t0 = now;
+                    s.hud_ffx0 = c;
+                    s.hud_n_game = 0;
+                }
             }
+        } else {
+            publish_hud_state(true, false);
+            reset_fg_windows(s);
         }
-    } else {
-        if (!temporal_dlss_started() || !base_init()) return;
+    } else if (!temporal_dlss_started() || !base_init()) {
+        s.ffx = FfxFgFrame();
+        s.ffx_hudless = VK_NULL_HANDLE;
+        s.inputs = false;
+        s.streak = 0;
+        temporal_clear_camera();
+        return;
     }
     if (s.markers) marker(s, sl::PCLMarker::ePresentEnd);
-    if (s.fg) {
+    if (!ffx_active && s.fg) {
         uint32_t shown = 0;
         sl::DLSSGState gs;
         if (s.f.fg_get(sl::ViewportHandle(0u), gs, nullptr) == sl::Result::eOk) {
@@ -711,7 +745,7 @@ void framegen_present_end() {
 
 void framegen_swapchain_reset() {
     State& s = st();
-    if (fsr_fg()) ffx_fg_swapchain_reset();
+    ffx_fg_swapchain_reset();
     if (s.on && s.f.fg_set) set_mode(s, false);
     if (s.fg && s.f.tag) {
         sl::FrameToken* t = nullptr;
@@ -734,7 +768,7 @@ void framegen_swapchain_reset() {
 
 void framegen_shutdown(void* gfx_device) {
     State& s = st();
-    if (fsr_fg()) ffx_fg_shutdown(gfx_device);
+    ffx_fg_shutdown(gfx_device);
     if (s.dev != gfx_device) return;
     framegen_swapchain_reset();
     for (auto& p : s.pair) {

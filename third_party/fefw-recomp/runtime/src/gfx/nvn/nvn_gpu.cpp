@@ -821,6 +821,7 @@ VkDescriptorSet Frame::alloc_set(VkDescriptorSetLayout layout) {
 // ---- general helpers ---------------------------------------------------------------------------------------------------
 bool on_render_thread() { return g && std::this_thread::get_id() == g->tid; }
 gfx::Device& device() { return *g->dev; }
+gfx::Device* device_if_up() { return g && g->dev ? g->dev : nullptr; }
 VkDevice vkdev() { return g->dev->device(); }
 Counters& counters() { return g->ctr; }
 Counters* counters_if() { return g ? &g->ctr : nullptr; }

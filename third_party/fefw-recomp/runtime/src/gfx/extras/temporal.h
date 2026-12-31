@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Temporal upscaling / anti-aliasing on the HDR scene before the game's tone map: AMD FSR 3.1 and FSR 4 (FidelityFX API, temporal_ffx.cpp) and NVIDIA DLSS /
-// DLAA (Streamline, temporal_dlss.cpp). On Windows both SDKs are loaded at run time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources
-// (cmake/ffx_framegen.cmake, SDK v2.4.0) and FSR 4 is loaded at run time from a native .so.
+// DLAA (Streamline on Windows, temporal_dlss.cpp; NGX behind sl-ngx on Linux, temporal_dlss_ngx.cpp). On Windows both SDKs are loaded at run
+// time; on Linux FSR 3.1 is linked from the FidelityFX SDK sources (cmake/ffx_framegen.cmake, SDK v2.4.0), FSR 4 is loaded at run time from a
+// native .so, and DLSS/DLAA is loaded from the player-built libsl_ngx.so.
 //
 // Inputs (docs/S14.md, "Temporal upscaling"):
 //   colour   the HDR scene the tone-map draw samples (the same interception as the spatial scene upscaler, nvn_replay.cpp)
@@ -18,6 +19,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace nxrt::extras {
 
@@ -91,11 +93,12 @@ TemporalBackend* temporal_dlss(void* gfx_device, bool dlaa);
 // True when the backend's DLLs can be found (for the F1 page; does not load anything).
 bool temporal_ffx_available();
 bool temporal_dlss_available();
-bool temporal_dlss_started();   // Streamline was initialised before the Vulkan instance (needed for DLSS; set by streamline_preinit)
+bool temporal_dlss_started();   // Streamline started on Windows or NGX ready on the selected Vulkan device on Linux
 // [dlss] preset: the DLSS model ("default", "J", "K", "L", "M") for every mode; the live call applies on the next evaluation.
 void set_dlss_preset_live(const char* preset);
 std::string dlss_preset_current();
-// What a [dlss] upscaler word asks the FidelityFX DLL for: "4" (the newest 4.x) for fsr4, else [upscale] fsr_version ("3.1"; a developer switch).
+// What a [dlss] upscaler word asks the FidelityFX DLL for: "4" (the newest 4.x, falling back to 3.1/3 when the device
+// cannot run it) for fsr/fsr3/fsr4, else [upscale] fsr_version ("3.1"; a developer switch, and an explicit override for FSR).
 std::string ffx_version_for(const std::string& upscaler);
 // Live FSR version override (e.g. "3.1", "4", "2.3"): tears down and rebuilds the FidelityFX context on the next evaluation.
 void set_ffx_version_live(const char* version);
@@ -107,5 +110,14 @@ PFN_vkGetInstanceProcAddr streamline_preinit();
 bool streamline_framegen_available();
 void streamline_check_framegen(VkPhysicalDevice physical);
 void streamline_shutdown();   // after swapchains/resources, before destroying the Vulkan device; keep interposer mapped
+#ifndef _WIN32
+// Linux NGX (sl-ngx) provider hooks: called by vk_device.cpp before/after Vulkan instance and device creation.
+bool dlss_ngx_gpu_supported();   // Selected Vulkan adapter. Unknown until device selection.
+bool dlss_ngx_instance_extensions(std::vector<const char*>& out);
+bool dlss_ngx_device_extensions(VkInstance instance, VkPhysicalDevice physical, std::vector<const char*>& out);
+bool dlss_ngx_device_created(VkInstance instance, VkPhysicalDevice physical, VkDevice device, uint32_t queue_family, uint32_t queue_index,
+                             uint32_t fg_queue_index);
+bool dlss_ngx_framegen_queue(uint32_t* family, uint32_t* index);
+#endif
 
 }  // namespace nxrt::extras

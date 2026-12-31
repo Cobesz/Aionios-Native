@@ -428,8 +428,9 @@ Game3dSettings hydrate_game3d_from_config_impl() {
 
     std::string up = config_get_str("dlss", "upscaler", "taau");
     for (char& c : up) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    if (up == "auto") up = extras::temporal_dlss_started() ? "dlss" : "fsr3";
-    if (up != "dlss" && up != "fsr3" && up != "fsr4" && up != "taau" && up != "bilinear") up = up == "fsr" ? "fsr3" : "taau";
+    if (up == "auto") up = extras::temporal_dlss_started() ? "dlss" : "fsr";
+    if (up == "fsr3" || up == "fsr4") up = "fsr";   // legacy words of the single FSR choice
+    if (up != "dlss" && up != "fsr" && up != "taau" && up != "bilinear") up = "taau";
     r.upscaler = up;
     r.dlss_preset = extras::dlss_preset_current();
 

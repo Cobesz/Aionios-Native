@@ -28,9 +28,9 @@ State& st() {
 }  // namespace
 
 bool fg_hudless_on() {
-    static const bool v = extras::framegen_requested() &&
-                          config_get_bool("dlss", "frame_gen_hudless", nxrt::game::info().frame_gen_hudless_default);
-    return v;
+    // The frame-generation choice can change live from the F1 menu, so only the ini key is cached here.
+    static const bool cfg = config_get_bool("dlss", "frame_gen_hudless", nxrt::game::info().frame_gen_hudless_default);
+    return extras::framegen_requested() && cfg;
 }
 
 void fg_note_eval() {

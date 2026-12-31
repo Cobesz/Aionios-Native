@@ -64,7 +64,8 @@ GameViewportInfo scale_viewport_info(const GameViewportInfo& gvi, float scene_sc
 GameViewportInfo scaled_game_viewport_info();
 
 // Live 3D DLSS/FSR upscaler override for the F1 settings menu.
-// upscaler: "fsr3" | "fsr4" | "taau" | "bilinear" | "dlss" | "auto" (empty/null = keep current).
+// upscaler: "fsr" (FSR 4 when offered, else FSR 3.1; legacy fsr3/fsr4 accepted) | "taau" | "bilinear" | "dlss" | "auto"
+// (empty/null = keep current).
 // sharpness: 0.0..1.0 (< 0 = keep current).
 void set_dlss_live(const char* upscaler, float sharpness);
 struct DlssLiveInfo {
@@ -74,6 +75,17 @@ struct DlssLiveInfo {
     bool fsr_available = false;
 };
 DlssLiveInfo dlss_live_info();
+
+// Which upscaler / frame-generation choices this device can use (the F1 page and logs hide the others;
+// the launcher applies the same Windows + NVIDIA rule for DLSS). FSR and FSR frame generation are available
+// everywhere the Vulkan renderer runs, with FSR 4 chosen automatically when the provider offers it.
+struct UpscaleCaps {
+    bool dlss = false;
+    bool dlss_framegen = false;
+    bool fsr = true;
+    bool fsr_framegen = true;
+};
+UpscaleCaps upscale_caps();
 
 // Live device VRAM & pool-copy/capture allocation info (nvn_gpu_pool.cpp) for F1 status UI and periodic logging.
 struct VramLiveInfo {

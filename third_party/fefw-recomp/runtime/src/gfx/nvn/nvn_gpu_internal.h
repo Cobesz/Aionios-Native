@@ -33,6 +33,7 @@ namespace nxrt::nvn::be::gpu {
 bool on_render_thread();
 void flush_caches();              // writes the pipeline cache to disk now (the key file is appended as pipelines are created)
 gfx::Device& device();
+gfx::Device* device_if_up();   // null before the GPU back end is installed (safe from the F1 menu)
 VkDevice vkdev();
 // The two internal timelines start at zero and never signal UINT64_MAX.
 enum class Timeline { Render, Present };

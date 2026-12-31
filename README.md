@@ -82,11 +82,12 @@ them). When run directly the writable data folder defaults to `~/.local/share/ai
 `--data <folder>` and uses `<folder>/recompdata` (saves in `save`, logs in `logs`, game cache in `cache/game`).
 Linux needs a Vulkan 1.3 GPU/driver (AMD/RADV, Intel and NVIDIA), glibc 2.35+ (Bazzite, SteamOS, Ubuntu 22.04+)
 and, for the graphical launcher only, `webkit2gtk-4.1`/GTK 3; FUSE 2/3 for AppImage execution (or extract it with
-`--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, FSR 3.1/FSR 4 temporal upscaling (FSR 3.1 built in;
-FSR 4 built on first use from AMD's SDK DLL), AMD FSR 3 and FSR 4 frame generation (FSR 4 needs a Radeon RX 9000
-card; its provider is built on first use from AMD's DLL), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1
-overlay and the setup engine; NVIDIA DLSS/Streamline and NVIDIA DLSS frame generation, HD Rumble and Media
-Foundation are Windows-only. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
+`--appimage-extract`). Linux supports Vulkan replay, SDL3 audio, AMD FSR temporal upscaling and frame generation
+(one FSR choice: FSR 3.1 built in, FSR 4 built on first use from AMD's SDK DLL and used automatically on cards that
+support it, FSR 3 elsewhere), FSR 1/NIS/TAAU, HDR swapchain, input/Steam Input, the F1 overlay and the setup engine;
+NVIDIA DLSS/DLAA and DLSS Frame Generation are available on Windows (Streamline) and on Linux NVIDIA GPUs through a
+player-built NGX provider (`sl-ngx`, with its presenter for frame generation; hardware validation on an RTX card is
+pending); HD Rumble and Media Foundation remain Windows-only, and options the device cannot run are hidden. See [docs/LINUX.md](docs/LINUX.md) for status, known gaps and design.
 
 Using [RecompLauncher](https://github.com/elripalda/RecompLauncher)? Add the game, pick your `.nup` when prompted
 and press **Play**. It runs the same setup. On Linux the release ships the AppImage with an embedded
@@ -109,10 +110,12 @@ for more details.
 - Choose a monitor, window mode, resolution up to 4K, field of view, HDR, V-sync and a frame limit from 30 to 240 FPS.
 - Play at **16:9, 16:10, 21:9 or 32:9**. Keep the HUD and menus centred at their original proportions or stretch them. With a centred HUD, the battle Arts palette can sit in the screen's corner. Films keep their 16:9 shape on a wide display.
 - **Edit HUD** (F1, Display): move, resize, fade or hide each part of the HUD and each panel of the game's menus, [as shown above](#edit-the-hud-in-the-game-like-in-world-of-warcraft). Sliders for the size of the battle display and its two sides are there too.
-- Choose the built-in temporal upscaler, NVIDIA DLSS/DLAA, AMD FSR 3.1 (any card) or AMD FSR 4 (Radeon RX 6000 and
-  newer). Frame generation can be NVIDIA DLSS (RTX 40-series and newer: full-time or only when needed), AMD FSR 3
-  (Windows and Linux) or AMD FSR 4 ML (Radeon RX 9000; FSR 3 elsewhere). The launcher downloads NVIDIA's and AMD's
-  files on request; on Linux the FSR 4 frame-generation provider is built once from AMD's DLL.
+- Choose the built-in temporal upscaler, NVIDIA DLSS/DLAA, or one AMD FSR choice (FSR 4 automatically when the card
+  and AMD's provider offer it, FSR 3.1 on every other card). Frame generation can be NVIDIA DLSS (RTX 40-series and
+  newer: full-time or only when needed) or the same single AMD FSR choice (FSR 4 ML on Radeon RX 9000, FSR 3
+  elsewhere; switchable live in the F1 menu). Options the device cannot run, such as DLSS on AMD or non-NVIDIA Linux,
+  are hidden. The launcher downloads NVIDIA's and AMD's files on request; on Linux the FSR 4 providers are built from
+  AMD's DLL and the DLSS provider (`sl-ngx`) from NVIDIA's DLSS SDK once on the player's PC.
 - Adjust texture filtering, shadow quality, low latency and how far away scenery, shadows, grass, field models and pickups appear.
 - Setup packs translated shaders for faster loading, and a list of known shader combinations lets the game build them
   before you see them. New areas can still stutter when something is not on the list yet; the game then remembers it.
@@ -223,7 +226,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 
 | Project or contributor | Contribution |
 |---|---|
-| [Cobesz](https://github.com/Cobesz) | Created the [native Linux x86-64 port and portable AppImage](https://github.com/Puddz/Aionios-Native/pull/65), [Linux FSR upscaling](https://github.com/Puddz/Aionios-Native/pull/73), [AMD frame generation](https://github.com/Puddz/Aionios-Native/pull/74) and [graphics presets](https://github.com/Puddz/Aionios-Native/pull/75). Also contributed [A / Cross confirmation](https://github.com/Puddz/Aionios-Native/pull/78), [Linux presentation fixes](https://github.com/Puddz/Aionios-Native/pull/81), [preset restoration](https://github.com/Puddz/Aionios-Native/pull/82), [Vulkan vertex format fallbacks](https://github.com/Puddz/Aionios-Native/pull/83) and a [Linux memory mapping fix](https://github.com/Puddz/Aionios-Native/pull/84) |
+| [Cobesz](https://github.com/Cobesz) | Created the [native Linux x86-64 port and portable AppImage](https://github.com/Puddz/Aionios-Native/pull/65), [Linux FSR upscaling](https://github.com/Puddz/Aionios-Native/pull/73), [AMD frame generation](https://github.com/Puddz/Aionios-Native/pull/74) and [graphics presets](https://github.com/Puddz/Aionios-Native/pull/75). Also contributed [A / Cross confirmation](https://github.com/Puddz/Aionios-Native/pull/78), [Linux presentation fixes](https://github.com/Puddz/Aionios-Native/pull/81), [preset restoration](https://github.com/Puddz/Aionios-Native/pull/82), [Vulkan vertex format fallbacks](https://github.com/Puddz/Aionios-Native/pull/83) and a [Linux memory mapping fix](https://github.com/Puddz/Aionios-Native/pull/84). Updated the [Steam Machine preset](https://github.com/Puddz/Aionios-Native/pull/85) and added [automatic FSR selection, live frame generation switching and Linux DLSS support](https://github.com/Puddz/Aionios-Native/pull/87) |
 | [weile10000/xc2-ns2-recomp](https://github.com/weile10000/xc2-ns2-recomp) | This port began as a fork of the XC2 project (GPL-3.0-or-later) and uses its boot code and build tools |
 | [drakolordx7/nxrecomp](https://github.com/drakolordx7/nxrecomp) | Static ARM64 to C++ recompiler |
 | [Zig](https://ziglang.org/) | Compiles and links the game locally, including cross-compilation for Windows under Proton. |
@@ -238,6 +241,7 @@ The full build and the release package: [docs/BUILD.md](docs/BUILD.md); the Linu
 | [Three-Dola / RenHDrum](https://github.com/trzz1214/RenHDrum) | HD Rumble support (MIT or Apache-2.0) |
 | [auz466/fsr4up-vk](https://github.com/auz466/fsr4up-vk) (MIT) | Linux FSR 4.1.2 upscaler provider sources, built on the player's PC from AMD's FidelityFX DLL |
 | [auz466/fsr4fg-vk](https://github.com/auz466/fsr4fg-vk) (MIT) | Linux FSR 4.0.2 frame generation provider sources, built on the player's PC from AMD's FidelityFX DLL |
+| [Aurora-Viewer/sl-ngx](https://github.com/Aurora-Viewer/sl-ngx) (MIT) | Linux Vulkan DLSS/DLAA/DLSS-G provider sources over NVIDIA NGX, built on the player's PC from NVIDIA's DLSS SDK |
 | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) (MIT) | FidelityFX SDK v2.4.0 sources for the built-in Linux FSR 3.1 upscaling and FSR 3 frame generation and the Windows DLLs |
 | [Dittobyte/Recompia](https://github.com/Dittobyte/Recompia) (MIT) | Linux FidelityFX SDK build: provider wrappers and shader permutation generators |
 | [elripalda/RecompLauncher](https://github.com/elripalda/RecompLauncher) | Alternative launcher and setup integration |

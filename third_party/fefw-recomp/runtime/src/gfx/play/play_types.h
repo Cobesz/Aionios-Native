@@ -275,7 +275,7 @@ int render_output_height();   // [am] resolution's height (the output the share 
 struct Game3dSettings {
     // Index into kRenderQuality: 0 native (100% / DLAA), 1 Ultra Quality .. 5 Ultra Performance, 6 console. Saved as [upscale] render_quality; restart.
     int res_preset = 0;
-    std::string upscaler = "taau";      // "dlss" | "fsr3" | "fsr4" | "taau" | "bilinear"
+    std::string upscaler = "taau";      // "dlss" | "fsr" (FSR 4 when supported, else FSR 3) | "taau" | "bilinear"
     double sharpness = 0.0;             // [dlss] sharpness (0.0..1.0): FSR's own sharpening
     std::string dlss_preset = "default";   // [dlss] preset: "default" | "J" | "K" | "L" | "M" (live)
     std::string out_res;                   // [am] resolution ("", "1920x1080", "3440x1440", ...); empty = auto display/window (restart)

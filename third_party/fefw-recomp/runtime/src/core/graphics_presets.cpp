@@ -62,7 +62,16 @@ const GraphicsPresetValue* graphics_preset_default(const char* config, const cha
     return nullptr;
 }
 
+bool graphics_preset_key_owned(const char* config, const char* section, const char* key) {
+    if (!config || !section || !key) return false;
+    if (std::strcmp(config, "main") == 0 && std::strcmp(section, "dlss") == 0 &&
+        (std::strcmp(key, "upscaler") == 0 || std::strcmp(key, "frame_gen") == 0))
+        return false;
+    return true;
+}
+
 bool graphics_preset_owns_in(const GraphicsPreset& preset, const char* config, const char* section, const char* key) {
+    if (!graphics_preset_key_owned(config, section, key)) return false;
     for (size_t i = 0; i < preset.count; ++i)
         if (matches(preset.values[i], config, section, key)) return true;
     return false;
@@ -105,7 +114,7 @@ bool graphics_preset_owns(const char* config, const char* section, const char* k
 
 const char* graphics_preset_active_value(const char* config, const char* section, const char* key) {
     const GraphicsPreset* p = graphics_preset_active();
-    if (!p) return nullptr;
+    if (!p || !graphics_preset_key_owned(config, section, key)) return nullptr;
     for (size_t i = 0; i < p->count; ++i) {
         if (!matches(p->values[i], config, section, key)) continue;
         const std::string v = graphics_preset_value_for_host(*p, p->values[i].config, p->values[i].section, p->values[i].key, p->values[i].value,
@@ -223,7 +232,7 @@ bool graphics_preset_apply_config() {
 
 bool graphics_preset_note_config_value(const char* config, const char* section, const char* key, const char* value) {
     const GraphicsPreset* p = graphics_preset_active();
-    if (!p || !value) return false;
+    if (!p || !value || !graphics_preset_key_owned(config, section, key)) return false;
     for (size_t i = 0; i < p->count; ++i) {
         const GraphicsPresetValue& v = p->values[i];
         if (!matches(v, config, section, key)) continue;
