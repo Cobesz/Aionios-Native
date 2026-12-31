@@ -1699,15 +1699,21 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
         vkEnumerateDeviceExtensionProperties(backendContext->physicalDevice, nullptr, &backendContext->numDeviceExtensions, nullptr);
         vkEnumerateDeviceExtensionProperties(backendContext->physicalDevice, nullptr, &backendContext->numDeviceExtensions, backendContext->extensionProperties);
 
-        // create a global descriptor pool to hold all descriptors we'll need
+        // Create a global descriptor pool to hold all descriptors we'll need. The SDK's formula multiplies by
+        // FFX_MAX_RESOURCE_COUNT and FFX_MAX_PASS_COUNT (512 * 200), which asks the driver for ~61M descriptors
+        // (~1.5 GiB of VRAM on RADV) for the linked FSR 3 effects that actually use at most 18 pipeline layouts and
+        // 12 descriptors of a kind per set. Size the pool from the real per-context maxima with headroom instead.
+        constexpr uint32_t kPoolPassesPerContext = 32;
+        constexpr uint32_t kPoolBindingsPerSet = 32;
+        const uint32_t poolCount = backendContext->maxEffectContexts * kPoolPassesPerContext * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME * kPoolBindingsPerSet;
         VkDescriptorPoolCreateInfo descriptorPoolCreateInfo = {};
         VkDescriptorPoolSize poolSizes[] = {
-            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
-            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
-            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
-            { VK_DESCRIPTOR_TYPE_SAMPLER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
-            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
-            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, backendContext->maxEffectContexts * FFX_MAX_RESOURCE_COUNT * FFX_MAX_PASS_COUNT * FFX_MAX_QUEUED_FRAMES * MAX_PIPELINE_USAGE_PER_FRAME },
+            { VK_DESCRIPTOR_TYPE_SAMPLER, poolCount },
+            { VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, poolCount },
+            { VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, poolCount },
+            { VK_DESCRIPTOR_TYPE_SAMPLER, poolCount },
+            { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, poolCount },
+            { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, poolCount },
         };
 
         descriptorPoolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
@@ -1715,7 +1721,7 @@ FfxErrorCode CreateBackendContextVK(FfxInterface* backendInterface, FfxEffect ef
         descriptorPoolCreateInfo.flags = VK_DESCRIPTOR_POOL_CREATE_FREE_DESCRIPTOR_SET_BIT;
         descriptorPoolCreateInfo.poolSizeCount = static_cast<uint32_t>(_countof(poolSizes));
         descriptorPoolCreateInfo.pPoolSizes = poolSizes;
-        descriptorPoolCreateInfo.maxSets = backendContext->maxEffectContexts * FFX_MAX_PASS_COUNT * MAX_PIPELINE_USAGE_PER_FRAME * FFX_MAX_QUEUED_FRAMES;
+        descriptorPoolCreateInfo.maxSets = backendContext->maxEffectContexts * kPoolPassesPerContext * MAX_PIPELINE_USAGE_PER_FRAME * FFX_MAX_QUEUED_FRAMES;
 
         if (backendContext->vkFunctionTable.vkCreateDescriptorPool(backendContext->device, &descriptorPoolCreateInfo, nullptr, &backendContext->descriptorPool) != VK_SUCCESS) {
             return FFX_ERROR_BACKEND_API_ERROR;

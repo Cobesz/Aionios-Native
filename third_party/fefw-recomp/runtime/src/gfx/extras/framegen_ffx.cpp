@@ -755,7 +755,8 @@ void fail(Ffx& f, const std::string& why) {
 bool create_effect_contexts(Ffx& f, const FfxFgFrame& fr) {
     if (f.effect_failed) return false;
     const VkExtent2D display = fr.bb;
-    const VkExtent2D mx{std::max(fr.render.width, fr.bb.width), std::max(fr.render.height, fr.bb.height)};
+    const VkExtent2D limit = (fr.max_render.width && fr.max_render.height) ? fr.max_render : fr.bb;
+    const VkExtent2D mx{std::max(fr.render.width, limit.width), std::max(fr.render.height, limit.height)};
     const bool fits = f.fg_ctx && f.fg_display.width == display.width && f.fg_display.height == display.height && fr.render.width <= f.fg_max.width &&
                       fr.render.height <= f.fg_max.height && f.fg_inverted == fr.depth_inverted;
     if (fits) return true;

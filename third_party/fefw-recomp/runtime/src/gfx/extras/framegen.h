@@ -47,6 +47,7 @@ void* sl_frame_token();
 struct FramegenInputs {
     VkImage depth = VK_NULL_HANDLE, motion = VK_NULL_HANDLE;
     VkExtent2D size = {};
+    VkExtent2D max_render = {};   // largest scene render size (render quality), 0 = display size
     float jitter_px[2] = {};
     bool reset = false, depth_inverted = true, flip_y = false;
     // Camera of the frame (temporal.cpp's G-buffer block; identity/standards when the game has none). FSR 4 FG requires these.

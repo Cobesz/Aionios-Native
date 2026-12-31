@@ -527,6 +527,7 @@ void framegen_inputs(void* gfx_device, VkCommandBuffer cb, const FramegenInputs&
             s.ffx.depth = p->depth.image;
             s.ffx.motion = p->motion.image;
             s.ffx.render = in.size;
+            s.ffx.max_render = in.max_render;
             const float fy = in.flip_y ? -1.0f : 1.0f;
             s.ffx.jitter[0] = in.jitter_px[0];
             s.ffx.jitter[1] = in.jitter_px[1] * fy;
