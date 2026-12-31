@@ -810,6 +810,7 @@ void handle_event(const input::Event& e, uint64_t now) {
             return;
         }
         if (cancel) { st.capture_state.store(0); return; }
+        if (e.type == EventType::KeyUp && st.overlay) st.overlay->handle_event(e);  // the key that started it comes up: the menu would think it held
         if (e.type == EventType::KeyDown || e.type == EventType::KeyUp) return;    // nothing reaches the game while capturing
     }
     // The frame rate counter hotkey: flips the counter and never reaches the game (press, repeat and release).
