@@ -1426,6 +1426,11 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             const int fn = static_cast<int>(opts.size());
             const char* shown = g_zh ? opts[static_cast<size_t>(fidx)].zh : opts[static_cast<size_t>(fidx)].en;
             const bool live = extras::framegen_live_available();
+#ifndef _WIN32
+            if ((cur == "1" || cur == "dynamic") && extras::hdr_state().output != extras::OutputKind::Sdr8)
+                ImGui::TextWrapped("%s", tr("注意：Linux 上的 DLSS 帧生成需要关闭 HDR（「显示」页）。",
+                                            "Note: on Linux, DLSS Frame Generation needs HDR off (Display page)."));
+#endif
             const int st = draw_card_raw("frame_gen", tr("帧生成", "Frame generation"), shown,
                                          tr("帧生成在游戏的每两帧之间插入一帧，60 fps 显示为 120。DLSS 帧生成需要 RTX 40 系或更新的显卡（其他设备不显示此选项），"
                                             "Windows 使用 Streamline，Linux 使用 sl-ngx；"
@@ -1433,7 +1438,8 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                                             "所需文件由启动器或首次运行时准备。可与预设的快速（mailbox）垂直同步和自动低延迟配合使用；切换帧生成不会使预设变为「自定义」。"
                                             "在已加载的后端之间切换实时生效，否则保存后下次启动生效。",
                                             "Frame generation shows an extra frame between the game's own, so 60 fps is displayed as 120. DLSS "
-                                            "needs an RTX 40 or newer card (hidden on other devices): Streamline on Windows, sl-ngx on Linux; "
+                                            "needs an RTX 40 or newer card (hidden on other devices): Streamline on Windows, sl-ngx on Linux, "
+                                            "where it also needs HDR off; "
                                             "AMD FSR frame generation works on Windows and Linux, using FSR 4 automatically where supported "
                                             "and FSR 3 elsewhere. The launcher or first use prepares the files. Works with the preset "
                                             "defaults: Fast (mailbox) V-sync and Auto low latency. Changing it never switches the preset to "

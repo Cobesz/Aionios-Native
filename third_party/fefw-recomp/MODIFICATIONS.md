@@ -21,6 +21,7 @@ This directory is a **modified fork** of `Goldoire/fefw-recomp` (the original Gi
 
 | `file` | date | change |
 |---|---|---|
+| `runtime/src/gfx/extras/framegen_linux.cpp`, `runtime/src/gfx/{overlay.cpp,play/play_ui.cpp}` | 2026-12-31 | Keep the Linux DLSS frame numbers rising when the picture output is made again, so that DLSS and its frame generation go on afterwards, and say in the overlay and the F1 menu that DLSS Frame Generation needs HDR off on Linux (#89). |
 | `recomp/include/nxrecomp/{fpexact.h,neon.h}` | 2026-12-31 | Work out fused multiply-adds with exact SSE2 arithmetic on processors without FMA3, four lanes at a time, instead of one C library call per lane (#92). Builds for processors with FMA3 are unchanged. |
 | `runtime/src/gfx/play/{play_presets.cpp,play_ui.cpp}`, `runtime/src/core/graphics_presets.inc`, `runtime/tests/test_graphics_presets.cpp` | 2026-12-31 | Integrate Cobesz's Steam Machine preset with the unified FSR option and preserve manual TAAU after migration. |
 | `runtime/src/gfx/{vk_device.cpp,extras/temporal.h,extras/temporal_dlss_ngx.cpp,extras/framegen_linux.cpp,nvn/api_dlss_replay.cpp}` | 2026-12-31 | Skip the Linux NGX provider on non-NVIDIA systems, gate DLSS on the selected Vulkan adapter and report the active fallback. |

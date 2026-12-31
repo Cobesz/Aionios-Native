@@ -445,7 +445,6 @@ void teardown_presenter(DlssState& s, bool wait_idle) {
     }
     s.dev = nullptr;
     s.ready_next = s.released_next = s.frame_ready_value = 0;
-    s.index = 1;
     s.frame_token = nullptr;
     s.token_index = 0;
     s.open = s.inputs = false;
@@ -686,7 +685,11 @@ bool framegen_presenter_setup(void* gfx_device, VkSurfaceKHR surface, VkExtent2D
         const sl::Result rr = s.f.reflex_set(ro);
         if (rr != sl::Result::eOk) NXLOG_W(kTag, "DLSS Frame Generation: slReflexSetOptions failed (%d)", static_cast<int>(rr));
     }
-    s.index = 1;
+    // The frame numbers go on from the last one the provider gave out. DLSS counts in the same row, and sl-ngx keeps the eight highest
+    // numbers of each viewport: starting at 1 again after a rebuild (HDR switched, V-sync, the window) had every new frame thrown out
+    // before its evaluation. That turned DLSS off for the session and left nothing generated (#89).
+    sl::FrameToken* last = nullptr;
+    if (s.f.token(last, nullptr) == sl::Result::eOk && last) s.index = std::max(s.index, static_cast<uint32_t>(*last)) + 1;
     NXLOG_I(kTag, "NVIDIA DLSS Frame Generation ready (%ux%u format %d, sl-ngx presenter on queue %u/%u)", extent.width, extent.height,
             static_cast<int>(format), fam, idx);
     return true;

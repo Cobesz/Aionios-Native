@@ -1703,6 +1703,9 @@ void Overlay::Impl::draw_perf_hud(const FrameInfo& f, double now_s) {
         if (fg_live) std::snprintf(buf1, sizeof buf1, zh ? "%s (%.0f 帧)" : "%s (%.0f FPS)", fg_kind, fg.shown_fps);
         else if (fg.active) std::snprintf(buf1, sizeof buf1, zh ? "%s (已开启)" : "%s (On)", fg_kind);
         else if (fg.available) std::snprintf(buf1, sizeof buf1, zh ? "%s (待机)" : "%s (Standby)", fg_kind);
+#ifndef _WIN32
+        else if (fg.mode != 3 && f.hdr_output) std::snprintf(buf1, sizeof buf1, "%s", zh ? "DLSS FG (需关闭 HDR)" : "DLSS FG (needs HDR off)");
+#endif
         else std::snprintf(buf1, sizeof buf1, zh ? "%s (不可用)" : "%s (Unavailable)", fg_kind);
         draw_kv(y, cCyan, zh ? "帧生成" : "Frame gen", buf1); y += line_h;
     }

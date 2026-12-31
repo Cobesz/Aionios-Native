@@ -209,8 +209,7 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   and sl-ngx's presenter on a second graphics queue: the renderer draws into offscreen targets, evaluates
   `kFeatureDLSS_G` after the UI, and hands the generated and rendered frames to the presenter (SDR output; HDR falls
   back to ordinary presentation). The provider build/loader and setup path were exercised on the AMD test host;
-  **runtime DLSS/DLAA and DLSS-G validation on an NVIDIA RTX card is still pending** (the reporter's RTX 5070 Ti is the
-  first target). RenHDrum HD Rumble and Media Foundation movie HLE remain unavailable on Linux. AMD FSR (one choice:
+  a player confirmed DLSS upscaling on an RTX 5070 Ti (#89); **DLSS-G on a real NVIDIA card is still unconfirmed**. RenHDrum HD Rumble and Media Foundation movie HLE remain unavailable on Linux. AMD FSR (one choice:
   FSR 4 automatically where offered, FSR 3.1 elsewhere) for temporal upscaling and frame generation, FSR1/NIS/TAAU,
   Vulkan replay, SDL3 audio, input, HDR swapchain and the Wayland path stay.
 - The Tauri launcher requires the host's `webkit2gtk-4.1` and GTK 3 runtime libraries (not bundled into the
