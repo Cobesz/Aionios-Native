@@ -7,6 +7,7 @@
 // page the story has not given yet, or one that is closed in a fight, stays as it is under ZL.
 // With a menu open, the menu's own step notices the press. B leaves the old page normally and answers questions with No.
 // Before the field resumes, ask the menu controller to open the next eligible page. The same shortcut closes its own page.
+// The main menu and the System page open their own rows as a press of A does: nothing closes and loads again for those (#57).
 // The quest route and any switch the controller cannot take here still go through the field's shortcuts page.
 // Nothing here needs a lifter site: both steps are called through a table and are wrapped in it.
 #include "xc3_shortcuts.h"
@@ -22,6 +23,7 @@
 #include "nxrt/log.h"
 #include "nxrt/memory.h"
 #include "nxrt/play.h"
+#include "xc3_mark_checked.h"
 
 namespace xc3::shortcuts {
 namespace {
@@ -42,6 +44,13 @@ constexpr uint64_t kMenuStep = 0x7100e2f810ull, kMenuWorld = 0x7100e1cef0ull;   
 constexpr uint64_t kFieldFlags = 0x7100f93220ull;               // (&world): +0xe8, what the field is busy with
 constexpr uint32_t kMenuFlag = 0x2000;                          // there: the main menu or a page of it is open
 constexpr uint32_t kOtherFlags = 0x02000d00 | 0x8058;           // there: things that keep a menu closed (0x7100e2f060)
+// The two menus that open other pages. A page of theirs is made on top while they stay loaded.
+constexpr uint64_t kSystemUpdate = 0x7100abde00ull, kSystemPress = 0x7100abe7b0ull, kSystemClass = 0x7101a7acc8ull;   // its methods
+constexpr uint64_t kMainUpdate   = 0x7100abbea0ull, kMainPress   = 0x7100abcc00ull, kMainClass   = 0x7101a7aaa0ull;   // (page, event)
+constexpr uint64_t kRowOpens     = 0x7100aba100ull;             // (row of the page): the id of what it opens
+constexpr uint64_t kSetCursor    = 0x710082f740ull;             // (list, place, 0): bit 0
+constexpr uint32_t kPressA       = 0x6b0735f2, kSystemRow = 0x19d6f983;
+constexpr int kHostMs = 100;                                    // updated within that: it is the page in front
 constexpr int kPressMs = 60, kPressEveryMs = 170, kCloseMs = 6000, kWaitMs = 1000;
 constexpr uint32_t kMainTable = 0x12a, kRedeemedTable = 0x1ff;
 constexpr uint32_t kMainRows = 24, kRedeemedRows = 18;
@@ -121,6 +130,8 @@ bool open(Ctx* c, uint64_t world, uint64_t page, const Page& p, bool* opened) {
     return true;
 }
 
+void hold(bool on) { nxrt::set_menu_transition(on); }       // the last picture stays up
+
 // What a press waits for. Pressed in the middle of a jump, say: a moment for the first time a menu can open.
 struct {
     const Page* page = nullptr;         // to open; null while `closing`: only close
@@ -132,6 +143,17 @@ struct {
     unsigned transition = 0;
 } g_want;
 
+// The main menu or the System page, the last time one took buttons.
+struct {
+    int64_t at = 0;                     // 0: none since the menu opened
+    uint32_t row = 0;                   // what is under its cursor: the page in front once it takes no buttons
+} g_host;
+
+const Page* page_of(uint32_t row) {
+    for (const Page& p : kPages) if (row && p.row == row) return &p;
+    return nullptr;
+}
+
 // `page`: the shortcuts page, 0 from the open menu's step.
 void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
     auto& w = g_want;
@@ -142,6 +164,8 @@ void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
     else if (w.shown && (w.shown_seen || now - w.shown_at > 3000)) w.shown = nullptr;
     if (press) {
         const char* name = nxrt::play::act_info(press->act).name;
+        const bool host = menu && now - g_host.at < kHostMs;
+        if (menu && g_host.at && !host) w.shown = page_of(g_host.row);      // opened from there, by hand or by us
         w.page = press;
         w.closing = false;
         w.until = now + kWaitMs;
@@ -156,19 +180,23 @@ void step(Ctx* c, uint64_t world, uint64_t page, const Page* press) {
             if (usable_row(c, world, *press)) w.closing = true;
             else w.page = nullptr;
         }
-        if (w.closing) { w.until = now + kCloseMs; w.next_b = now; }
+        if (w.closing) { w.until = now + kCloseMs; w.next_b = host && w.page ? now + kHostMs : now; }
         if (menu) {
             w.transition = 0;
-            nxrt::set_menu_transition(w.closing && w.page && w.page->act != nxrt::play::Act::ShowQuestRoute);
+            hold(w.closing && w.page && !host && w.page->act != nxrt::play::Act::ShowQuestRoute);
         }
     }
     if (w.closing) {
         if (menu && now < w.until) {
-            if (now >= w.next_b) { g_b_until = now + kPressMs; w.next_b = now + kPressEveryMs; }
+            if (now >= w.next_b) {
+                g_b_until = now + kPressMs;
+                w.next_b = now + kPressEveryMs;
+                if (w.page && w.page->act != nxrt::play::Act::ShowQuestRoute) hold(true);
+            }
             return;
         }
         w.closing = false;
-        nxrt::set_menu_transition(false);
+        hold(false);
         g_b_until = 0;                          // up again before the field listens: B jumps there
         if (menu) NXLOG_I("xc3", "shortcut: the open menu did not close");
         if (now >= w.until) w.page = nullptr;
@@ -221,11 +249,95 @@ void next_page(Ctx* c, uint64_t menu) {
         // still visible underneath. Keep the outgoing picture during those
         // first five 30 Hz menu steps. Always expire if the menu stops.
         w.transition = 5;
-        nxrt::set_menu_transition(true);
+        hold(true);
         saved.x[0] = 0;
     } else {
-        nxrt::set_menu_transition(false);
+        hold(false);
     }
+    std::memcpy(c, &saved, sizeof saved);
+}
+
+// The rows of the menu in front: the list on the screen and, for a place in it, the page's row (0: none).
+struct Host {
+    uint64_t page, list, press;
+    bool system;
+    uint64_t row(Ctx* c, uint32_t place) const {
+        const uint64_t set = rd<uint64_t>(page + 0x50) ? rd<uint64_t>(page + 0x50) : rd<uint64_t>(page + 0x40);
+        if (!set) return 0;
+        const uint64_t first = rd<uint64_t>(set + 8), end = rd<uint64_t>(set + 0x10);
+        const uint64_t entry = method(c, 0x10, place);
+        if (!entry || rd<uint8_t>(entry + 0x36) != 1) return 0;     // grey
+        const int32_t n = system ? rd<int32_t>(entry + 0x38) : rd<uint16_t>(page + 0x1228 + 2 * place);
+        const uint64_t row = first + 0x28 * static_cast<int64_t>(n);
+        return n >= 0 && row < end ? row : 0;
+    }
+    uint64_t method(Ctx* c, uint32_t slot, uint64_t a = 0) const {
+        c->x[0] = list; c->x[1] = a;
+        nxrt::dispatch_call(c, rd<uint64_t>(rd<uint64_t>(list) + slot));
+        return c->x[0];
+    }
+};
+
+void host_page(Ctx* c, const Host& h) {
+    auto& w = g_want;
+    const int64_t now = ms();
+    const uint32_t count = rd<uint32_t>(h.list + 0x20), cursor = rd<uint32_t>(h.list + 0x14);
+    if (!count || count > 32) return;
+    const uint64_t here = cursor < count ? h.row(c, cursor) : 0;
+    g_host.at = now;
+    g_host.row = here ? static_cast<uint32_t>(call(c, kRowOpens, here)) : 0;
+    w.shown = h.system ? page_of(kSystemRow) : nullptr;
+    w.shown_seen = true;
+    if (!w.closing || !w.page) return;
+    if (h.system && w.page == w.shown) {        // back at the page asked for
+        w.page = nullptr;
+        w.closing = false;
+        g_b_until = 0;
+        w.transition = 5;
+        return;
+    }
+    for (uint32_t i = 0; w.page->row && i < count; ++i) {
+        const uint64_t row = h.row(c, i);
+        if (!row || static_cast<uint32_t>(call(c, kRowOpens, row)) != w.page->row) continue;
+        if (i != cursor) call(c, kSetCursor, h.list, i, 0);
+        if (rd<uint32_t>(h.list + 0x14) != i) break;
+        g_b_until = 0;
+        struct { uint16_t row = 0, zero = 0; uint32_t action = kPressA; uint64_t flags = 0, more = 0; } event;
+        call(c, h.press, h.page, reinterpret_cast<uintptr_t>(&event));
+        NXLOG_I("xc3", "shortcut %s: opened from the %s", nxrt::play::act_info(w.page->act).name, h.system ? "System page" : "main menu");
+        g_host.row = w.page->row;
+        w.shown = w.page;
+        w.page = nullptr;
+        w.closing = false;
+        // Back from another page the main menu is still drawing its party: past that too, if the picture is held.
+        w.transition = h.system ? 5 : 15;
+        return;
+    }
+    w.next_b = now;                             // not one of its rows
+}
+
+nxrt::GuestFn g_system_update = nullptr, g_main_update = nullptr;
+
+template <bool kSystem> void host_update(Ctx* c) {
+    const uint64_t page = c->x[0];
+    (kSystem ? g_system_update : g_main_update)(c);
+    if (!page || rd<uint64_t>(page) != at(kSystem ? kSystemClass : kMainClass)) return;
+    // It takes buttons while its listener is in the list: not while it opens or closes, or with a page or a question in front.
+    const uint64_t link = page + (kSystem ? 0x970 : 0xc40);
+    if (rd<uint64_t>(link + 8) == link) return;
+    // Nor while it is busy, or held to one row by a tutorial.
+    if (kSystem ? rd<uint16_t>(page + 0x60) || rd<uint8_t>(page + 0x95c) || rd<int32_t>(page + 0x958) >= 0
+                : !mark_checked::main_ready(rd<uint64_t>(page + 0x78) - g_base, rd<uint8_t>(page + 0xfece4), rd<uint32_t>(page + 0xfec50),
+                                            rd<uint32_t>(page + 0xfece0)) ||
+                      rd<uint8_t>(page + 0xfebf8) || rd<uint32_t>(page + 0xfebfc) || rd<int32_t>(page + 0xfece8) >= 0) {
+        g_host.at = 0;
+        return;
+    }
+    const uint64_t panel = rd<uint64_t>(page + (kSystem ? 0x950 : 0x748));
+    if (!panel) return;
+    Ctx saved;
+    std::memcpy(&saved, c, sizeof saved);
+    host_page(c, {page, panel + (kSystem ? 0x68 : 0), kSystem ? kSystemPress : kMainPress, kSystem});
     std::memcpy(c, &saved, sizeof saved);
 }
 
@@ -235,8 +347,9 @@ void menu_step(Ctx* c) {
     g_menu_step(c);
     if (g_want.transition && ((c->x[0] & 1) || --g_want.transition == 0)) {
         g_want.transition = 0;
-        nxrt::set_menu_transition(false);
+        hold(false);
     }
+    if (c->x[0] & 1) g_host.at = 0;
     if (menu) next_page(c, menu);
 }
 }  // namespace
@@ -253,5 +366,9 @@ void install(uint64_t main_base) {
     }
     nxrt::fn_register(at(kUpdate), update);
     nxrt::fn_register(at(kMenuStep), menu_step);
+    g_system_update = nxrt::fn_lookup(at(kSystemUpdate));
+    g_main_update = nxrt::fn_lookup(at(kMainUpdate));
+    if (g_system_update) nxrt::fn_register(at(kSystemUpdate), host_update<true>);
+    if (g_main_update) nxrt::fn_register(at(kMainUpdate), host_update<false>);
 }
 }  // namespace xc3::shortcuts
