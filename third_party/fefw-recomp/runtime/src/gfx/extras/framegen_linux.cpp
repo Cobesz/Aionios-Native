@@ -22,6 +22,7 @@
 #include "nxrt/config.h"
 #include "nxrt/frame_limiter.h"
 #include "nxrt/gfx.h"
+#include "nxrt/gfx_tuning.h"
 #include "nxrt/log.h"
 #include "nxrt/platform.h"
 
@@ -309,7 +310,8 @@ void present_begin(State& s, VkCommandBuffer cb, VkExtent2D backbuffer, const in
     FfxFgFrame f = s.ffx;
     f.frame_ms = s.last_present_ns ? static_cast<float>(std::clamp(static_cast<double>(now - s.last_present_ns) * 1e-6, 1.0, 100.0)) : 16.7f;
     s.last_present_ns = now;
-    const bool live = fsr_fg();
+    const bool film = nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed);
+    const bool live = fsr_fg() && !film;
     const bool want = live && s.inputs && !again;
     s.streak = want ? s.streak + 1 : 0;
     f.enable = want && s.streak >= 2;
@@ -761,7 +763,8 @@ bool framegen_presenter_evaluate(VkCommandBuffer cb, VkImage real, VkImageView r
     s.gen_image = VK_NULL_HANDLE;
     s.gen_view = VK_NULL_HANDLE;
     s.gen_extent = {};
-    if (!s.presenter || !dlss_fg() || !s.request_gen || !s.inputs || !cb || !real || !real_view || !extent.width || !extent.height) return false;
+    if (!s.presenter || !dlss_fg() || !s.request_gen || !s.inputs || !cb || !real || !real_view || !extent.width || !extent.height ||
+        nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed)) return false;
     if (!load_dlss_fns() || !s.dev) return false;
     sl::FrameToken* t = dlss_token(s);
     if (!t) return false;
@@ -872,7 +875,8 @@ void framegen_present_begin(VkCommandBuffer cb, VkExtent2D backbuffer, VkExtent2
             return;
         }
         const int mode = fg_setting();
-        const bool want = d.inputs && !again && (mode == 1 || (mode == 4 && d.dyn_want)) && !moved;
+        const bool film = nxrt::gfx::tuning().film_shown.load(std::memory_order_relaxed);
+        const bool want = d.inputs && !again && !film && (mode == 1 || (mode == 4 && d.dyn_want)) && !moved;
         d.streak = want ? d.streak + 1 : 0;
         const bool on = want && d.streak >= 2;
         if (on != d.on) NXLOG_I(kTag, "DLSS frame generation %s at frame %llu", on ? "on" : "off", static_cast<unsigned long long>(d.index));
