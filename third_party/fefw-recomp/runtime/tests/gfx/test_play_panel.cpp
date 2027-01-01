@@ -64,6 +64,7 @@ struct Menu {
         io.DisplaySize = ImVec2(1280, 720);
         io.DeltaTime = 1.0f / 60.0f;
         io.IniFilename = io.LogFilename = nullptr;
+        io.BackendFlags |= ImGuiBackendFlags_HasGamepad;      // as the overlay does
         io.Fonts->AddFontDefault();
         panel::add_fonts(io.Fonts);
         unsigned char* px = nullptr;
@@ -201,6 +202,50 @@ NXTEST_ALONE(a_changed_setting_is_saved_by_itself) {
     m.key(was ? ImGuiKey_LeftArrow : ImGuiKey_RightArrow);
     play::settings_closed(nullptr);
     CHECK_EQ(m.host.now.display.keep_aspect, !was);
+}
+
+// The same with a controller alone: pages with the shoulder buttons, the d-pad for the rest, and Menu, which quits only when it is not part
+// of the View + Menu that opens and closes the menu.
+NXTEST_ALONE(a_controller_does_it_all) {
+    Menu m;
+    const auto down = [&](const char* id) {
+        for (int i = 0; i < 80 && panel::focused() != id; ++i) m.key(ImGuiKey_GamepadDpadDown);
+        return panel::focused() == id;
+    };
+    m.key(ImGuiKey_GamepadR1);
+    REQUIRE(down("keep_ar"));
+    const bool was = m.host.now.display.keep_aspect;
+    m.key(was ? ImGuiKey_GamepadDpadLeft : ImGuiKey_GamepadDpadRight);
+    m.frames(40);
+    CHECK_EQ(m.host.now.display.keep_aspect, !was);
+    m.key(ImGuiKey_GamepadFaceLeft);    // back to the default
+    m.frames(40);
+    CHECK_EQ(m.host.now.display.keep_aspect, was);
+    m.key(ImGuiKey_GamepadFaceDown);    // the next choice
+    m.frames(40);
+    CHECK_EQ(m.host.now.display.keep_aspect, !was);
+    m.key(ImGuiKey_GamepadL1);
+    REQUIRE(down("go:search"));         // a page under the first one, and back
+    m.key(ImGuiKey_GamepadFaceDown);
+    CHECK(m.find("keep_ar") != nullptr);
+    m.key(ImGuiKey_GamepadFaceRight);
+    CHECK(m.find("presets") != nullptr);
+    ImGuiIO& io = ImGui::GetIO();
+    io.AddKeyEvent(ImGuiKey_GamepadBack, true);
+    m.key(ImGuiKey_GamepadStart);
+    io.AddKeyEvent(ImGuiKey_GamepadBack, false);
+    m.frames(2);
+    m.key(ImGuiKey_GamepadDpadLeft);
+    m.key(ImGuiKey_GamepadFaceDown);
+    CHECK_EQ(m.host.exits, 0);
+    m.key(ImGuiKey_GamepadFaceRight);
+    m.key(ImGuiKey_GamepadStart);       // the question, with Cancel in front
+    m.key(ImGuiKey_GamepadFaceDown);
+    CHECK_EQ(m.host.exits, 0);
+    m.key(ImGuiKey_GamepadStart);
+    m.key(ImGuiKey_GamepadDpadLeft);
+    m.key(ImGuiKey_GamepadFaceDown);
+    CHECK_EQ(m.host.exits, 1);
 }
 
 // nxrt.ini: written by the card at once; what needs a restart is counted until it is as it was.
