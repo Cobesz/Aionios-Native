@@ -280,6 +280,7 @@ struct Game3dSettings {
     std::string dlss_preset = "default";   // [dlss] preset: "default" | "J" | "K" | "L" | "M" (live)
     std::string out_res;                   // [am] resolution ("", "1920x1080", "3440x1440", ...); empty = auto display/window (restart)
     std::string ultrawide = "auto";        // [xc2] ultrawide: "auto" | "off" (restart)
+    bool cpu_assist = false;               // [nvn] small_cpu_assist (restart)
     std::string capture = "auto";          // [nvn] mirror_capture: "auto" | "on" | "off" (restart)
 };
 

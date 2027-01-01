@@ -284,6 +284,28 @@ bool guarded_at(uint64_t addr) {
 
 void drop_guard(uint64_t addr, uint64_t size);   // below
 
+#ifndef _WIN32
+// [nvn] small_cpu_assist (off unless the player asks for it). A thread whose writes faulted on four pages in a row is most likely filling a
+// buffer: the rest of that 64 KiB block becomes writable at once, as written pages, so its next up to 15 faults do not happen. Pages
+// the thread then does not write are copied for nothing, which is the price. Called after the fault itself was handled, with no lock
+// held. prepare_vamm_write changes the block's rest as a whole or not at all, so no page can be writable and still count as watched.
+// The idea is Cobesz's (https://github.com/Cobesz, #92); this way of releasing the pages is our own.
+void release_ahead(uint64_t addr) {
+    static const bool on = nxrt::config_get_bool("nvn", "small_cpu_assist", false);
+    if (!on) return;
+    static thread_local uint64_t last = 0;
+    static thread_local unsigned row = 0;
+    const uint64_t page = addr & ~(kPage - 1);
+    row = page == last + kPage ? row + 1 : 1;
+    last = page;
+    if (row < 4) return;
+    const uint64_t next = page + kPage, end = (page | 0xffff) + 1;
+    if (next >= end) return;
+    prepare_vamm_write(next, end - next);
+    last = end - kPage;      // the next block's first page goes on with the row
+}
+#endif
+
 LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
     if (!ep || !ep->ExceptionRecord) return EXCEPTION_CONTINUE_SEARCH;
     const EXCEPTION_RECORD* rec = ep->ExceptionRecord;
@@ -364,6 +386,9 @@ LONG CALLBACK on_fault(EXCEPTION_POINTERS* ep) {
     g_busy.fetch_sub(1, std::memory_order_seq_cst);
     if (!ours) return EXCEPTION_CONTINUE_SEARCH;
     g_faults.fetch_add(1, std::memory_order_relaxed);
+#ifndef _WIN32
+    release_ahead(addr);
+#endif
     return EXCEPTION_CONTINUE_EXECUTION;
 }
 

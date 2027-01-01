@@ -66,7 +66,7 @@ constexpr Entry kEntries[] = {
     {kColour, "pic_neutral"}, {kColour, "pic_vivid"}, {kColour, "pic_con"}, {kColour, "pic_sat"}, {kColour, "pic_blk"}, {kColour, "pic_gam"},
 
     {kAdvanced, nullptr, "渲染", "Rendering"},
-    {kAdvanced, "op_mode"}, {kAdvanced, "lod_bias"}, {kAdvanced, "astc"}, {kAdvanced, "prewarm"}, {kAdvanced, "fast_vram"}, {kAdvanced, "mirror_cap"}, {kAdvanced, "barriers"}, {kAdvanced, "hwdec"},
+    {kAdvanced, "op_mode"}, {kAdvanced, "lod_bias"}, {kAdvanced, "astc"}, {kAdvanced, "prewarm"}, {kAdvanced, "fast_vram"}, {kAdvanced, "mirror_cap"}, {kAdvanced, "cpu_assist"}, {kAdvanced, "barriers"}, {kAdvanced, "hwdec"},
     {kAdvanced, nullptr, "窗口锐化", "Sharpening for the window"},
     {kAdvanced, "up_mode"}, {kAdvanced, "up_sharp"},
 

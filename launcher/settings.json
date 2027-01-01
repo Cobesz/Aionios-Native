@@ -638,6 +638,14 @@
       ]
     },
     {
+      "id": "small_cpu_assist", "label": "Help for older processors (experimental)", "group": "Graphics", "in": "main", "key": "nvn/small_cpu_assist", "default": "false", "advanced": true,
+      "help": "Shares each frame's large memory copies out to more threads and, on Linux, tracks the game's writes with fewer interruptions. Meant for processors with slow cores; a fast PC gains nothing and may lose a little. Needs frame pipelining. Changed in the game's F1 menu, it applies after a restart.",
+      "choices": [
+        { "value": "false", "label": "Off" },
+        { "value": "true", "label": "On" }
+      ]
+    },
+    {
       "id": "anisotropy", "label": "Texture filtering", "group": "Graphics", "in": "controls", "key": "display/anisotropy", "default": "16",
       "help": "Keeps ground and far textures sharp at an angle. It costs very little; lower it only on a weak GPU.",
       "choices": [

@@ -26,6 +26,7 @@
 #include "nxrt/ftrace.h"
 #include "nxrt/log.h"
 #include "nxrt/gauge.h"
+#include "nxrt/kernel.h"
 #include "nxrt/memory.h"
 #include "nxrt/nvn_backend.h"
 #include "nxrt/write_watch.h"
@@ -38,6 +39,7 @@
 #include "api_dlss.h"
 #include "nvn_enums.h"
 #include "nvn_bind_plan.h"
+#include "nvn_copy_crew.h"
 #include "nvn_idle_copies.h"
 #include "nvn_mirror_cap.h"
 #include "nvn_mirror_ranges.h"
@@ -2132,6 +2134,18 @@ struct MirrorCapture {
     }
 };
 std::shared_ptr<MirrorCapture> g_cap_next;   // render thread: the capture of the submission about to start (mirror_capture_set)
+// [nvn] small_cpu_assist: helper threads for the copies below, or null.
+CopyCrew* copy_crew() {
+    static CopyCrew* const crew = []() -> CopyCrew* {
+        if (!config_get_bool("nvn", "small_cpu_assist", false)) return nullptr;
+        const unsigned helpers = std::clamp(std::thread::hardware_concurrency() / 4, 1u, 3u);
+        NXLOG_I(kTag, "small_cpu_assist: on, %u helper thread(s) for large captures", helpers);
+        return new CopyCrew(helpers, [] {   // never destroyed: a helper may outlive this library's statics
+            if (const uint64_t mask = nxrt::kernel::sched_helper_mask()) SetThreadAffinityMask(GetCurrentThread(), static_cast<DWORD_PTR>(mask));
+        });
+    }();
+    return crew;
+}
 }  // namespace
 
 std::shared_ptr<void> mirror_capture_take() {
@@ -2143,6 +2157,7 @@ std::shared_ptr<void> mirror_capture_take() {
     std::lock_guard<std::mutex> lk(g_cap_mu);
     CapArena* a = nullptr;
     int64_t copy_ns = 0;
+    CopyCrew* const crew = copy_crew();
     const auto start = std::chrono::steady_clock::now();
     static thread_local std::vector<mem::ww::CapturePoll> polls;
     polls.clear();
@@ -2178,12 +2193,19 @@ std::shared_ptr<void> mirror_capture_take() {
                 i = j;
                 continue;
             }
-            std::memcpy(static_cast<uint8_t*>(a->buf.mapped) + a->used, m.pg->base + lo, static_cast<size_t>(len));
+            uint8_t* const to = static_cast<uint8_t*>(a->buf.mapped) + a->used;
+            if (crew) crew->add(to, m.pg->base + lo, static_cast<size_t>(len));
+            else std::memcpy(to, m.pg->base + lo, static_cast<size_t>(len));
             cap->runs.push_back({mp, m.cap_id, lo, hi, a, a->used});
             a->used += (len + 255) & ~uint64_t{255};
             g_cap_take_bytes.fetch_add(static_cast<int64_t>(len), std::memory_order_relaxed);
             i = j;
         }
+        copy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - tp1).count();
+    }
+    if (crew) {
+        const auto tp1 = std::chrono::steady_clock::now();
+        crew->run();
         copy_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - tp1).count();
     }
     const int64_t ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count();

@@ -54,6 +54,8 @@ constexpr HelpText kHelp[] = {
     {"hdr_mode", "需要显示器和 Windows 都开启 HDR。「自动」会在 Windows 开启 HDR 时使用。", "Needs an HDR display with HDR turned on in Windows. Auto uses it whenever Windows does."},
     {"mirror_cap", "在显存中保留一份游戏图形内存的副本：速度更快，但占用 0.7 至 3 GB 显存。显存达到 6 GB 时自动开启。",
      "Keeps a copy of the game's graphics memory on the card: faster, for 0.7 to 3 GB of video memory. Automatic turns it on from 6 GB."},
+    {"cpu_assist", "实验性：在较旧、核心较慢的处理器上可能更流畅，Linux 上效果最大。较快的电脑请保持关闭。需重启。",
+     "Experimental: may run smoother on an older processor with slow cores, most of all on Linux. Leave it off on a fast PC. Needs a restart."},
     {"mute_bg", "切换到其他窗口时静音。", "Mutes the game while another window is in front."},
     {"speakers", "5.1 让游戏为六个扬声器混音。只在有 5.1 系统时使用。", "5.1 mixes for six speakers. Use it only with a 5.1 system."},
     {"chain_music", "关闭后，连锁攻击时继续播放当前的战斗音乐。", "Off keeps the battle's music playing through a Chain Attack."},

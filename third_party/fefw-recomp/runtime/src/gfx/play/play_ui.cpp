@@ -1831,6 +1831,13 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             mark(p);
         }
     }
+    if (card_toggle("cpu_assist", "旧处理器辅助 (实验性)", "Help for older processors (experimental)",
+                    "将每帧的大块内存复制分给多个线程，并在 Linux 上减少写入跟踪的中断。针对核心较慢的处理器；在较快的电脑上不会更快，也可能更慢。需开启帧流水线。重启后生效。",
+                    "Shares each frame's large memory copies out to more threads and, on Linux, tracks the game's writes with fewer interruptions. "
+                    "Meant for processors with slow cores; a fast PC gains nothing and may lose a little. Needs frame pipelining. Takes effect after a restart.",
+                    &g3d.cpu_assist, true)) {
+        mark(p);
+    }
 
     pane_end(live);
 }
@@ -2685,6 +2692,11 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
               "Who the Heroes page lets you pick. Heroes met: also while the story has them away. All heroes: also those you have not met; once one has joined, "
               "your save counts them as met, so keep an earlier save. Main game only.",
               "any_hero", "off", kWho, kWhoZh, kWhoEn, 3);
+    static constexpr const char* kMove[] = {"1", "1.25", "1.5", "2", "2.5", "3"};
+    static constexpr const char* kMoveNames[] = {"1x", "1.25x", "1.5x", "2x", "2.5x", "3x"};
+    own_cheat(p, "move_speed", "移动速度", "Movement speed", "我方全员在地图上行走和奔跑的速度，与角色自身的速度加成叠加。战斗中保持游戏原本的速度。立即生效。",
+              "How fast your party walks and runs, on top of the characters' own speed bonuses. Fights keep the game's own speed. Applies at once.",
+              "move_speed", "1", kMove, kMoveNames, kMoveNames, 6);
     own_cheat(p, "no_fall_damage", "无坠落伤害", "No fall damage", "我方全员从任何高度落下都不会受伤，敌人不变。掉出地图时仍会回到之前的地点。立即生效。",
               "Your party lands from any height unhurt. Enemies still get hurt, and falling out of the map still puts you back. Applies at once.",
               "no_fall_damage", "false", kSwitch, kSwitchZh, kSwitchEn, 2);
@@ -2692,11 +2704,6 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
               "How many of each item you get from one pick-up (collectables, drops, Nopon Coins), and how much Ether from a channel. Not key items. Applies at once.",
               "item_amount", "1", kMore, kMoreNames, kMoreNames, 7);
     own_cheat(p, "pickup_reach", "拾取范围", "Pick-up range", "多近才能拾取物品。1x 为游戏原本的 1.8 米，100x 为 180 米。立即生效。",
-    static constexpr const char* kMove[] = {"1", "1.25", "1.5", "2", "2.5", "3"};
-    static constexpr const char* kMoveNames[] = {"1x", "1.25x", "1.5x", "2x", "2.5x", "3x"};
-    own_cheat(p, "move_speed", "移动速度", "Movement speed", "我方全员在地图上行走和奔跑的速度，与角色自身的速度加成叠加。战斗中保持游戏原本的速度。立即生效。",
-              "How fast your party walks and runs, on top of the characters' own speed bonuses. Fights keep the game's own speed. Applies at once.",
-              "move_speed", "1", kMove, kMoveNames, kMoveNames, 6);
               "How close you have to be to pick an item up. 1x is the game's own 1.8 m, 100x is 180 m. Applies at once.",
               "pickup_reach", "1", kReach, kReachNames, kReachNames, 7);
     own_cheat(p, "affinity_points", "好感度倍率", "Affinity Points rate", "从各殖民地获得的好感度点数。立即生效。",

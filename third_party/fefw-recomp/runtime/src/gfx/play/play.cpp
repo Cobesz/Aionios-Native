@@ -449,6 +449,7 @@ Game3dSettings hydrate_game3d_from_config_impl() {
     }
     std::string cap = config_get_str("nvn", "mirror_capture", "auto");
     for (char& c : cap) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    r.cpu_assist = config_get_bool("nvn", "small_cpu_assist", false);
     r.capture = cap == "auto" ? "auto" : (cap == "1" || cap == "on" || cap == "true" || cap == "yes") ? "on" : "off";
     return r;
 }
@@ -468,6 +469,11 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
         extras::set_dlss_preset_live(g3d.dlss_preset.c_str());
         std::string err;
         if (!config_write("dlss", "preset", g3d.dlss_preset, &err)) NXLOG_W(kTag, "cannot persist [dlss] preset to nxrt.ini: %s", err.c_str());
+    }
+    if (g3d.cpu_assist != old_g.cpu_assist) {   // [nvn] small_cpu_assist: read once at start-up
+        std::string err;
+        if (!config_write("nvn", "small_cpu_assist", g3d.cpu_assist ? "true" : "false", &err)) NXLOG_W(kTag, "cannot persist [nvn] small_cpu_assist to nxrt.ini: %s", err.c_str());
+        else NXLOG_I(kTag, "small_cpu_assist -> %s saved to nxrt.ini (takes effect on restart)", g3d.cpu_assist ? "true" : "false");
     }
     if (g3d.capture != old_g.capture) {   // [nvn] mirror_capture: decided at start-up (the copies, the frame lead), so it waits for a restart
         std::string err;

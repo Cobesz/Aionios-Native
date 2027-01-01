@@ -83,6 +83,7 @@ What the launcher offers today (`launcher.ini` is the launcher's own file):
 | Frame generation | `nxrt.ini` | `[dlss] frame_gen` | `0` (off), `1` (NVIDIA DLSS, RTX 40 and newer; hidden on devices that cannot run it; Streamline on Windows, sl-ngx presenter on Linux and SDR output only), `dynamic` (DLSS only when needed), `fsr` (one AMD FSR choice: FSR 4 ML on Radeon RX 9000 when available, FSR 3 automatically elsewhere; legacy `fsr3`/`fsr4` read as `fsr`). NVIDIA Reflex stays off while `fsr` is chosen: the two cannot share the swapchain. Works with the default Fast (mailbox) V-sync and Auto low latency; changing it never switches the preset to Custom. Switching between a loaded backend and Off applies live in the F1 menu; a launcher change or crossing backends applies at the next start |
 | DLSS model (advanced) | `nxrt.ini` | `[dlss] preset` | `default` |
 | Frame pipelining (mirror capture) (advanced) | `nxrt.ini` | `[nvn] mirror_capture` | `auto` |
+| Help for older processors (advanced, experimental; after a restart) | `nxrt.ini` | `[nvn] small_cpu_assist` | `false` |
 | Texture filtering | `controls.ini` | `[display] anisotropy` | `16` |
 | HDR (`auto`, `on`, `off`); peak and paper white (advanced) | `controls.ini` | `[hdr] mode`, `peak_nits`, `paper_white_nits` | `auto`, `0`, `0` (from the monitor) |
 | HDR style, format, debanding (advanced) | `controls.ini` | `[hdr] style`, `format`, `deband` | `accurate`, `auto`, `1` |
@@ -363,8 +364,8 @@ only, not in the launcher, so that a player always meets the question in the gam
 | Talent Arts fill rate | `nxrt.ini` | `[xc3] talent_arts_fill` | `1`; 1x to 10x |
 | Chain Attack always ready | `nxrt.ini` | `[xc3] chain_gauge_full` | `false` |
 | Chain Attack fill rate | `nxrt.ini` | `[xc3] chain_gauge_fill` | `1`; 1x to 10x |
-| Items picked up | `nxrt.ini` | `[xc3] item_amount` | `1`; 1x to 10x |
 | Movement speed | `nxrt.ini` | `[xc3] move_speed` | `1` (the game's own); 1x to 3x, outside fights |
+| Items picked up | `nxrt.ini` | `[xc3] item_amount` | `1`; 1x to 10x |
 | Pick-up range | `nxrt.ini` | `[xc3] pickup_reach` | `1` (1.8 m); 1x to 100x (180 m) |
 | Lower levels early | `nxrt.ini` | `[xc3] early_level_down` | `false` |
 | Vault hero HP | `nxrt.ini` | `[xc3] vault_hero_hp` | `1`; 1x, 2x, 5x or 10x |
@@ -376,9 +377,9 @@ The rates apply to enemies defeated in battle, from the next one on, while the g
 `cheats` is off. **Meal duration** is how long the bonus of a meal lasts; it applies from the next meal, and a meal already
 eaten keeps the time it was given, also after the cheats are switched off. **Class unlock speed** is how fast the
 icon of a class a character has not unlocked yet fills up while somebody with that class fights beside them. The Class EXP rate does not change it. What has filled stays in your save.
-
 It multiplies what the game itself gives: a hero in the party counts twice as much as one of your own characters using that class, and several of them
 add up. Only classes used in the fight fill. A character who is part of an Ouroboros form when an enemy falls gets their share when the fight is over.
+
 You can also preset **Lower levels early** and the three **Vault** options in the launcher's Game settings.
 They take effect only after you turn on Cheats in F1. Reopen Level Up at a rest spot to lower levels before
 finishing the story. The game handles the exchange for Bonus EXP. Vault hero and protection target HP apply
