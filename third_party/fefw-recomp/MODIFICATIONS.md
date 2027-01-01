@@ -1156,3 +1156,6 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - 2026-12-31: Regenerated runtime/docs/CONFIG.md for `[xc3] finished_shapes_only` (the work is done in xc3/src).
 - 2027-01-01 (`runtime/src/gfx/play/play_ui.cpp`, `play_ui_pages.inl`, `runtime/docs/CONFIG.md`): the card "Class unlock
   speed" in the Cheats tab, and ropes in the help of "Play as heroes" (the work is done in xc3/src and tools/mods).
+- 2027-01-01 (`runtime/src/gfx/extras/framegen.cpp`, new `streamline_result.h`, `runtime/tests/test_streamline_result.cpp`):
+  Streamline's warning that video memory is over its budget (39) no longer turns DLSS Frame Generation off until the next
+  start; shown frames are counted meanwhile too.

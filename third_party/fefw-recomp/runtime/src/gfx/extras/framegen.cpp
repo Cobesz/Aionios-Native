@@ -3,6 +3,7 @@
 #include "extras/framegen.h"
 #include "extras/framegen_ffx.h"
 #include "extras/framegen_words.h"
+#include "extras/streamline_result.h"
 #include "extras/temporal.h"
 
 #include <windows.h>
@@ -112,6 +113,7 @@ struct State {
     uint32_t n_game = 0, n_shown = 0, n_on = 0, n_extra_inputs = 0, n_extra_sr = 0;
     uint32_t status = 0;
     uint32_t min_dimension = 0;
+    uint32_t n_over_budget = 0;         // times the options were taken with the warning that video memory is over its budget
     // [dlss] frame_gen = dynamic
     bool dyn_want = false;        // the game is under the target: generate
     uint32_t dyn_windows = 0;     // half-second windows in a row that ask for the other state
@@ -235,7 +237,7 @@ bool fg_init(State& s, gfx::Device* dev) {
     }
     if (!feature_fn(s, sl::kFeatureDLSS_G, "slDLSSGSetOptions", s.f.fg_set) || !feature_fn(s, sl::kFeatureDLSS_G, "slDLSSGGetState", s.f.fg_get)) return false;
     sl::DLSSGState gs;
-    if (s.f.fg_get(sl::ViewportHandle(0u), gs, nullptr) != sl::Result::eOk) {
+    if (!streamline_done(s.f.fg_get(sl::ViewportHandle(0u), gs, nullptr))) {
         NXLOG_W(kTag, "DLSS-G state unavailable: frame generation off");
         return false;
     }
@@ -337,7 +339,13 @@ void set_mode(State& s, bool on) {
     o.queueParallelismMode = sl::DLSSGQueueParallelismMode::eBlockPresentingClientQueue;
     o.onErrorCallback = &on_api_error;
     const sl::Result r = s.f.fg_set(sl::ViewportHandle(0u), o);
-    if (r != sl::Result::eOk) {
+    if (streamline_over_budget(r)) {
+        ++s.n_over_budget;
+        if (s.n_over_budget == 1 || s.n_over_budget % 100 == 0)
+            NXLOG_W(kTag, "slDLSSGSetOptions: over the video memory budget (Streamline warning %d, %u times so far): frame generation stays available",
+                    static_cast<int>(r), s.n_over_budget);
+    }
+    if (!streamline_done(r)) {
         NXLOG_E(kTag, "slDLSSGSetOptions failed (%d): frame generation off", static_cast<int>(r));
         s.fg = false;
         s.on = false;
@@ -693,7 +701,7 @@ void framegen_present_end() {
     if (!ffx_active && s.fg) {
         uint32_t shown = 0;
         sl::DLSSGState gs;
-        if (s.f.fg_get(sl::ViewportHandle(0u), gs, nullptr) == sl::Result::eOk) {
+        if (streamline_done(s.f.fg_get(sl::ViewportHandle(0u), gs, nullptr))) {
             shown = gs.numFramesActuallyPresented;   // report measured presents, never invent a frame
             s.status = static_cast<uint32_t>(gs.status);
         }
