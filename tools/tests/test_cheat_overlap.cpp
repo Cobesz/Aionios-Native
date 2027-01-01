@@ -70,6 +70,9 @@ int main() {
     assert(keys("Max Talent Arts Gauges") == "talent_arts_ready");
     assert(keys("No Arts cooldown") == "arts_ready");
     assert(keys("Max Chain Attack Gauge") == "chain_gauge_full");
+    assert(keys("Run speed x2") == "move_speed");
+    assert(keys("Movement Speed Multiplier 1.5x") == "move_speed");
+    assert(at(0xc25de0) == "move_speed");
     assert(keys("Items Pick up Distance 27x") == "pickup_reach");
     assert(keys("Pick-up range = 100x") == "pickup_reach");
     assert(keys("Items, Coins, Ether and Money multiplier 3X") == "reward_gold item_amount");
@@ -85,7 +88,7 @@ int main() {
     assert(keys("Chain Attack gauge fills 2x") == "chain_gauge_fill");
     assert(keys("Instant Arts recharge x10") == "arts_ready");
     // other things
-    for (const char* t : {"60 FPS", "Unlock all Arts", "Unlock Talent Arts", "Max Arts level", "Draw distance 2x", "Run speed x2", "Item list opens faster", "Max level", "Expert mode", "Arts damage 2x", "Chain Attack damage x3", "Fallen enemies stay", "Unlock all hero classes", "Hero max level", "Hero as leader", "", "x", "="})
+    for (const char* t : {"60 FPS", "Unlock all Arts", "Unlock Talent Arts", "Max Arts level", "Draw distance 2x", "Attack speed x2", "Enemy movement speed x2", "Camera speed", "Item list opens faster", "Max level", "Expert mode", "Arts damage 2x", "Chain Attack damage x3", "Fallen enemies stay", "Unlock all hero classes", "Hero max level", "Hero as leader", "", "x", "="})
         assert(keys(t).empty());
 
     // where the code cheats known so far change the game

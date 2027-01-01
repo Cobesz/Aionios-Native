@@ -2692,6 +2692,11 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
               "How many of each item you get from one pick-up (collectables, drops, Nopon Coins), and how much Ether from a channel. Not key items. Applies at once.",
               "item_amount", "1", kMore, kMoreNames, kMoreNames, 7);
     own_cheat(p, "pickup_reach", "拾取范围", "Pick-up range", "多近才能拾取物品。1x 为游戏原本的 1.8 米，100x 为 180 米。立即生效。",
+    static constexpr const char* kMove[] = {"1", "1.25", "1.5", "2", "2.5", "3"};
+    static constexpr const char* kMoveNames[] = {"1x", "1.25x", "1.5x", "2x", "2.5x", "3x"};
+    own_cheat(p, "move_speed", "移动速度", "Movement speed", "我方全员在地图上行走和奔跑的速度，与角色自身的速度加成叠加。战斗中保持游戏原本的速度。立即生效。",
+              "How fast your party walks and runs, on top of the characters' own speed bonuses. Fights keep the game's own speed. Applies at once.",
+              "move_speed", "1", kMove, kMoveNames, kMoveNames, 6);
               "How close you have to be to pick an item up. 1x is the game's own 1.8 m, 100x is 180 m. Applies at once.",
               "pickup_reach", "1", kReach, kReachNames, kReachNames, 7);
     own_cheat(p, "affinity_points", "好感度倍率", "Affinity Points rate", "从各殖民地获得的好感度点数。立即生效。",

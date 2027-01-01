@@ -110,6 +110,9 @@ inline const std::vector<Own>& list() {
         {"talent_arts_fill", {{0x1b1870, 0x1b1a44}}, [](const W& w) {
              return any(w, {"talent"}) && !any(w, {"level", "levels", "unlock", "damage"}) && names_gauge(w) && fills_faster(w); }},
         {"chain_gauge_fill", {{0x1b9d20, 0x1b9e7c}}, [](const W& w) { return any(w, {"chain"}) && !any(w, {"damage"}) && names_gauge(w) && fills_faster(w); }},
+        {"move_speed", {{0xc57260, 0xc575ac}, {0xc25a30, 0xc25e68}}, [](const W& w) {
+             return any(w, {"speed", "fast", "faster", "speedhack"}) && any(w, {"move", "movement", "moving", "run", "running", "walk", "walking", "sprint", "party", "player"}) &&
+                    !any(w, {"enemy", "enemies", "camera", "art", "arts", "attack", "battle", "text", "swim", "swimming", "boat", "climb", "climbing"}); }},
         {"item_amount", {kItem, {0x3570b0, 0x357120}}, [](const W& w) {
              return any(w, {"item", "items", "material", "materials", "drop", "drops", "collectable", "collectables", "collectible", "collectibles", "ether"}) &&
                     a_rate(w) && !a_reach(w); }},

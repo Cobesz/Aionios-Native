@@ -72,6 +72,8 @@ void xc3_rewards_init(uint64_t main_base);    // xc3_rewards.cpp
 void xc3_rewards_tick();
 void xc3_cheats_install(uint64_t main_base);  // xc3_cheats.cpp
 void xc3_cheats_tick(Ctx* c);
+void xc3_move_speed_install(uint64_t main_base);   // xc3_move_speed.cpp
+void xc3_move_speed_tick();
 void xc3_leader_install(uint64_t main_base);   // xc3_leader.cpp
 void xc3_theater_install(uint64_t main_base);   // xc3_theater.cpp
 void xc3_film_install(uint64_t main_base);      // xc3_film.cpp
@@ -1845,6 +1847,7 @@ int main(int argc, char **argv) {
     xc3_film_install(main_base);    // [media] film_pace: when the game has taken a film's picture (xc3_film.cpp)
     xc3_chain_speed_install(main_base); // [xc3] chain_attack_speed: Chain Attack and Heroes' Vault Arts (xc3_chain_speed.cpp)
     xc3_vault_walk_install(main_base);  // [xc3] vault_steady_walk: no short slow-down at each attack in Heroes' Vault (xc3_vault_walk.cpp)
+    xc3_move_speed_install(main_base);  // [xc3] cheats + move_speed: the party runs faster outside fights (xc3_move_speed.cpp); after the line above, it wraps the same states
     xc3_shapes_install(main_base);  // [xc3] finished_shapes_only: the physics leaves out a shape that is still being made (xc3_shapes.cpp)
     xc3_camera_install(main_base); // [xc3] blend_fast_turns: a fast camera turn is not taken for a cut (xc3_camera.cpp)
     xc3_face_install(main_base);   // keep both facial poses available between animation ticks
@@ -1890,6 +1893,7 @@ int main(int argc, char **argv) {
             }
             xc3_rewards_tick();
             xc3_cheats_tick(c);
+            xc3_move_speed_tick();
             hud_tick(c);
             xc3_chain_speed_tick();
         }

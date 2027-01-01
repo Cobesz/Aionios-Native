@@ -364,6 +364,7 @@ only, not in the launcher, so that a player always meets the question in the gam
 | Chain Attack always ready | `nxrt.ini` | `[xc3] chain_gauge_full` | `false` |
 | Chain Attack fill rate | `nxrt.ini` | `[xc3] chain_gauge_fill` | `1`; 1x to 10x |
 | Items picked up | `nxrt.ini` | `[xc3] item_amount` | `1`; 1x to 10x |
+| Movement speed | `nxrt.ini` | `[xc3] move_speed` | `1` (the game's own); 1x to 3x, outside fights |
 | Pick-up range | `nxrt.ini` | `[xc3] pickup_reach` | `1` (1.8 m); 1x to 100x (180 m) |
 | Lower levels early | `nxrt.ini` | `[xc3] early_level_down` | `false` |
 | Vault hero HP | `nxrt.ini` | `[xc3] vault_hero_hp` | `1`; 1x, 2x, 5x or 10x |
@@ -376,6 +377,8 @@ The rates apply to enemies defeated in battle, from the next one on, while the g
 eaten keeps the time it was given, also after the cheats are switched off. **Class unlock speed** is how fast the
 icon of a class a character has not unlocked yet fills up while somebody with that class fights beside them. The Class EXP rate does not change it. What has filled stays in your save.
 
+It multiplies what the game itself gives: a hero in the party counts twice as much as one of your own characters using that class, and several of them
+add up. Only classes used in the fight fill. A character who is part of an Ouroboros form when an enemy falls gets their share when the fight is over.
 You can also preset **Lower levels early** and the three **Vault** options in the launcher's Game settings.
 They take effect only after you turn on Cheats in F1. Reopen Level Up at a rest spot to lower levels before
 finishing the story. The game handles the exchange for Bonus EXP. Vault hero and protection target HP apply
@@ -383,7 +386,8 @@ from the next mission. Vault Build Points apply at results and leave the first-c
 Turning cheats off leaves confirmed level changes and earned points in your save.
 
 The battle cheats cover your whole party, heroes and Ouroboros forms included; enemies are not changed. **No fall damage** lets the party land from any height unhurt;
-falling out of the map still puts you back at the last landmark. **Pick any hero** changes who can be chosen on the main menu's Heroes page, in the main game only. *Heroes met*: everyone who has
+falling out of the map still puts you back at the last landmark. **Movement speed** makes the party walk and run faster on the field, on top of the
+speed the characters have learned or wear; in a fight, on ladders, in vehicles and in scenes the game's own speed stays. **Pick any hero** changes who can be chosen on the main menu's Heroes page, in the main game only. *Heroes met*: everyone who has
 turned up so far, also while the story has them away. *All heroes*: also those you have not met, at the level the game gives a new hero at that moment. The story
 does not expect them, and once one has been in the party the save counts them as met, also with the cheat off again: keep a save from before. While the story lets nobody change the hero, one picked with the cheat can only be removed with the cheat on. Two people who only
 travel along in a story chapter cannot be picked, since the game has no picture or class name for them. **Chain Attack always
