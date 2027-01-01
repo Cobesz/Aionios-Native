@@ -10,7 +10,10 @@ import tempfile
 from pathlib import Path
 
 RECORD = struct.Struct("<III52s")
-ACTIONS = (b"S_ladder_", b"S_climb_", b"S_gimmick_coop_")
+# Ladders, ledges, two-person devices and rope slides; Future Redeemed's Ether slides and lifts as well.
+ACTIONS = (b"S_ladder_", b"S_climb_", b"S_gimmick_coop_", b"S_ropeslide", b"S_etherslide", b"S_etherlift_")
+CLIPS = (b"ladder", b"landing_ladder", b"climb_", b"landing_climb", b"gimmick_coop_",
+         b"ropeslide_", b"landing_slope", b"reverse_slope", b"slope", b"lift_")
 
 
 def check(ok):
@@ -118,6 +121,7 @@ def add_states(hero, party):
     donor = {name(x): x for x in links(source)}
     check(b"S_move" in original and not any(k.startswith(ACTIONS) for k in original))
     check(b"S_ladder_up_start" in donor and b"S_climb_grab" in donor and b"S_gimmick_coop_01" in donor)
+    check(b"S_ropeslide_start" in donor and b"S_ropeslide" in donor)
 
     def actions(offset):
         return [x for x in links(offset) if name(x + 8).startswith(ACTIONS)]
@@ -147,9 +151,11 @@ def extend(raw, stem, donor, source):
     check(other.count(donor) == 1 and len(stem) == len(donor))
     files[main] = key, add_states(graph, other.replace(donor, stem))
     for name, entry in source.items():
-        if name.endswith(b".anm") and name.startswith((b"ladder", b"landing_ladder", b"climb_", b"landing_climb", b"gimmick_coop_")):
+        if name.endswith(b".anm") and name.startswith(CLIPS):
             files.setdefault(name, entry)
-    check(b"ladder_up.anm" in files and b"climb_up.anm" in files and b"gimmick_coop_01.anm" in files)
+    # Future Redeemed has no two-person devices: its people lack those clips.
+    check(b"gimmick_coop_01.anm" in files or b"lift_up.anm" in files)
+    check(all(name in files for name in (b"ladder_up.anm", b"climb_up.anm", b"ropeslide_start.anm", b"slope.anm")))
     return pack(raw[:160], files)
 
 
@@ -174,10 +180,11 @@ def prepare(game, cache, log):
         for number, stem, hero, female in roster:
             if not hero or stem in regular or path(stem) not in game.paths():
                 continue
-            if female not in sources:
-                donor = next(s for _, s, h, f in roster if not h and f == female)
-                sources[female] = donor, archive(game.get(path(donor)))
-            merged = extend(game.get(path(stem)), stem, *sources[female])
+            kind = female, stem[:3] == b"ch4"     # Future Redeemed's people can do more than the main game's
+            if kind not in sources:
+                donor = next(s for _, s, h, f in roster if not h and (f, s[:3] == b"ch4") == kind)
+                sources[kind] = donor, archive(game.get(path(donor)))
+            merged = extend(game.get(path(stem)), stem, *sources[kind])
             if merged is None:
                 continue
             (Path(tmp) / ("%02d-%s_field.mot" % (number, stem.decode("ascii")))).write_bytes(merged)

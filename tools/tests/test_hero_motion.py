@@ -53,11 +53,13 @@ def graph(stem, extra=False):
     text(move, b"S_move")
     states = [move]
     if extra:
-        for name in (b"S_ladder_up_start", b"S_gimmick_coop_01", b"S_climb_grab", b"S_unrelated"):
+        for name in (b"S_ladder_up_start", b"S_gimmick_coop_01", b"S_climb_grab", b"S_ropeslide_start", b"S_ropeslide",
+                     b"S_unrelated"):
             state = alloc(48)
             text(state, name)
             states.append(state)
-        array(move + 32, [transition(b"S_ladder_up_start"), transition(b"S_climb_grab"), transition(b"S_unrelated")])
+        array(move + 32, [transition(b"S_ladder_up_start"), transition(b"S_climb_grab"), transition(b"S_ropeslide_start"),
+                          transition(b"S_unrelated")])
         array(120, [transition(b"S_gimmick_coop_01")])
     else:
         array(move + 32, [transition(b"S_turn")])
@@ -99,11 +101,12 @@ class HeroMotionTests(unittest.TestCase):
         source = {b"lead_field.asm": (6, graph(donor, True)), b"run.anm": (4, b"B"*64),
                   b"ladder_up.anm": (1, b"L"*64), b"gimmick_coop_01.anm": (3, b"C"*64),
                   b"climb_up.anm": (7, b"V"*64), b"landing_climb.anm": (8, b"D"*64),
+                  b"ropeslide_start.anm": (9, b"R"*64), b"slope.anm": (10, b"S"*64),
                   b"unrelated.anm": (2, b"U"*64)}
         merged = hm.extend(raw, hero, donor, source)
         files = hm.archive(merged)
         self.assertEqual(list(files), [b"ladder_up.anm", b"gimmick_coop_01.anm", b"run.anm", b"hero_field.asm",
-                                       b"climb_up.anm", b"landing_climb.anm"])
+                                       b"climb_up.anm", b"landing_climb.anm", b"ropeslide_start.anm", b"slope.anm"])
         self.assertEqual(files[b"run.anm"][1], b"A"*64)
         self.assertEqual(len(merged) % 2048, 0)
         data = files[b"hero_field.asm"][1]
@@ -119,9 +122,29 @@ class HeroMotionTests(unittest.TestCase):
             return [data[ptr(ptr(ptr(slot) + i * 8) + field):].split(b"\0", 1)[0]
                     for i in range(hm.u32(data, slot + 8))]
 
-        self.assertEqual(names(104), [b"S_climb_grab", b"S_gimmick_coop_01", b"S_ladder_up_start", b"S_move"])
+        self.assertEqual(names(104), [b"S_climb_grab", b"S_gimmick_coop_01", b"S_ladder_up_start", b"S_move",
+                                      b"S_ropeslide", b"S_ropeslide_start"])
         self.assertEqual(names(120, 8), [b"S_gimmick_coop_01"])
-        self.assertEqual(names(ptr(ptr(104) + 24) + 32, 8), [b"S_ladder_up_start", b"S_climb_grab", b"S_turn"])
+        self.assertEqual(names(ptr(ptr(104) + 24) + 32, 8),
+                         [b"S_ladder_up_start", b"S_climb_grab", b"S_ropeslide_start", b"S_turn"])
+        # Future Redeemed's people lift the party instead of working two-person devices.
+        source[b"lift_up.anm"] = source.pop(b"gimmick_coop_01.anm")
+        self.assertIn(b"lift_up.anm", hm.archive(hm.extend(raw, hero, donor, source)))
+        for name in (b"lift_up.anm", b"ropeslide_start.anm", b"slope.anm"):
+            with self.subTest(missing=name), self.assertRaises(ValueError):
+                hm.extend(raw, hero, donor, {k: v for k, v in source.items() if k != name})
+
+    def test_future_redeemed_gets_its_own_donor(self):
+        roster = [(1, b"ch01", False, False), (2, b"ch02", False, True), (8, b"ch03", True, True),
+                  (31, b"ch41", False, False), (33, b"ch42", False, True), (36, b"ch43", True, True)]
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(hm, "characters", return_value=roster), \
+                mock.patch.object(hm, "archive", side_effect=lambda raw: raw), \
+                mock.patch.object(hm, "extend", return_value=b"made") as extend:
+            game = SimpleNamespace(dlc=Path(tmp), archives=lambda: [], get=lambda path: path,
+                                   paths=lambda: {"chr/ch/%s_field.mot" % s.decode() for _, s, _, _ in roster})
+            folder = hm.prepare(game, Path(tmp) / "out", lambda text: None)
+            self.assertEqual([c.args[1:3] for c in extend.call_args_list], [(b"ch03", b"ch02"), (b"ch43", b"ch42")])
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), ["08-ch03_field.mot", "36-ch43_field.mot"])
 
     def test_invalid_relocation(self):
         bad = graph(b"test")

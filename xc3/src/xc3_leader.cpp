@@ -64,6 +64,7 @@ constexpr List kGame = {0x7101b3f160ull, 0x7101b3f170ull, 1}, kExpansion = {0x71
 uint64_t g_base = 0;
 nxrt::GuestFn g_update = nullptr, g_button = nullptr, g_trace = nullptr;
 std::atomic<uint64_t> g_hero{0};
+std::atomic<uint16_t> g_contacts{0};   // the contact checks the led hero lacks
 
 uint64_t at(uint64_t guest) { return g_base + (guest - 0x7100000000ull); }
 
@@ -96,8 +97,9 @@ bool switched_on() {
     return on;
 }
 
-// 0x7100ccb840 gives a hero 0x1a3 instead of 0x1f7. Bit 2 tests the ladder in front (0x7100c863a0),
-// bit 4 the edge at the top (0x7100c86840). Only enable these for the led hero's trace. The game's
+// 0x7100ccb840 gives a hero 0x1a3 instead of 0x1f7 (0x7f7 in Future Redeemed). Bit 2 tests the ladder in
+// front (0x7100c863a0), bit 4 the edge at the top (0x7100c86840), bit 6 the rope underfoot (0x7100c87020),
+// bits 9 and 10 Future Redeemed's Ether slides and lifts. Only enable these for the led hero's trace. The game's
 // own contact bits (+0x8ce) drive the climb. Keep any unrelated changes made during the call.
 void trace(Ctx* c) {
     const uint64_t part = c->x[0], hero = g_hero.load(std::memory_order_relaxed);
@@ -106,7 +108,7 @@ void trace(Ctx* c) {
         return;
     }
     auto& mask = *reinterpret_cast<uint16_t*>(static_cast<uintptr_t>(part + 0x8cc));
-    const uint16_t added = 0x14 & ~mask;
+    const uint16_t added = g_contacts.load(std::memory_order_relaxed) & ~mask;
     mask |= added;
     g_trace(c);
     mask &= ~added;
@@ -133,7 +135,10 @@ void fill(Ctx* c, uint64_t& hero_actor, bool tick) {
         if (own.main(n)) return n;
         const bool leading = i == static_cast<uint32_t>(leader);
         if ((!on && !leading) || !(gcall(c, at(kIsHero), n) & 1)) return 0;
-        if (leading && nxrt::hero_motion_bound(n)) hero_actor = who;
+        if (leading && nxrt::hero_motion_bound(n)) {
+            g_contacts.store(&own == &kExpansion ? 0x654 : 0x54, std::memory_order_relaxed);
+            hero_actor = who;
+        }
         return n;
     };
 

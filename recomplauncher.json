@@ -2428,7 +2428,7 @@
     {
       "id": "hero_leader",
       "label": "Play as heroes",
-      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add animations for ladders, climbable vines and supply drops. The Hero battle panel setting controls the left side in combat.",
+      "help": "On lets you take control of the hero travelling with you, in the field and in battle: hold ZL and press L or R until it is their turn. The game itself only offers the main six. Works in Future Redeemed too. Before you take a save to a console or an older version, switch back to one of the six. You can switch leaders immediately. Restart the game after enabling this to add animations for ladders, climbable vines, ropes and supply drops. The Hero battle panel setting controls the left side in combat.",
       "in": "main",
       "choices": [
         {
