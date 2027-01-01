@@ -77,11 +77,12 @@ struct View {
     std::string toast;
     bool toast_warn = false;
     std::string lang;                   // the language button
+    std::string other;                  // the button for the other menu; empty: none
     bool typing = false;                // letters go to the search field
 };
 
 struct Action {
-    enum class Kind : uint8_t { Click, Pick, Step, Slide, Reset, KeyBind, KeyRemove, KeyAdd, Page, Back, Close, Restart, Quit, Language, Yes, No };
+    enum class Kind : uint8_t { Click, Pick, Step, Slide, Reset, KeyBind, KeyRemove, KeyAdd, Page, Back, Close, Restart, Quit, Language, Other, Yes, No };
     Kind kind = Kind::Click;
     std::string id;                     // the item
     int n = 0;                          // Click on tiles: which, Pick: the choice, Step: -1 / +1, KeyBind / KeyRemove: which key, Page: the page

@@ -2881,6 +2881,14 @@ void draw_category_tabs(Page& p) {
     }
 }
 
+// From one settings menu to the other, from the next frame on.
+bool use_menu(Page& p, const char* which) {
+    std::string err;
+    if (config_write("xc3", "f1_menu", which, &err)) return true;
+    set_notice(p, std::string(tr("无法写入 ", "Could not save ")) + "f1_menu: " + err, true);
+    return false;
+}
+
 #include "play_ui_pages.inl"
 
 }  // namespace
@@ -3015,8 +3023,10 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         hud_edit_draw(ov, g_zh);
         return;
     }
-    if (edited) opened = true;   // back from the editor
+    static bool was_window = false;
+    if (edited || was_window != window) opened = true;   // back from the editor, or from the other menu
     edited = false;
+    was_window = window;
     if (!pages::s.have_base) pages::first_look(host);
     if (!window) return draw_settings_panel(host, &ov);
     if (opened) {
@@ -3063,10 +3073,11 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         const float close_w = px(92.0f);
         const float lang_w = px(96.0f);
         const float quit_w = px(104.0f);
+        const float new_w = px(104.0f);
         const bool can_restart = host.can_restart();
         const float restart_w = can_restart ? px(104.0f) : 0.0f;
         const float right_x = ImGui::GetWindowContentRegionMax().x;
-        ImGui::SameLine(std::max(px(260.0f), right_x - close_w - lang_w - quit_w - restart_w - px(can_restart ? 30.0f : 18.0f)));
+        ImGui::SameLine(std::max(px(260.0f), right_x - close_w - lang_w - new_w - quit_w - restart_w - (can_restart ? 4.0f : 3.0f) * ImGui::GetStyle().ItemSpacing.x));
         // A question before the running game is ended. True: the player said yes.
         const auto confirm = [](const char* id, const char* question, const char* yes) {
             bool go = false;
@@ -3111,6 +3122,14 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         if (confirm("##quit_confirm", tr("退出游戏？上次存档之后的进度将会丢失。", "Quit the game? Progress since your last save is lost."), tr("退出", "Quit")))
             host.request_exit();
         ImGui::SameLine();
+        if (ImGui::Button(tr("新菜单", "New menu"), ImVec2(new_w, 0.0f))) {
+            Page& p = settings_page();
+            stop_rebind(host, p);
+            leave_report();
+            if (use_menu(p, "panel") && p.dirty) apply_now(host, p);    // the panel saves by itself, so nothing waits there
+        }
+        const bool new_foc = ImGui::IsItemFocused();
+        ImGui::SameLine();
         if (ImGui::Button(g_zh ? "EN / 中文" : "中文 / EN", ImVec2(lang_w, 0.0f))) {
             g_zh = !g_zh;
             FpsSettings f = host.settings().fps;
@@ -3121,7 +3140,7 @@ void draw_settings_menu(UiHost& host, gfx::Overlay& ov) {
         ImGui::SameLine();
         if (ImGui::Button(tr("关闭 (F1)", "Close (F1)"), ImVec2(close_w, 0.0f))) ov.request_hide();
         const bool close_foc = ImGui::IsItemFocused();
-        bool hdr_foc = restart_foc || quit_foc || lang_foc || close_foc;
+        bool hdr_foc = restart_foc || quit_foc || new_foc || lang_foc || close_foc;
         if (g_pane.focus_header && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup)) {
             focus_widget(quit_id, ImGui::GetCurrentWindow());
             g_pane.focus_header = false;

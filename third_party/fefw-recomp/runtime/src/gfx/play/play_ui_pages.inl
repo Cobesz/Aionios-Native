@@ -487,6 +487,7 @@ void build_home(std::vector<Item>& v, bool can_restart) {
     v.push_back(button("go:changed", title(kChanged), std::to_string(n), tr("查看与默认值不同的设置，并可逐项或全部恢复。", "Everything that is not on its default, with a way back for each or for all.")));
     if (can_restart)
         v.push_back(button("restart_ask", tr("重新启动游戏", "Restart the game"), "", tr("让启动器或模组中的更改生效。会先询问。", "For changes to mods, or in the launcher. It asks first.")));
+    v.push_back(button("old_menu", tr("使用旧菜单", "Use the old menu"), "", tr("换回之前的设置窗口，设置相同。窗口上方的“新菜单”可返回此处。", "Back to the settings window as it was before, with the same settings. Its New menu button leads here again.")));
 }
 
 std::string lower(const std::string& t) {
@@ -617,6 +618,7 @@ void build(UiHost& host, const Page& p) {
     v.own = s.page == kReport;
     v.zh = g_zh;
     v.lang = g_zh ? "EN" : can_draw_chinese() ? "中文" : "";
+    v.other = v.sub ? "" : tr("旧菜单", "Old menu");        // the long titles are on the pages below another one
     v.rail.clear();
     for (int i = 0; i < kRailPages; ++i) v.rail.push_back({i, kInfo[i].icon, title(i)});
     switch (s.page) {
@@ -742,6 +744,12 @@ void answer_yes(UiHost& host, Page& p, const std::string& id) {
 
 Act act_of(const std::string& id) { return static_cast<Act>(std::atoi(id.c_str() + 4)); }
 
+void old_menu(Page& p) {
+    if (use_menu(p, "window")) return;              // the next frame draws it, and leave() saves what is not saved yet
+    say(p.notice, true);
+    p.notice.clear();
+}
+
 void handle(UiHost& host, gfx::Overlay* ov, Page& p, const Action& a) {
     using K = Action::Kind;
     switch (a.kind) {
@@ -759,6 +767,7 @@ void handle(UiHost& host, gfx::Overlay* ov, Page& p, const Action& a) {
             set_fps_live(host, f);
             break;
         }
+        case K::Other: old_menu(p); break;
         case K::Pick: use(host, p, a.id, kPick + a.n); break;
         case K::Step: use(host, p, a.id, a.n, a.fast); break;
         case K::Reset: put_back(host, p, a.id); break;
@@ -788,6 +797,8 @@ void handle(UiHost& host, gfx::Overlay* ov, Page& p, const Action& a) {
                 else s.dialog = std::string("preset:") + g->id;
             } else if (const int page = link_page(a.id); page >= 0) {
                 go(page);
+            } else if (a.id == "old_menu") {
+                old_menu(p);
             } else if (a.id == "restart_ask") {
                 s.dialog = "restart";
             } else if (a.id == "cheats_ask") {

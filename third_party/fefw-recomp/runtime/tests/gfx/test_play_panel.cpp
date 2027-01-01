@@ -376,7 +376,7 @@ NXTEST_ALONE(quit_asks_and_cheats_ask) {
     m.key(ImGuiKey_LeftArrow);
     m.key(ImGuiKey_Enter);
     CHECK_EQ(m.host.exits, 1);
-    m.key(ImGuiKey_UpArrow);            // from the first thing on the page to the last
+    m.key(ImGuiKey_UpArrow, 2);         // from the first thing on the page to the last, and one up
     CHECK_EQ(panel::focused(), std::string("restart_ask"));
     m.key(ImGuiKey_Enter);
     m.key(ImGuiKey_LeftArrow);
@@ -392,6 +392,36 @@ NXTEST_ALONE(quit_asks_and_cheats_ask) {
     CHECK(nxrt::config_get_bool("xc3", "cheats", false));
     m.frames(10);
     CHECK(m.find("reward_exp") != nullptr);
+}
+
+// The way to the old menu: the last row of the first page, and the button beside the language. What is not saved yet is saved on the way.
+NXTEST_ALONE(the_old_menu_is_one_press_away) {
+    Menu m;
+    m.key(ImGuiKey_UpArrow);
+    CHECK_EQ(panel::focused(), std::string("old_menu"));
+    CHECK_EQ(nxrt::config_get_str("xc3", "f1_menu", "panel"), std::string("panel"));
+    m.key(ImGuiKey_Enter);
+    CHECK_EQ(nxrt::config_get_str("xc3", "f1_menu", "panel"), std::string("window"));
+    std::string err;
+    REQUIRE(nxrt::config_write("xc3", "f1_menu", "panel", &err));
+    m.page(1);
+    REQUIRE(m.to("keep_ar"));
+    const bool was = m.host.now.display.keep_aspect;
+    m.key(was ? ImGuiKey_LeftArrow : ImGuiKey_RightArrow);
+    // the button by the mouse: somewhere between the title and the page buttons
+    ImGuiIO& io = ImGui::GetIO();
+    for (float x = 200.0f; x < 400.0f && nxrt::config_get_str("xc3", "f1_menu", "panel") == "panel"; x += 10.0f) {
+        io.AddMousePosEvent(x, 42.0f);
+        m.frames(1);
+        if (x < 260.0f) continue;       // the language button is not there: this font has no Chinese
+        io.AddMouseButtonEvent(0, true);
+        m.frames(1);
+        io.AddMouseButtonEvent(0, false);
+        m.frames(1);
+    }
+    CHECK_EQ(nxrt::config_get_str("xc3", "f1_menu", "panel"), std::string("window"));
+    play::settings_closed(nullptr);     // what the window menu does first
+    CHECK_EQ(m.host.now.display.keep_aspect, !was);
 }
 
 NXTEST_ALONE(a_slow_frame_is_no_key_repeat) {

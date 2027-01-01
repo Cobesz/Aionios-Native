@@ -1083,7 +1083,7 @@ void draw(const View& v, const Dialog* dlg) {
         hit(0.0f, y, kRail, y + rh, What::Rail, -1, r.page);
     }
 
-    // the title, and what changes the page and the language
+    // the title, and what changes the page, the language and the menu
     const float head_r = g.edge - (kEdge - kR);
     float x = head_r;
     {
@@ -1091,15 +1091,19 @@ void draw(const View& v, const Dialog* dlg) {
         button(Key::R, x, 42.0f, false, true);
         x -= 6.0f + button(Key::L, 0.0f, 0.0f, false, false);
         button(Key::L, x, 42.0f, false, true);
-        if (!v.lang.empty()) {
+        x -= 8.0f;
+        const auto word = [&](const std::string& s, Action::Kind a) {
+            if (s.empty()) return;
             const Type t{15.0f};
-            const float w = width(t, v.lang) + 14.0f;
-            x -= w + 12.0f;
+            const float w = width(t, s) + 14.0f;
+            x -= w + 4.0f;
             const bool hot = over(x, 30.0f, x + w, 54.0f);
             if (hot) box(x, 30.0f, x + w, 54.0f, rgb(0xffffff, 28), 4.0f);
-            text(t, x + w * 0.5f, 47.0f, hot ? kWhite : kDim, v.lang, 0.5f);
-            hit_do(x, 28.0f, x + w, 56.0f, Action::Kind::Language);
-        }
+            text(t, x + w * 0.5f, 47.0f, hot ? kWhite : kDim, s, 0.5f);
+            hit_do(x, 28.0f, x + w, 56.0f, a);
+        };
+        word(v.lang, Action::Kind::Language);
+        word(v.other, Action::Kind::Other);
     }
     float tx = kL;
     if (v.sub) {
