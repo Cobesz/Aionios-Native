@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// xc3_rewards: battle reward multipliers and longer meals, cheats ([xc3] cheats, reward_exp, reward_class_exp, reward_gold,
-// meal_duration).
+// xc3_rewards: battle reward multipliers, faster class unlocks and longer meals, cheats ([xc3] cheats, reward_exp,
+// reward_class_exp, reward_gold, reward_class_unlock, meal_duration).
 //
 // Off until the player agrees in the F1 menu's Cheats tab (`[xc3] cheats = true`); with it off, or every rate at 1, nothing
 // is read or written. The game takes the EXP, class EXP and gold an enemy gives from the BTL_Grow table, one row per enemy
@@ -13,6 +13,11 @@
 //
 // Meals work the same way: FLD_PerkTemporary has one row per kind of meal bonus with the seconds it lasts, which the game reads
 // when a meal is eaten (0x710036ac18) and when it shows one. A meal eaten already keeps the time it was given.
+//
+// Class unlocks too: for each enemy beaten the game adds up, class by class, one number for every hero of that class in the fight
+// and another for everybody else (0x7100211da0). The sum, times a number for the kind and level of the enemy, fills the icon of a
+// class that is still locked, up to what it needs (0x7100373260). Those two numbers are two u16 in the battle parameters; no other
+// reader was found. An enemy's class EXP plays no part, so its rate does not change this.
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -41,6 +46,9 @@ constexpr Field kFields[3] = {
     {"reward_class_exp", "class EXP", 2, 2, 65535},
     {"reward_gold", "gold", 4, 4, 999999},
 };
+
+constexpr uint64_t kBattleParams = 0x1ace1c0;          // -> -> the battle parameters
+constexpr uint32_t kUnlockHero = 0xbc;                 // u16, a hero's share; the main characters' own u16 follows it
 
 constexpr uint32_t kMealRows = 49, kMealStride = 28;   // FLD_PerkTemporary
 constexpr uint32_t kMealTime = 0x16;                   // its Time column: seconds, u16
@@ -133,6 +141,37 @@ void meals_tick(bool on) {
     g_meal_touched = want != g_meal_orig;
     if (changed) NXLOG_I(kTag, "meal duration: %d of %u rows written (%s)", changed, kMealRows, g_meal_touched ? "scaled" : "the game's own values back");
 }
+
+// How fast the icon of a locked class fills. The same steps again, for the two numbers.
+uint64_t g_unlock_at = 0;
+std::array<uint16_t, 2> g_unlock_orig{}, g_unlock_written{};
+bool g_unlock_touched = false;
+double g_unlock_logged = 1.0;
+
+void unlocks_tick(bool on) {
+    const double v = on && !nxrt::cheats::taken_by_mod("reward_class_unlock") ? nxrt::config_get_double("xc3", "reward_class_unlock", 1.0) : 1.0;
+    const double m = std::isfinite(v) ? std::clamp(v, 1.0, 10.0) : 1.0;
+    if (m != g_unlock_logged) {
+        NXLOG_I(kTag, "class unlock speed: x%.2f%s", m, on ? "" : " (cheats off)");
+        g_unlock_logged = m;
+    }
+    if (m == 1.0 && !g_unlock_touched) return;
+    uint64_t p = 0;
+    std::array<uint16_t, 2> cur{};
+    if (!rd(g_main + kBattleParams, p) || !rd(p, p) || !rd(p + kUnlockHero, cur) || !cur[0] || !cur[1]) return;
+    if (p != g_unlock_at || !g_unlock_touched || cur != g_unlock_written) {
+        g_unlock_at = p;
+        g_unlock_orig = cur;
+        g_unlock_touched = false;
+    }
+    const std::array<uint16_t, 2> want{static_cast<uint16_t>(scaled(g_unlock_orig[0], m, 65535)), static_cast<uint16_t>(scaled(g_unlock_orig[1], m, 65535))};
+    if (want != cur) {
+        std::memcpy(reinterpret_cast<void*>(static_cast<uintptr_t>(p + kUnlockHero)), want.data(), sizeof want);
+        NXLOG_I(kTag, "class unlock speed: %u and %u written (%s)", want[0], want[1], want == g_unlock_orig ? "the game's own values back" : "scaled");
+    }
+    g_unlock_written = want;
+    g_unlock_touched = want != g_unlock_orig;
+}
 }  // namespace
 
 void xc3_rewards_init(uint64_t main_base) { g_main = main_base; }
@@ -145,6 +184,7 @@ void xc3_rewards_tick() {
 
     const bool on = nxrt::config_get_bool("xc3", "cheats", false);
     meals_tick(on);
+    unlocks_tick(on);
     double m[3];
     bool all_one = true;
     for (int i = 0; i < 3; ++i) {

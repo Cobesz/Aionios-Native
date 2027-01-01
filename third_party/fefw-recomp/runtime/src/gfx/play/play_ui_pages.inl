@@ -102,7 +102,7 @@ constexpr int kTabPage[] = {kDisplay, kAdvanced, kSound, kControls, kGame, kOver
 
 // Choices that go from less to more, so that the line up to the chosen one is filled.
 constexpr const char* kScales[] = {"out_res", "aniso", "grass", "grass_dense", "scenery_distance", "field_model_distance", "pickup", "shadow_distance", "shadow_quality", "fov", "fps_detail",
-                                   "reward_exp", "reward_class_exp", "reward_gold", "meal_duration", "support_radius", "arts_fill", "talent_arts_fill", "chain_gauge_fill", "item_amount",
+                                   "reward_exp", "reward_class_exp", "reward_class_unlock", "reward_gold", "meal_duration", "support_radius", "arts_fill", "talent_arts_fill", "chain_gauge_fill", "item_amount",
                                    "pickup_reach", "affinity_points", "vault_hero_hp", "vault_target_hp", "vault_build_points", "iris_retention"};
 // Not settings of how the game looks or plays, or gone with the menu: "Changed settings" leaves them out.
 constexpr const char* kNoDefault[] = {"menu_lang", "f1_menu", "hdr_pattern", "cheats_on", "graphics_preset", "mon", "adev"};

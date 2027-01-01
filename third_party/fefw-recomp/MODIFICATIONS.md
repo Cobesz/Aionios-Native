@@ -1154,3 +1154,5 @@ git log --oneline 6f1d964..HEAD -- third_party/fefw-recomp
 - **F1 reports** (runtime/src/gfx/play/play_report.cpp) now offer a per-report build fingerprint,
   describe private scanning and screenshot processing, and explain failed checks.
 - 2026-12-31: Regenerated runtime/docs/CONFIG.md for `[xc3] finished_shapes_only` (the work is done in xc3/src).
+- 2027-01-01 (`runtime/src/gfx/play/play_ui.cpp`, `play_ui_pages.inl`, `runtime/docs/CONFIG.md`): the card "Class unlock
+  speed" in the Cheats tab, and ropes in the help of "Play as heroes" (the work is done in xc3/src and tools/mods).

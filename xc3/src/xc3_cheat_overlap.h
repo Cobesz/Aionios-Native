@@ -84,6 +84,9 @@ inline const std::vector<Own>& list() {
              return any(w, {"build", "vault"}) && any(w, {"points", "bp"}); }},
         {"reward_exp", {}, [](const W& w) { return names_exp(w, false); }},
         {"reward_class_exp", {}, [](const W& w) { return names_exp(w, true); }},
+        {"reward_class_unlock", {{0x2120ec, 0x212114}}, [](const W& w) {
+             return any(w, {"class", "classes"}) && any(w, {"unlock", "unlocks", "unlocking", "locked", "icon", "icons"}) && !names_exp(w, true) &&
+                    (a_rate(w) || any(w, {"speed", "fast", "faster", "fill", "filling", "instant"})); }},
         {"reward_gold", {kItem, {0x356f10, 0x356fc4}}, [](const W& w) { return any(w, {"gold", "money"}); }},
         {"meal_duration", {}, [](const W& w) {
              return any(w, {"meal", "meals", "food", "cooking"}) && any(w, {"duration", "time", "timer", "long", "longer", "forever", "infinite", "effect", "effects"}); }},

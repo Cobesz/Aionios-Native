@@ -350,6 +350,7 @@ only, not in the launcher, so that a player always meets the question in the gam
 |---|---|---|---|
 | EXP rate | `nxrt.ini` | `[xc3] reward_exp` | `1` (the game's own); 0x to 10x |
 | Class EXP rate | `nxrt.ini` | `[xc3] reward_class_exp` | `1` |
+| Class unlock speed | `nxrt.ini` | `[xc3] reward_class_unlock` | `1` (the game's own); 1x to 10x |
 | Gold rate | `nxrt.ini` | `[xc3] reward_gold` | `1` |
 | Meal duration | `nxrt.ini` | `[xc3] meal_duration` | `1` (the game's own); 1x to 10x |
 | Damage taken | `nxrt.ini` | `[xc3] damage_taken` | `1` (100%); 50%, 25%, 10%, 0% |
@@ -372,7 +373,8 @@ only, not in the launcher, so that a player always meets the question in the gam
 
 The rates apply to enemies defeated in battle, from the next one on, while the game runs. They do nothing while
 `cheats` is off. **Meal duration** is how long the bonus of a meal lasts; it applies from the next meal, and a meal already
-eaten keeps the time it was given, also after the cheats are switched off.
+eaten keeps the time it was given, also after the cheats are switched off. **Class unlock speed** is how fast the
+icon of a class a character has not unlocked yet fills up while somebody with that class fights beside them. The Class EXP rate does not change it. What has filled stays in your save.
 
 You can also preset **Lower levels early** and the three **Vault** options in the launcher's Game settings.
 They take effect only after you turn on Cheats in F1. Reopen Level Up at a rest spot to lower levels before

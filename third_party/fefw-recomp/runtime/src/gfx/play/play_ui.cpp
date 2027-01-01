@@ -2621,6 +2621,8 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
     static constexpr const char* kRate[] = {"0", "0.25", "0.5", "0.75", "1", "1.25", "1.5", "2", "3", "4", "5", "10"};
     static constexpr const char* kRateNames[] = {"0x", "0.25x", "0.5x", "0.75x", "1x", "1.25x", "1.5x", "2x", "3x", "4x", "5x", "10x"};
     constexpr int kRates = static_cast<int>(sizeof kRate / sizeof kRate[0]);
+    static constexpr const char* kMeal[] = {"1", "1.5", "2", "3", "4", "5", "10"};
+    static constexpr const char* kMealNames[] = {"1x", "1.5x", "2x", "3x", "4x", "5x", "10x"};
     card_group("战斗奖励", "Battle rewards");
     own_cheat(p, "reward_exp", "经验值倍率", "EXP rate", "打倒敌人获得的经验值。1x 为游戏原本的数值，从下一个敌人开始生效。",
               "EXP from defeated enemies. 1x is the game's own amount. Applies from the next enemy.",
@@ -2628,11 +2630,12 @@ void tab_cheats(const LiveStatus& live, Page& p, float bottom_h) {
     own_cheat(p, "reward_class_exp", "职业经验倍率", "Class EXP rate", "打倒敌人获得的职业经验。1x 为游戏原本的数值，从下一个敌人开始生效。",
               "Class EXP from defeated enemies. 1x is the game's own amount. Applies from the next enemy.",
               "reward_class_exp", "1", kRate, kRateNames, kRateNames, kRates);
+    own_cheat(p, "reward_class_unlock", "职业解锁速度", "Class unlock speed", "未解锁职业的图标在战斗中的填充速度，与职业经验倍率无关。从下一个敌人开始生效。",
+              "How fast the icon of a locked class fills up in battle. The Class EXP rate does not change this. Applies from the next enemy.",
+              "reward_class_unlock", "1", kMeal, kMealNames, kMealNames, static_cast<int>(sizeof kMeal / sizeof kMeal[0]));
     own_cheat(p, "reward_gold", "金币倍率", "Gold rate", "打倒敌人获得的金币。1x 为游戏原本的数值，从下一个敌人开始生效。",
               "Gold from defeated enemies. 1x is the game's own amount. Applies from the next enemy.",
               "reward_gold", "1", kRate, kRateNames, kRateNames, kRates);
-    static constexpr const char* kMeal[] = {"1", "1.5", "2", "3", "4", "5", "10"};
-    static constexpr const char* kMealNames[] = {"1x", "1.5x", "2x", "3x", "4x", "5x", "10x"};
     card_group("料理", "Meals");
     own_cheat(p, "meal_duration", "料理效果时间", "Meal duration", "料理效果的持续时间。1x 为游戏原本的时间，从下一次用餐开始生效。",
               "How long the bonus of a meal lasts. 1x is the game's own time. Applies from the next meal.",

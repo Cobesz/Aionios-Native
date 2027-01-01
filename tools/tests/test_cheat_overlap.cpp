@@ -43,6 +43,10 @@ int main() {
     assert(keys("EXP = 2x") == "reward_exp");
     assert(keys("Class EXP = 3x") == "reward_class_exp");
     assert(keys("EXP and Class EXP x10") == "reward_exp reward_class_exp");
+    assert(keys("Class unlock speed 5x") == "reward_class_unlock");
+    assert(keys("Locked Class Icon Filling Rate") == "reward_class_unlock");
+    assert(keys("Unlock all classes").empty());
+    assert(at(0x2120f0) == "reward_class_unlock");
     assert(keys("Gold = 5x") == "reward_gold");
     assert(keys("Zero Damage to Players") == "damage_taken");
     assert(keys("12.5 percent damage to Players") == "damage_taken");
