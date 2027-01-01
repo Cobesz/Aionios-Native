@@ -175,6 +175,7 @@ function buildSettings() {
       if (s.advanced) label.className = 'adv';
       if (s.help) label.title = s.help;
       label.append(document.createTextNode(s.label));
+      if (s.id === 'fsr_model') label.dataset.fsrOnly = '1';
       let input;
       let output = null;
       if (s.slider) {
@@ -210,9 +211,16 @@ function buildSettings() {
   showAdvanced();
 }
 
+function syncConditionalSettings() {
+  const up = controls.upscaler && controls.upscaler.input;
+  for (const label of document.querySelectorAll('#settings-groups label[data-fsr-only]'))
+    label.hidden = !(up && up.value === 'fsr');
+}
+
 function showAdvanced() {
   const on = $('show-advanced').checked;
   for (const el of document.querySelectorAll('#settings-groups .adv')) el.hidden = !on;
+  syncConditionalSettings();
   for (const box of document.querySelectorAll('#settings-groups .group')) {
     box.hidden = ![...box.querySelectorAll('label')].some((l) => !l.hidden);
   }
@@ -285,6 +293,7 @@ async function loadSettings() {
   showVault((values.show_vault ?? '0') === '1');
   upscalerBefore = values.upscaler || 'taau';
   frameGenBefore = values.frame_gen ?? '0';
+  showAdvanced();
   showUpscalerNotes(upscalerBefore);
   $('settings-hint').textContent = built
     ? 'Settings are saved as you change them and apply the next time the game starts.'
@@ -317,6 +326,7 @@ async function saveSetting(s, value) {
     if (s.id === 'iris') await loadMods();
     if (s.id === 'show_vault') showVault(value === '1');
     if (s.id === 'upscaler') {
+      syncConditionalSettings();
       showUpscalerNotes(value);
       const files = upscalerFiles(value, status && status.engine);
       if (files && !(status && status.engine && status.engine[files])) {

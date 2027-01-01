@@ -41,6 +41,9 @@ std::string g_live_want_version;
 std::string g_active_version;
 std::atomic<uint32_t> g_ffx_gen{0};
 
+// Defined with the model helpers below; called before the provider queries/creates a context (Linux FSR4UP_INT8).
+void apply_fsr_model_env(const std::string& model);
+
 std::string effective_want_version() {
     {
         std::lock_guard<std::mutex> lk(g_ver_mu);
@@ -576,6 +579,9 @@ private:
     }
 
     bool make(VkExtent2D render, VkExtent2D out) {
+        const std::string model = fsr_model_canonical(nxrt::config_get_str("dlss", "fsr_model", "auto"));
+        apply_fsr_model_env(model);
+        NXLOG_I(kTag, "FSR model: %s", model.c_str());
         if (ctx_) {
             dev_->wait_idle();
             destroy_(&ctx_, nullptr);
@@ -811,6 +817,7 @@ public:
 class FfxRouter final : public TemporalBackend {
 public:
     bool init(gfx::Device& dev) {
+        apply_fsr_model_env(fsr_model_canonical(nxrt::config_get_str("dlss", "fsr_model", "auto")));
         dev_ = &dev;
         fsr3_ = new Ffx(Ffx::Source::LinkedFsr3);
         if (!fsr3_->load(dev)) {
@@ -874,17 +881,76 @@ private:
 
 }  // namespace
 
+std::string fsr_model_canonical(const std::string& raw) {
+    std::string m;
+    for (char c : raw)
+        if (c != ' ' && c != '\t' && c != '\r' && c != '\n') m += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    for (char& c : m)
+        if (c == '-') c = '_';
+    if (m.empty() || m == "auto" || m == "default") return "auto";
+    if (m == "fsr4" || m == "4" || m == "full" || m == "fsr4_full") return "fsr4";
+    if (m == "fsr4_lite" || m == "fsr4lite" || m == "lite") return "fsr4_lite";
+    if (m == "fsr3" || m == "fsr31" || m == "fsr3_1" || m == "fsr3.1" || m == "3.1") return "fsr3";
+    return "auto";
+}
+
+std::string fsr_model_request_version(const std::string& model) {
+    return fsr_model_canonical(model) == "fsr3" ? "3.1" : "4";
+}
+
+const char* fsr_model_provider_env(const std::string& model) {
+    const std::string m = fsr_model_canonical(model);
+    if (m == "auto") return nullptr;      // leave an external FSR4UP_INT8 override (developer A/B) alone
+    if (m == "fsr4_lite") return "lite";
+    return "";                            // fsr4 / fsr3: the provider's own full-model choice (not Lite)
+}
+
+namespace {
+// Set the provider's network override from [dlss] fsr_model. Only the Linux fsr4up-vk provider reads FSR4UP_INT8.
+// Track any value we set so switching back to "auto" restores an external override instead of leaving ours behind.
+void apply_fsr_model_env(const std::string& model) {
+#if !defined(_WIN32)
+    static std::mutex mu;
+    static bool captured = false, we_set = false, had_orig = false;
+    static std::string orig;
+    std::lock_guard<std::mutex> lk(mu);
+    if (!captured) {
+        captured = true;
+        if (const char* e = std::getenv("FSR4UP_INT8")) {
+            had_orig = true;
+            orig = e;
+        }
+    }
+    const char* want = fsr_model_provider_env(model);
+    const char* cur = std::getenv("FSR4UP_INT8");
+    if (!want) {
+        if (we_set) {
+            if (had_orig) setenv("FSR4UP_INT8", orig.c_str(), 1);
+            else unsetenv("FSR4UP_INT8");
+            we_set = false;
+        }
+    } else if (!cur || std::string(cur) != want) {
+        setenv("FSR4UP_INT8", want, 1);
+        we_set = true;
+    }
+#else
+    (void)model;
+#endif
+}
+}  // namespace
+
 std::string ffx_version_for(const std::string& upscaler) {
     std::string u = upscaler;
     for (char& c : u)
         if (c >= 'A' && c <= 'Z') c = static_cast<char>(c - 'A' + 'a');
     // One FSR choice: always ask for FSR 4 when the provider offers it for this device; make() and the Linux router
     // fall back to FSR 3.1/FSR 3 when it does not. Legacy fsr3/fsr4 words from older configs mean the same choice.
-    // [upscale] fsr_version is the developer override (e.g. "3.1" to force FSR 3.1 on a card that offers FSR 4).
+    // [dlss] fsr_model picks the model/version (auto, fsr4, fsr4_lite or fsr3); [upscale] fsr_version remains the
+    // developer override (e.g. "3.1" to force FSR 3.1 on a card that offers FSR 4) and wins when it is not "auto".
     if (u == "fsr" || u == "fsr3" || u == "fsr4") {
         const std::string dev = nxrt::config_get_str("upscale", "fsr_version", "");
         if (!dev.empty() && dev != "auto") return dev;
-        return "4";
+        return fsr_model_request_version(nxrt::config_get_str("dlss", "fsr_model", "auto"));
     }
     return nxrt::config_get_str("upscale", "fsr_version", "3.1");
 }

@@ -33,6 +33,7 @@ present_mode = mailbox
 
 [dlss]
 upscaler = taau
+fsr_model = auto
 frame_gen = 0
 
 [upscale]

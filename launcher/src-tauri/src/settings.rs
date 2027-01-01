@@ -893,6 +893,23 @@ mod tests {
     }
 
     #[test]
+    fn fsr_model_round_trips_and_is_not_preset_owned() {
+        let data = temp_data("fsr-model");
+        let t = table();
+        t.set(&data, "graphics_preset", "steam_machine").unwrap();
+        t.set(&data, "fsr_model", "fsr4_lite").unwrap();
+        let main = read(&data, "nxrt.ini");
+        assert!(main.lines().any(|line| line.trim() == "fsr_model = fsr4_lite"), "{main}");
+        assert!(main.contains("graphics_preset = steam_machine"), "{main}");
+        assert_eq!(t.values(&data).get("fsr_model").map(String::as_str), Some("fsr4_lite"));
+        t.set(&data, "fsr_model", "fsr3").unwrap();
+        assert_eq!(t.values(&data).get("fsr_model").map(String::as_str), Some("fsr3"));
+        t.set(&data, "fsr_model", "auto").unwrap();
+        assert_eq!(t.values(&data).get("fsr_model").map(String::as_str), Some("auto"));
+        let _ = std::fs::remove_dir_all(&data);
+    }
+
+    #[test]
     fn old_preset_defaults_migrate_without_becoming_custom() {
         let data = temp_data("migrate");
         let t = table();

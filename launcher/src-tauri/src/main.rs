@@ -412,6 +412,7 @@ fn status(st: State<AppState>) -> serde_json::Value {
             "dlss_framegen": dlss_framegen,
             "fsr": true,
             "fsr_framegen": true,
+            "fsr_lite": cfg!(target_os = "linux"),
         },
     });
     if p.python().is_file() {

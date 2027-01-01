@@ -595,6 +595,16 @@
       ]
     },
     {
+      "id": "fsr_model", "label": "FSR model", "group": "Graphics", "in": "main", "key": "dlss/fsr_model", "default": "auto",
+      "help": "Which AMD FSR model to use when Upscaler is AMD FSR. Auto lets the provider choose (FSR 4 where offered, otherwise FSR 3.1). FSR 4 is the full ML model; FSR 4 Lite is the smaller, faster model on Linux with the native FSR 4 provider; FSR 3.1 is the fallback. Takes effect on the next start.",
+      "choices": [
+        { "value": "auto", "label": "Auto" },
+        { "value": "fsr4", "label": "FSR 4" },
+        { "value": "fsr4_lite", "label": "FSR 4 Lite", "requires": "fsr_lite" },
+        { "value": "fsr3", "label": "FSR 3.1" }
+      ]
+    },
+    {
       "id": "fsr_sharpness", "label": "FSR sharpness", "group": "Graphics", "in": "main", "key": "dlss/sharpness", "default": "0",
       "help": "How strongly AMD FSR sharpens the finished picture: 0% is off. It does nothing with the other upscalers. Applies live in the F1 menu.",
       "slider": { "min": 0, "max": 1, "step": 0.05, "percent": true }

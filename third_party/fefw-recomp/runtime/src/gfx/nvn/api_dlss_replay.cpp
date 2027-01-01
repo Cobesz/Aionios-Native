@@ -1098,6 +1098,9 @@ UpscaleCaps upscale_caps_impl() {
     UpscaleCaps c;
     c.fsr = true;
     c.fsr_framegen = true;
+#ifndef _WIN32
+    c.fsr_lite = true;   // fsr4up-vk carries FSR4L-i8 and reads FSR4UP_INT8
+#endif
     const gfx::Device* dev = gpu::device_if_up();
     if (dev && dev->properties().vendorID == 0x10DE) {   // NVIDIA PCI vendor id
         c.dlss = true;

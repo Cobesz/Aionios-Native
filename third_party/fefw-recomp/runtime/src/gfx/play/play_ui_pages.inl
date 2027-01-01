@@ -55,7 +55,7 @@ constexpr Entry kEntries[] = {
     {kDisplay, "lat_mode"}, {kDisplay, "lat_ahead"},
 
     {kGraphics, nullptr, "清晰度与速度", "Sharpness & speed"},
-    {kGraphics, "dlss_up"}, {kGraphics, "game_res"}, {kGraphics, "dlss_preset"}, {kGraphics, "dlss_sharp"}, {kGraphics, "frame_gen"}, {kGraphics, "scene_scaling"}, {kGraphics, "aniso"},
+    {kGraphics, "dlss_up"}, {kGraphics, "fsr_model"}, {kGraphics, "game_res"}, {kGraphics, "dlss_preset"}, {kGraphics, "dlss_sharp"}, {kGraphics, "frame_gen"}, {kGraphics, "scene_scaling"}, {kGraphics, "aniso"},
     {kGraphics, nullptr, "颜色", "Colour"},
     {kGraphics, "go:hdr"}, {kGraphics, "go:colour"},
     {kGraphics, nullptr, "更多", "More"},

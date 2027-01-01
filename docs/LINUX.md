@@ -33,8 +33,10 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   `amd_fidelityfx_framegeneration_vk.so`. The launcher and F1 offer one AMD FSR choice (`fsr`, for upscaling and
   frame generation; legacy `fsr3`/`fsr4` are accepted as the same value): the runtime asks for FSR 4 and uses it
   whenever the connected provider offers it for the card, falling back automatically to the linked FSR 3.1
-  upscaler / FSR 3 frame generation otherwise. Selecting FSR in the launcher or `play` prepares the FSR 4
-  upscaler/frame-generation library together on demand. FSR 4 upscaling runs without auto exposure by default (its
+  upscaler / FSR 3 frame generation otherwise. A separate `[dlss] fsr_model` / **FSR model** choice (Auto, FSR 4,
+  FSR 4 Lite, FSR 3.1) picks the upscaler model; on Linux, FSR 4 Lite uses `fsr4up-vk`'s smaller `FSR4L-i8`
+  network via `FSR4UP_INT8=lite`, while Auto leaves the provider's own GPU-based choice. Selecting FSR in the
+  launcher or `play` prepares the FSR 4 upscaler/frame-generation library together on demand. FSR 4 upscaling runs without auto exposure by default (its
   auto-exposure path can emit intermittent black frames); FSR 4 contexts and the first generated frame after
   generation resumes force a history reset. On the Bazzite RX 9070 XT / RADV machine both FSR 4 paths ran together
   at 60 game / 120 shown fps with the camera parsed from the G-buffer, removing both `.so` files fell back to

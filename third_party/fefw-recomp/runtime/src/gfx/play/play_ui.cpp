@@ -1435,6 +1435,29 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
                 ImGui::TextWrapped("%s", hint);
                 ImGui::PopStyleColor();
             }
+            static constexpr const char* kModelKeys[] = {"auto", "fsr4", "fsr4_lite", "fsr3"};
+            static constexpr const char* kModelZh[] = {"自动", "FSR 4", "FSR 4 Lite", "FSR 3.1"};
+            static constexpr const char* kModelEn[] = {"Auto", "FSR 4", "FSR 4 Lite", "FSR 3.1"};
+            const char* model_keys[4];
+            const char* model_zh[4];
+            const char* model_en[4];
+            int model_n = 0;
+            for (int i = 0; i < 4; ++i) {
+                if (std::strcmp(kModelKeys[i], "fsr4_lite") == 0 && !caps.fsr_lite) continue;
+                model_keys[model_n] = kModelKeys[i];
+                model_zh[model_n] = kModelZh[i];
+                model_en[model_n] = kModelEn[i];
+                ++model_n;
+            }
+            if (card_ini_choice(p, "fsr_model", "FSR 模型", "FSR model",
+                                "AMD FSR 使用的模型。「自动」由提供者选择（可用时 FSR 4，否则 FSR 3.1）；「FSR 4」为完整模型，画质最好、最重；"
+                                "「FSR 4 Lite」为更小更快的模型（Linux 原生 FSR 4 提供者）；「FSR 3.1」为后备。下次启动生效。",
+                                "Which AMD FSR model to use. Auto follows the provider (FSR 4 where offered, otherwise FSR 3.1). "
+                                "FSR 4 is the full model: best image, heaviest. FSR 4 Lite is the smaller, faster model (Linux native FSR 4 provider). "
+                                "FSR 3.1 is the fallback. Takes effect after a restart.",
+                                "dlss", "fsr_model", "auto", model_keys, model_zh, model_en, model_n, true)) {
+                // Saved to nxrt.ini; the runtime reads it when it creates the next FSR context.
+            }
         }
         // The mode: the share of the output the 3D scene renders at, named after the upscaler (DLSS / FSR modes, plain shares when off)
         const bool is_dlss = g3d.upscaler == "dlss" && caps.dlss, is_off = g3d.upscaler == "bilinear";

@@ -97,8 +97,18 @@ bool temporal_dlss_started();   // Streamline started on Windows or NGX ready on
 // [dlss] preset: the DLSS model ("default", "J", "K", "L", "M") for every mode; the live call applies on the next evaluation.
 void set_dlss_preset_live(const char* preset);
 std::string dlss_preset_current();
+// [dlss] fsr_model: "auto" (provider chooses the model and falls back to FSR 3.1), "fsr4" (full ML model),
+// "fsr4_lite" (FSR 4 Lite: the smaller, faster Model), "fsr3" (FSR 3.1). Accepted aliases are normalised; an unknown
+// word becomes "auto".
+std::string fsr_model_canonical(const std::string& model);
+// The FidelityFX version a model asks for: "4" for auto/fsr4/fsr4_lite, "3.1" for fsr3.
+std::string fsr_model_request_version(const std::string& model);
+// The FSR4UP_INT8 value the Linux fsr4up-vk provider needs for a model: nullptr for "auto" (leave the environment
+// alone), "" for the provider's own full-model choice (fsr4/fsr3), "lite" for FSR 4 Lite.
+const char* fsr_model_provider_env(const std::string& model);
 // What a [dlss] upscaler word asks the FidelityFX DLL for: "4" (the newest 4.x, falling back to 3.1/3 when the device
 // cannot run it) for fsr/fsr3/fsr4, else [upscale] fsr_version ("3.1"; a developer switch, and an explicit override for FSR).
+// [dlss] fsr_model picks FSR 4 full, FSR 4 Lite or FSR 3.1 when the developer override is unset ("3.1" for fsr3).
 std::string ffx_version_for(const std::string& upscaler);
 // Live FSR version override (e.g. "3.1", "4", "2.3"): tears down and rebuilds the FidelityFX context on the next evaluation.
 void set_ffx_version_live(const char* version);

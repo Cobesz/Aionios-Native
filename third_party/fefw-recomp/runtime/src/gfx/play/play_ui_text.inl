@@ -35,6 +35,8 @@ constexpr HelpText kHelp[] = {
     {"op_mode", "掌机模式会让游戏使用较轻的掌机画面设置。", "Handheld makes the game use its lighter handheld graphics."},
     {"dlss_up", "把 3D 画面放大到所选分辨率。DLSS 需要 NVIDIA RTX 显卡。AMD FSR 在支持的显卡上使用 FSR 4，否则使用 FSR 3.1。",
      "Brings the 3D picture up to your resolution. DLSS needs an NVIDIA RTX card. AMD FSR uses FSR 4 where the card offers it, else FSR 3.1."},
+    {"fsr_model", "AMD FSR 模型：「自动」由提供者选择；「FSR 4」完整模型最清晰也最重；「FSR 4 Lite」更小更快（Linux 原生 FSR 4 提供者）；「FSR 3.1」为后备。",
+     "Which AMD FSR model to use: Auto lets the provider choose; FSR 4 is the full model, sharpest and heaviest; FSR 4 Lite is the smaller, faster model (Linux native FSR 4 provider); FSR 3.1 is the fallback."},
     {"game_res", "3D 场景在放大到所选分辨率之前的渲染尺寸。越低越快、越模糊。", "How large the 3D scene is drawn before it is brought up to your resolution. Lower is faster and softer."},
     {"scene_scaling", "开启：与主机相同，显卡跟不上时游戏会缩小 3D 场景。关闭：画面始终清晰，但可能更慢。", "On, as on the console, the game shrinks its 3D scene while the graphics card can't keep up. Off stays sharp but can be slower."},
     {"dlss_preset", "DLSS 使用的 AI 模型。K 画质最好；J 拖影更少但更闪；L 和 M 用于性能模式。", "Which AI model DLSS uses. K looks best, J smears less but flickers more, L and M are for the Performance modes."},

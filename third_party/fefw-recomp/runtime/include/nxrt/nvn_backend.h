@@ -84,6 +84,7 @@ struct UpscaleCaps {
     bool dlss_framegen = false;
     bool fsr = true;
     bool fsr_framegen = true;
+    bool fsr_lite = false;   // selecting FSR 4 Lite is offered (Linux fsr4up-vk; AMD's Windows DLL chooses its own model)
 };
 UpscaleCaps upscale_caps();
 
