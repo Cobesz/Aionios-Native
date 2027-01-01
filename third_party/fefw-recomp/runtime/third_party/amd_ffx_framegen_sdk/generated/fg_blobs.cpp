@@ -4,6 +4,8 @@
 #include "ffx_opticalflow_shaderblobs.h"
 
 extern const FfxShaderBlob fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_d0;
+extern const FfxShaderBlob fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_lr_d0;
+extern const FfxShaderBlob fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_lr_d1;
 
 extern const FfxShaderBlob fi_ffx_frameinterpolation_pass_setup_d0;
 
@@ -65,11 +67,18 @@ extern const FfxShaderBlob of_ffx_opticalflow_pass_scale_optical_flow_advanced_v
 extern "C" FfxErrorCode frameInterpolationGetPermutationBlobByIndex(
     FfxFrameInterpolationPass passId, uint32_t permutationOptions, FfxShaderBlob* outBlob)
 {
+    const bool low_res = (permutationOptions & (1u << 0)) != 0; // FRAMEINTERPOLATION_SHADER_PERMUTATION_LOW_RES_MOTION_VECTORS
     const bool inverted = (permutationOptions & (1u << 2)) != 0; // FRAMEINTERPOLATION_SHADER_PERMUTATION_DEPTH_INVERTED
     const FfxShaderBlob* blob = nullptr;
     switch (passId)
     {
-        case FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_AND_DILATE: blob = inverted ? &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_d1 : &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_d0; break;
+        case FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_AND_DILATE:
+            // Only this pass reads the low-res motion-vector permutation (the others ignore the option).
+            blob = low_res ? (inverted ? &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_lr_d1
+                                       : &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_lr_d0)
+                           : (inverted ? &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_d1
+                                       : &fi_ffx_frameinterpolation_pass_reconstruct_and_dilate_d0);
+            break;
         case FFX_FRAMEINTERPOLATION_PASS_SETUP: blob = inverted ? &fi_ffx_frameinterpolation_pass_setup_d1 : &fi_ffx_frameinterpolation_pass_setup_d0; break;
         case FFX_FRAMEINTERPOLATION_PASS_RECONSTRUCT_PREV_DEPTH: blob = inverted ? &fi_ffx_frameinterpolation_pass_reconstruct_prev_depth_d1 : &fi_ffx_frameinterpolation_pass_reconstruct_prev_depth_d0; break;
         case FFX_FRAMEINTERPOLATION_PASS_GAME_MOTION_VECTOR_FIELD: blob = inverted ? &fi_ffx_frameinterpolation_pass_game_motion_vector_field_d1 : &fi_ffx_frameinterpolation_pass_game_motion_vector_field_d0; break;
