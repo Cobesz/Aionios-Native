@@ -521,9 +521,10 @@ void apply_game3d_settings(const Game3dSettings& old_g, const Game3dSettings& g3
         }
         if (!ok) NXLOG_W(kTag, "cannot persist the 3D render quality to nxrt.ini: %s", err.c_str());
         else {
-            NXLOG_I(kTag, "3D render quality -> %s saved to nxrt.ini (takes effect on restart)", rq.key);
+            NXLOG_I(kTag, "3D render quality -> %s saved to nxrt.ini (applies live)", rq.key);
             graphics_preset_note_config_value("main", "upscale", "render_quality", rq.key);
         }
+        nvn::set_render_quality_live(rq.key);
     }
 }
 

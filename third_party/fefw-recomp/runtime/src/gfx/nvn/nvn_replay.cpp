@@ -1204,7 +1204,7 @@ float attach_targets(bool fix) {
         if (console_size && tex_scale(ts[i]) != 1.0f) tex_rescale(ts[i], *F, 1.0f, "[nvn] console_size_targets");   // for good
         if (fix) {
             const float want = tex_scale_wanted(ts[i]);
-            if (want != tex_scale(ts[i])) tex_rescale(ts[i], *F, want, "used as a render target");
+            if (want != tex_scale(ts[i])) tex_rescale(ts[i], *F, want, "used as a render target", false);
             if (ts[i]->is_display && extras::hdr_highlights_kept()) tex_promote_float(ts[i], *F, "the window");   // the game's highlights above 1
         }
         const float sc = tex_scale(ts[i]);
@@ -7252,7 +7252,7 @@ bool try_bypass_upscaled_output_compute(const ShaderInfo& cs, const ProgLayout& 
     tex_ensure_current(src, *F);
     if (!tex_gpu_attachment(dst)) return false;
     const float dst_want = tex_scale_wanted(dst);
-    if (tex_scale(dst) != dst_want) tex_rescale(dst, *F, dst_want, "upscaler already at output size");
+    if (tex_scale(dst) != dst_want) tex_rescale(dst, *F, dst_want, "upscaler already at output size", false);
     tex_transition(src, *F, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     tex_transition(dst, *F, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
     tex_mark_gpu_written(dst);
@@ -9209,6 +9209,7 @@ void replay_begin_submit(Frame& f) {
     F = &f;
     tsr_cache_clear();
     tex_poll_cpu_writes();
+    apply_live_render_quality(f);
     if (extras::LowLatency* ll = extras::lowlat()) ll->submit_begin();     // RENDERSUBMIT_START of the frame (S14)
     if (g_trace_frame == -2) {
         // [nvn] trace_frame = "6050" or "6050,9300": every listed presented frame is traced (the first one is the main one)

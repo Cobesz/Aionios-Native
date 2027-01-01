@@ -1005,9 +1005,14 @@ bool card_button(const char* id, const char* lzh, const char* len, const char* d
 
 // A choice kept in nxrt.ini (the launcher writes the same key): read from the configuration, written the moment it changes. A value
 // that is not in the list (set by hand) is shown as it is and left alone until another one is picked.
+void apply_fsr_model_live(const char* value) {
+    extras::set_fsr_model_live(value);
+}
+
 bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, const char* dzh, const char* den,
                      const char* section, const char* key, const char* def, const char* const* values,
-                     const char* const* zh_names, const char* const* en_names, int count, bool restart = true) {
+                     const char* const* zh_names, const char* const* en_names, int count, bool restart = true,
+                     void (*live_apply)(const char*) = nullptr) {
     std::string cur = ini_str(section, key, def);
     const auto first = cur.find_first_not_of(" \t\r\n");
     cur = first == std::string::npos ? std::string(def) : cur.substr(first, cur.find_last_not_of(" \t\r\n") - first + 1);
@@ -1028,7 +1033,8 @@ bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, 
         g_card = {{names, names + count}, idx};
         if (idx == count) g_card.names.push_back(cur);
     }
-    const int st = draw_card_raw(id, tr(lzh, len), shown, tr(dzh, den), true, restart, !restart, false, false);
+    const bool live = live_apply != nullptr;
+    const int st = draw_card_raw(id, tr(lzh, len), shown, tr(dzh, den), true, restart && !live, live || !restart, false, false);
     if (st == 0) return false;
     const int next = st >= kPick ? st - kPick : st == -1 ? (idx + n - 1) % n : (idx + 1) % n;
     if (next == idx || next >= count) return false;
@@ -1038,8 +1044,11 @@ bool card_ini_choice(Page& p, const char* id, const char* lzh, const char* len, 
         return false;
     }
     graphics_preset_note_config_value("main", section, key, values[next]);
+    if (live_apply) live_apply(values[next]);
     set_notice(p, std::string(tr(lzh, len)) + ": " + (g_zh ? zh_names[next] : en_names[next]) +
-                      (restart ? tr("（已保存，下次启动生效）", " (saved, applies at the next start)") : tr("（已保存）", " (saved)")), false);
+                      (live ? tr("（已实时生效）", " (applied live)")
+                            : restart ? tr("（已保存，下次启动生效）", " (saved, applies at the next start)") : tr("（已保存）", " (saved)")),
+               false);
     return true;
 }
 
@@ -1451,12 +1460,12 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
             }
             if (card_ini_choice(p, "fsr_model", "FSR 模型", "FSR model",
                                 "AMD FSR 使用的模型。「自动」由提供者选择（可用时 FSR 4，否则 FSR 3.1）；「FSR 4」为完整模型，画质最好、最重；"
-                                "「FSR 4 Lite」为更小更快的模型（Linux 原生 FSR 4 提供者）；「FSR 3.1」为后备。下次启动生效。",
+                                "「FSR 4 Lite」为更小更快的模型（Linux 原生 FSR 4 提供者）；「FSR 3.1」为后备。切换后实时生效（会重建 FSR 上下文）。",
                                 "Which AMD FSR model to use. Auto follows the provider (FSR 4 where offered, otherwise FSR 3.1). "
                                 "FSR 4 is the full model: best image, heaviest. FSR 4 Lite is the smaller, faster model (Linux native FSR 4 provider). "
-                                "FSR 3.1 is the fallback. Takes effect after a restart.",
-                                "dlss", "fsr_model", "auto", model_keys, model_zh, model_en, model_n, true)) {
-                // Saved to nxrt.ini; the runtime reads it when it creates the next FSR context.
+                                "FSR 3.1 is the fallback. Switching applies live (the FSR context is recreated).",
+                                "dlss", "fsr_model", "auto", model_keys, model_zh, model_en, model_n, false, apply_fsr_model_live)) {
+                // Saved to nxrt.ini; the live callback resets the FSR contexts for the new model.
             }
         }
         // The mode: the share of the output the 3D scene renders at, named after the upscaler (DLSS / FSR modes, plain shares when off)
@@ -1464,10 +1473,10 @@ void tab_graphics(UiHost& host, const LiveStatus& live, Page& p, float bottom_h)
         const char* const* mzh = is_dlss ? kModeDlssZh : is_off ? kModeOffZh : kModeTemporalZh;
         const char* const* men = is_dlss ? kModeDlssEn : is_off ? kModeOffEn : kModeTemporalEn;
         if (card_choice("game_res", "渲染质量", "Render quality",
-                        "3D 场景按输出分辨率的百分比渲染，再放大到输出；百分比越低越快、越模糊。「主机原版」= 游戏自己的动态 720p。重启后生效。",
+                        "3D 场景按输出分辨率的百分比渲染，再放大到输出；百分比越低越快、越模糊。「主机原版」= 游戏自己的动态 720p。点「应用并保存」后实时生效。",
                         "The 3D scene renders at this share of the output and is brought up to it: lower is faster and softer. "
-                        "Console = the game's own dynamic 720p. Takes effect after a restart.",
-                        &g3d.res_preset, mzh, men, kGameResCount, true)) {
+                        "Console = the game's own dynamic 720p. Applies live when applied and saved.",
+                        &g3d.res_preset, mzh, men, kGameResCount, false, true)) {
             mark(p);
         }
         {   // the size this mode renders at, so the percentages mean something

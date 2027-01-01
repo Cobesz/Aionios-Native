@@ -112,6 +112,9 @@ const char* fsr_model_provider_env(const std::string& model);
 std::string ffx_version_for(const std::string& upscaler);
 // Live FSR version override (e.g. "3.1", "4", "2.3"): tears down and rebuilds the FidelityFX context on the next evaluation.
 void set_ffx_version_live(const char* version);
+// Live [dlss] fsr_model override ("auto", "fsr4", "fsr4_lite", "fsr3"): switches the model/version and, on Linux, the FSR4UP_INT8
+// network override, then tears down and rebuilds the FidelityFX context on the next evaluation.
+void set_fsr_model_live(const char* model);
 std::string temporal_ffx_active_version();   // e.g. "FSR 3.1.6" / "FSR 4.1.2" once a context has been created
 
 // Streamline must own vkCreateInstance / vkCreateDevice / the swapchain calls: when the start-up mode is DLSS or DLAA, this loads

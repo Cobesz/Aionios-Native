@@ -1328,7 +1328,7 @@
     {
       "id": "graphics_preset",
       "label": "Graphics preset",
-      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and AMD FSR (FSR 4 when available, otherwise FSR 3.1). Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom (the upscaler and frame generation stay the player's choice). Takes effect after a restart (draw distances, shadows and anisotropy apply live).",
+      "help": "Applies a recommended set of display and graphics options. Low, Medium, High and Ultra tune rendering quality and use the frame-generation-friendly Fast (mailbox) V-sync and Auto low latency, leaving your resolution, fps limit, upscaler and frame generation alone. Steam Deck sets 1280x720, 16:10, handheld mode, 30 fps, mailbox and Auto low latency. Steam Machine leaves the output resolution, aspect and HUD alone and sets docked mode, 60 fps, mailbox, Auto low latency, 67% render quality, default draw distances/shadows and AMD FSR (FSR 4 when available, otherwise FSR 3.1). Switching to a preset restores values the new preset does not own. Changing a graphics option afterwards switches the preset to Custom (the upscaler and frame generation stay the player's choice). Display settings such as resolution and console mode take effect after a restart; draw distances, shadows, anisotropy, scene scaling, upscaler, FSR model, render quality and frame generation apply live in the F1 menu.",
       "in": "main",
       "choices": [
         {
@@ -1382,7 +1382,7 @@
     {
       "id": "render_quality",
       "label": "Render quality",
-      "help": "How much of the resolution is rendered before upscaling. With DLSS, Native is DLAA.",
+      "help": "How much of the resolution is rendered before upscaling. With DLSS, Native is DLAA. The in-game F1 menu switches it live; changes here take effect on the next start.",
       "in": "main",
       "choices": [
         {
@@ -1520,7 +1520,7 @@
     {
       "id": "fsr_model",
       "label": "FSR model",
-      "help": "Which AMD FSR model to use when Upscaler is AMD FSR. Auto lets the provider choose (FSR 4 where offered, otherwise FSR 3.1). FSR 4 is the full ML model; FSR 4 Lite is the smaller, faster model on Linux with the native FSR 4 provider; FSR 3.1 is the fallback. Takes effect on the next start.",
+      "help": "Which AMD FSR model to use when Upscaler is AMD FSR. Auto lets the provider choose (FSR 4 where offered, otherwise FSR 3.1). FSR 4 is the full ML model; FSR 4 Lite is the smaller, faster model on Linux with the native FSR 4 provider; FSR 3.1 is the fallback. The in-game F1 menu switches it live; changes here take effect on the next start.",
       "in": "main",
       "choices": [
         {

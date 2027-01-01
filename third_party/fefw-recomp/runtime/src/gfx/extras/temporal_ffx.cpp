@@ -38,11 +38,23 @@ constexpr const char* kTag = "fsr3";
 
 std::mutex g_ver_mu;
 std::string g_live_want_version;
+std::string g_live_fsr_model;
+bool g_live_fsr_model_set = false;
 std::string g_active_version;
 std::atomic<uint32_t> g_ffx_gen{0};
 
 // Defined with the model helpers below; called before the provider queries/creates a context (Linux FSR4UP_INT8).
 void apply_fsr_model_env(const std::string& model);
+
+std::string current_fsr_model() {
+    std::string raw;
+    {
+        std::lock_guard<std::mutex> lk(g_ver_mu);
+        if (g_live_fsr_model_set) raw = g_live_fsr_model;
+    }
+    if (raw.empty()) raw = nxrt::config_get_str("dlss", "fsr_model", "auto");
+    return fsr_model_canonical(raw);
+}
 
 std::string effective_want_version() {
     {
@@ -579,7 +591,7 @@ private:
     }
 
     bool make(VkExtent2D render, VkExtent2D out) {
-        const std::string model = fsr_model_canonical(nxrt::config_get_str("dlss", "fsr_model", "auto"));
+        const std::string model = current_fsr_model();
         apply_fsr_model_env(model);
         NXLOG_I(kTag, "FSR model: %s", model.c_str());
         if (ctx_) {
@@ -817,7 +829,7 @@ public:
 class FfxRouter final : public TemporalBackend {
 public:
     bool init(gfx::Device& dev) {
-        apply_fsr_model_env(fsr_model_canonical(nxrt::config_get_str("dlss", "fsr_model", "auto")));
+        apply_fsr_model_env(current_fsr_model());
         dev_ = &dev;
         fsr3_ = new Ffx(Ffx::Source::LinkedFsr3);
         if (!fsr3_->load(dev)) {
@@ -950,7 +962,7 @@ std::string ffx_version_for(const std::string& upscaler) {
     if (u == "fsr" || u == "fsr3" || u == "fsr4") {
         const std::string dev = nxrt::config_get_str("upscale", "fsr_version", "");
         if (!dev.empty() && dev != "auto") return dev;
-        return fsr_model_request_version(nxrt::config_get_str("dlss", "fsr_model", "auto"));
+        return fsr_model_request_version(current_fsr_model());
     }
     return nxrt::config_get_str("upscale", "fsr_version", "3.1");
 }
@@ -963,6 +975,24 @@ void set_ffx_version_live(const char* version) {
         g_live_want_version = next;
     }
     g_ffx_gen.fetch_add(1, std::memory_order_release);
+}
+
+void set_fsr_model_live(const char* model) {
+    const std::string next = fsr_model_canonical(model ? model : "");
+    {
+        std::lock_guard<std::mutex> lk(g_ver_mu);
+        if (g_live_fsr_model_set && g_live_fsr_model == next) return;
+        g_live_fsr_model = next;
+        g_live_fsr_model_set = true;
+    }
+    // make() applies the provider environment (FSR4UP_INT8) on the render thread before it creates the next context.
+    const std::string ver = ffx_version_for("fsr");
+    {
+        std::lock_guard<std::mutex> lk(g_ver_mu);
+        g_live_want_version = ver;
+    }
+    g_ffx_gen.fetch_add(1, std::memory_order_release);
+    NXLOG_I(kTag, "FSR model live -> %s (provider version %s)", next.c_str(), ver.c_str());
 }
 
 std::string temporal_ffx_active_version() {

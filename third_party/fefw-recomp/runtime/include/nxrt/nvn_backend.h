@@ -46,6 +46,11 @@ void backend_trace_frames(int count);   // trace the next `count` presented fram
 // Updates keep-aspect letterboxing live on the presenting thread (also initialized from BackendDesc::keep_aspect).
 void set_keep_aspect(bool on);
 
+// Live 3D render quality override for the F1 settings menu: `key` is a [upscale] render_quality word (native, ultra_quality,
+// quality, balanced, performance, ultra_performance, console). Any thread; the render thread applies it at the next submission
+// boundary (frame start), remaking the scaled textures, and play saves the word to nxrt.ini for the next start.
+void set_render_quality_live(const char* key);
+
 // Reports the game's live 3D scene render resolution and base/UI output resolution.
 // When apply_present_crop is true and base_w/base_h are smaller than the NVN window texture,
 // presentation automatically crops to (0, 0, base_w, base_h) so native 1080p/1440p fills the screen.

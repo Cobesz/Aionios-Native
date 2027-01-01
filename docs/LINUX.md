@@ -35,7 +35,9 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   whenever the connected provider offers it for the card, falling back automatically to the linked FSR 3.1
   upscaler / FSR 3 frame generation otherwise. A separate `[dlss] fsr_model` / **FSR model** choice (Auto, FSR 4,
   FSR 4 Lite, FSR 3.1) picks the upscaler model; on Linux, FSR 4 Lite uses `fsr4up-vk`'s smaller `FSR4L-i8`
-  network via `FSR4UP_INT8=lite`, while Auto leaves the provider's own GPU-based choice. Selecting FSR in the
+  network via `FSR4UP_INT8=lite`, while Auto leaves the provider's own GPU-based choice. Both the FSR model and
+  render quality switch live in the F1 menu (the FSR context is recreated with the chosen model; scaled render
+  targets are remade at the next frame). Selecting FSR in the
   launcher or `play` prepares the FSR 4 upscaler/frame-generation library together on demand. FSR 4 upscaling runs without auto exposure by default (its
   auto-exposure path can emit intermittent black frames); FSR 4 contexts and the first generated frame after
   generation resumes force a history reset. On the Bazzite RX 9070 XT / RADV machine both FSR 4 paths ran together
