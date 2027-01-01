@@ -68,7 +68,9 @@ public:
         if(e.result!=Result::damage || !(e.flags&party_source) || (e.flags&party_target)) return;
         if(phase==ChainPhase::selection){
             if(e.after>e.before){ gap(); return; }
-            damage+=e.before-e.after;
+            // The game adds up whole hits: overkill, hits on an enemy that is
+            // already down and anything past an HP limit count in full.
+            damage+=e.amount;
             if(damage>UINT32_MAX) gap();
         } else if(phase==ChainPhase::result || phase==ChainPhase::dismissal) gap();
     }

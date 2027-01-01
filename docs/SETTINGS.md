@@ -418,7 +418,7 @@ hold](#what-a-mod-folder-can-hold)). Pause and break codes (FF0, FF1) do nothing
 
 ## Optional Iris combat meter
 
-Starting with v0.1.51 the game includes the combat v1 host. Iris is a separate native Windows plug-in and is off by default. Download `Iris.zip` from the [Aionios-Iris releases page](https://github.com/Puddz/Aionios-Iris/releases); its source is in the same repository. Only install a ZIP from a source you trust. The version check establishes compatibility, not authorship.
+Starting with v0.1.51 the game includes the combat v1 host. Iris is a separate native Windows plug-in and is off by default. Download `Iris.zip` from the [Aionios-Iris releases page](https://github.com/Puddz/Aionios-Iris/releases); its source is in the same repository. Only install a ZIP from a source you trust. The version check establishes compatibility, not authorship. Since v0.1.201 a Chain Attack that finishes the enemy is recorded too. Iris 0.1.1-dev and later count every hit in full, overkill included, as the game's own Chain Attack total does.
 
 - In Aionios Native, open Mods and choose **Install or update Iris**. Pick the standalone ZIP, then enable **Iris.zip** after building the game.
 - In RecompLauncher, choose the optional Iris ZIP in Easy Setup and run preparation. Enable **Iris combat analytics** under Display. To update manually, use **Open Mods Folder** and replace **Iris.zip** without extracting it. Clear the old Easy Setup selection first so future setup runs do not reinstall it.
