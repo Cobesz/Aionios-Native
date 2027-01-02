@@ -1788,19 +1788,137 @@ void apply_live_render_quality(Frame& f) {
     NXLOG_I(kTag, "render quality live -> %s at a %dp output: scene scale %.3f, output scale %.3f", m->key, out_h,
             static_cast<double>(scene), static_cast<double>(out));
     // Remake every image that was already scaled. Unscaled textures pick the new scale when they next become render targets.
+    // The remakes run in bounded batches with a synchronous blit and the old image destroyed right after: a single
+    // pass over every scaled texture would hold both the old and the new set in video memory at once (several GiB at
+    // 4K on a detailed scene), which pushed 8 GiB cards over budget on every live switch and froze the machine.
+    (void)f;
     std::vector<Ref<Texture>> live = texture_registry_collect(
         [](const Texture& t, void*) {
             return !t.destroyed.load(std::memory_order_relaxed) && t.gpu && !t.gpu->failed && t.gpu->scale != 1.0f;
         },
         nullptr);
+    struct Item {
+        Texture* t = nullptr;
+        gfx::Image ni;
+        Shape s;
+        float to = 1.0f;
+        bool blit = false;
+        bool linear = false;
+    };
+    constexpr uint64_t kBatchBytes = 96ull << 20;
+    constexpr size_t kBatchMax = 32;
     int remade = 0, failed = 0;
-    for (const Ref<Texture>& rt : live) {
-        Texture* t = rt.get();
-        if (!t || !t->gpu || t->gpu->failed) continue;
-        const float want = tex_scale_wanted(t);
-        if (std::fabs(want - t->gpu->scale) < 1e-6f) continue;
-        if (tex_rescale(t, f, want, "live render quality", false)) ++remade;
-        else ++failed;
+    bool waited = false;
+    for (size_t i = 0; i < live.size();) {
+        std::vector<Item> items;
+        uint64_t bytes = 0;
+        while (i < live.size() && items.size() < kBatchMax && (items.empty() || bytes < kBatchBytes)) {
+            Texture* t = live[i++].get();
+            if (!t || !t->gpu || t->gpu->failed) continue;
+            TexGpu* g = t->gpu;
+            const float want = tex_scale_wanted(t);
+            if (std::fabs(want - g->scale) < 1e-6f) continue;
+            if (want != 1.0f && (g->scale_blocked || g->transcoded || is_block_format(g->format))) {
+                ++failed;
+                continue;
+            }
+            Shape s = shape_of(*t);
+            if (want != 1.0f) {
+                s.base.width = static_cast<uint32_t>(std::lround(s.base.width * want));
+                s.base.height = static_cast<uint32_t>(std::lround(s.base.height * want));
+            }
+            gfx::Image ni;
+            std::string err;
+            if (device().create_image(make_desc(s, g->format, g->usage, base_flags(s, g->format)), &ni, &err) != VK_SUCCESS) {
+                NXLOG_W(kTag, "texture %u: cannot remake it at %ux%u (%s): it keeps scale %.3f", t->id, s.base.width, s.base.height, err.c_str(), g->scale);
+                ++failed;
+                continue;
+            }
+            VkFormatProperties fp = {};
+            vkGetPhysicalDeviceFormatProperties(device().physical(), g->format, &fp);
+            Item it;
+            it.t = t;
+            it.ni = ni;
+            it.s = s;
+            it.to = want;
+            it.blit = g->layout != VK_IMAGE_LAYOUT_UNDEFINED && s.samples <= 1 &&
+                      (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_SRC_BIT) &&
+                      (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT) &&
+                      (g->usage & VK_IMAGE_USAGE_TRANSFER_SRC_BIT) && (g->usage & VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+            it.linear = it.blit && !g->depth && (fp.optimalTilingFeatures & VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT);
+            bytes += static_cast<uint64_t>(s.base.width) * s.base.height * std::max(1u, s.base.depth) * std::max(1u, s.layers);
+            items.push_back(it);
+        }
+        if (items.empty()) continue;
+        bool any_blit = false;
+        for (const Item& it : items) any_blit = any_blit || it.blit;
+        if (!waited) {
+            flush_deferred_destroys();   // submit/flush the previous frames and wait: the old images are no longer read
+            waited = true;
+        }
+        bool ok = true;
+        if (any_blit) {
+            ok = device().submit_once([&](VkCommandBuffer cb) {
+                for (const Item& it : items) {
+                    if (!it.blit) continue;
+                    TexGpu* g = it.t->gpu;
+                    const VkImageMemoryBarrier2 pair[2] = {
+                        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_MEMORY_WRITE_BIT,
+                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, g->layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                         VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, g->img.image,
+                         {g->aspect, 0, g->levels, 0, g->layers}},
+                        {VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2, nullptr, VK_PIPELINE_STAGE_2_TOP_OF_PIPE_BIT, 0,
+                         VK_PIPELINE_STAGE_2_TRANSFER_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED, it.ni.image,
+                         {g->aspect, 0, it.s.levels, 0, it.s.layers}},
+                    };
+                    VkDependencyInfo di = {VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                    di.imageMemoryBarrierCount = 2;
+                    di.pImageMemoryBarriers = pair;
+                    vkCmdPipelineBarrier2(cb, &di);
+                    std::vector<VkImageBlit> regions;
+                    for (uint32_t l = 0; l < it.s.levels; ++l) {
+                        const VkExtent3D a = level_extent(g->base, l), b = level_extent(it.s.base, l);
+                        VkImageBlit r = {};
+                        r.srcSubresource = {g->aspect, l, 0, it.s.layers};
+                        r.dstSubresource = {g->aspect, l, 0, it.s.layers};
+                        r.srcOffsets[1] = {static_cast<int32_t>(a.width), static_cast<int32_t>(a.height), 1};
+                        r.dstOffsets[1] = {static_cast<int32_t>(b.width), static_cast<int32_t>(b.height), 1};
+                        regions.push_back(r);
+                    }
+                    vkCmdBlitImage(cb, g->img.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, it.ni.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+                                   static_cast<uint32_t>(regions.size()), regions.data(), it.linear ? VK_FILTER_LINEAR : VK_FILTER_NEAREST);
+                }
+            });
+        }
+        for (Item& it : items) {
+            Texture* t = it.t;
+            TexGpu* g = t->gpu;
+            if (!ok) {
+                device().destroy_image(it.ni);
+                ++failed;
+                continue;
+            }
+            for (auto& kv : g->views) {
+                vkDestroyImageView(vkdev(), kv.second, nullptr);
+                vk_gauge_image_views().sub(1);
+            }
+            g->views.clear();
+            gfx::Image old = g->img;
+            device().destroy_image(old);
+            g->img = it.ni;
+            g->base = it.s.base;
+            g->layout = it.blit ? VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL : VK_IMAGE_LAYOUT_UNDEFINED;
+            g->last_view = VK_NULL_HANDLE;
+            g->last_req_valid = false;
+            g->scale = it.to;
+            pool_texture_remade(t);
+            static int logged = 0;
+            if (logged++ < 60)
+                NXLOG_I(kTag, "texture %u: %s %dx%d now rendered at %ux%u (live render quality)", t->id, g->fmt ? g->fmt->name : "?", t->b.width,
+                        t->b.height, it.s.base.width, it.s.base.height);
+            ++remade;
+        }
     }
     if (remade || failed) NXLOG_I(kTag, "render quality live: remade %d scaled textures%s", remade, failed ? " (some could not be remade)" : "");
 }

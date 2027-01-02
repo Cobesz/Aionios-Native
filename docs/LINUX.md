@@ -135,6 +135,15 @@ The player's own `.nup` stays local; no game data enters the repository, the App
   live reads and no `VK_ERROR`/device-lost; at the 240 fps cap the field ran ~174 fps (baseline without mirrors ~213
   fps), with the same zero `untracked` escapes and no errors. Visual confirmation on a 120/240 Hz display is still the
   player-side test.
+- Live FSR model and render-quality switches on 8 GiB cards (`nvn_gpu_texture.cpp`, `nvn_gpu_pool.cpp`,
+  `temporal.cpp`, `temporal_ffx.cpp`): at 4K the new scaled render-target set was allocated while the old set was
+  still alive, the inactive FSR 3.1/FSR 4 context stayed in VRAM, and 1.5-2 GiB of device-local pool copies left no
+  headroom. On the 8 GiB Steam Machine this pushed the GPU into shared memory: game fps collapsed after switching and
+  a rapid switch sequence froze the whole system with the watchdog reporting VRAM over budget. Live quality remakes
+  now run in bounded batches with a synchronous blit and immediate old-image destroy, the idle FSR backend context is
+  released before the new one is made, and when the VRAM budget plus reserve is reached the pressure trim gives back
+  the device-local pool copies, caps them at 512 MiB with host-memory fallback, and drops older cached temporal
+  target sets. `vram_pressure` in `nxrt_tests` covers the pressure cap and trigger.
 - `nxrt_tests` on Linux covers the new tracker: `svc_memory.vamm_dmabuf_write_protection_tracks_writes` checks
   dma-buf detection, write faults (including a same-value write), `capture_poll` re-arm/report and validity.
 - Wayland FIFO throttling (`runtime/src/gfx/vk_renderer.cpp`, `fifo_throttle.h`,

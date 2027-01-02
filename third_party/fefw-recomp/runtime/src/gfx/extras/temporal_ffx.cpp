@@ -439,6 +439,16 @@ public:
         return true;
     }
 
+    // Releases this backend's FSR contexts when the other backend takes over, so only one upscaler context occupies
+    // video memory at a time (an inactive FSR 3/4 context otherwise stays alive to the end of the session and can push
+    // an 8 GiB card over its budget on a model switch).
+    void release_contexts(const char* why) {
+        if (!ctx_ && slots_.empty()) return;
+        NXLOG_I(kTag, "releasing the inactive upscaler context (%s)", why);
+        reset_contexts();
+    }
+    bool has_contexts() const { return ctx_ != nullptr || !slots_.empty(); }
+
     bool evaluate(VkCommandBuffer cb, const TemporalFrame& f) override {
         // HANDOVER 95.14: pin the game's dynamic resolution before the upscaler runs (no-op unless [upscale] pin_render_scale)
         nxrt::extras::pin_render_scale_tick();
@@ -851,12 +861,18 @@ public:
                     fsr4_ = nullptr;
                 }
             }
+            // Already known to work on this card: free the FSR 3.1 context before making the new one so both never
+            // sit in video memory together. The first try releases it after success (a failed FSR 4 falls back).
+            if (fsr4_ && fsr4_usable_ && fsr3_ && active_ != fsr4_) fsr3_->release_contexts("FSR 4 model selected");
             if (fsr4_ && fsr4_->evaluate(cb, f)) {
+                fsr4_usable_ = true;
+                if (fsr3_ && active_ != fsr4_) fsr3_->release_contexts("FSR 4 model selected");
                 active_ = fsr4_;
                 return true;
             }
         }
         if (fsr3_) {
+            if (fsr4_ && (active_ == fsr4_ || fsr4_usable_)) fsr4_->release_contexts("FSR 3.1 model selected");
             active_ = fsr3_;
             return fsr3_->evaluate(cb, f);
         }
@@ -888,6 +904,7 @@ private:
     Ffx* fsr4_ = nullptr;
     Ffx* active_ = nullptr;
     bool fsr4_tried_ = false;
+    bool fsr4_usable_ = false;
 };
 #endif
 

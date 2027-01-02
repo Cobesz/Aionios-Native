@@ -49,6 +49,18 @@ inline uint64_t vram_short_mb(uint64_t used_mb, uint64_t allowed_mb, uint64_t to
     return used_mb + reserve > allowed_mb ? used_mb + reserve - allowed_mb : 0;
 }
 
+// Under VRAM pressure the device-local copies stop competing with the render targets and FSR contexts for the card:
+// the copy budget is capped at 512 MiB and further chunks go to host memory. Seen on an 8 GiB RX 7600 (NAVI33) with
+// 4K FSR: 1.5 GiB of copies plus old+new scaled render targets crossed the budget on a live quality/model switch, the
+// GPU spilled to shared memory and the machine locked up.
+constexpr uint64_t kPressureCopyCap = 512ull << 20;
+inline uint64_t effective_mirror_cap(uint64_t normal_cap, bool pressure) {
+    return pressure ? std::min(normal_cap, kPressureCopyCap) : normal_cap;
+}
+inline bool vram_pressure_needed(uint64_t used_mb, uint64_t allowed_mb, uint64_t total_mb) {
+    return vram_short_mb(used_mb, allowed_mb, total_mb) > 0;
+}
+
 // The parts to give back for `need` bytes, longest idle first; fewer when there are no more.
 inline std::vector<IdleCopy> pick_idle_copies(std::vector<IdleCopy> all, uint64_t need, bool pressure = false) {
     const uint32_t age = pressure ? kPressureIdleSeconds : kIdleCopySeconds;

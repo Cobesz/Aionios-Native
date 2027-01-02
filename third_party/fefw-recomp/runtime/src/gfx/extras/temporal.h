@@ -89,6 +89,8 @@ VkImageView temporal_evaluate(void* gfx_device, VkCommandBuffer cb, VkImageView 
 TemporalBackend* temporal_ffx(void* gfx_device);
 // Render thread, between submissions. Retire the returned task after GPU completion.
 std::function<void()> take_idle_ffx_context();
+// Drop cached temporal target sets beyond the two most recent sizes under VRAM pressure (render thread).
+void trim_idle_temporal_targets();
 TemporalBackend* temporal_dlss(void* gfx_device, bool dlaa);
 // True when the backend's DLLs can be found (for the F1 page; does not load anything).
 bool temporal_ffx_available();

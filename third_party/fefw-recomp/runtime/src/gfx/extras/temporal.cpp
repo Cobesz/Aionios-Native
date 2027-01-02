@@ -64,6 +64,7 @@ struct State {
     // all the game uses, and the images are a few tens of MB.
     struct TargetSet {
         Target color, depth, motion, output;
+        std::chrono::steady_clock::time_point used{};
     };
     static constexpr size_t kMaxSets = 8;
     std::map<uint64_t, TargetSet> by_size;
@@ -180,6 +181,7 @@ bool targets_for(State& s, VkExtent2D render, VkExtent2D out, State::TargetSet**
     auto it = s.by_size.find(key);
     if (it != s.by_size.end()) {
         *found = &it->second;
+        it->second.used = std::chrono::steady_clock::now();
         s.current = key;
         return true;
     }
@@ -196,6 +198,7 @@ bool targets_for(State& s, VkExtent2D render, VkExtent2D out, State::TargetSet**
         s.by_size.erase(key);
         return false;
     }
+    set.used = std::chrono::steady_clock::now();
     *found = &set;
     s.current = key;
     return true;
@@ -248,6 +251,43 @@ const char* mode_name(UpscaleMode m) {
 }
 
 }  // namespace
+
+// Under VRAM pressure keep only the two most recently used size sets (each holds colour/depth/motion at the render size and
+// the output image at the display size: several hundred MiB together on a 4K output). The game's dynamic resolution
+// walks a ladder of sizes; recreating a dropped set later is a few textures and a reused FSR context.
+void trim_idle_temporal_targets() {
+    State& s = st();
+    std::lock_guard<std::mutex> lk(s.mu);
+    if (!s.dev || s.by_size.size() <= 2) return;
+    std::vector<std::pair<uint64_t, std::chrono::steady_clock::time_point>> order;
+    for (const auto& kv : s.by_size) order.push_back({kv.first, kv.second.used});
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    size_t keep = 0;
+    if (s.current && s.by_size.count(s.current)) {
+        keep = s.current == order[0].first ? 1 : 2;
+    } else {
+        keep = 2;
+    }
+    if (order.size() <= keep) return;
+    bool any = false;
+    for (size_t i = 0; i < order.size(); ++i) {
+        const bool kept = i < keep || order[i].first == s.current;
+        if (kept) continue;
+        any = true;
+    }
+    if (!any) return;
+    s.dev->wait_idle();
+    size_t dropped = 0;
+    for (size_t i = keep; i < order.size(); ++i) {
+        if (order[i].first == s.current) continue;
+        auto it = s.by_size.find(order[i].first);
+        if (it == s.by_size.end()) continue;
+        drop_targets(s, it->second);
+        s.by_size.erase(it);
+        ++dropped;
+    }
+    if (dropped) NXLOG_I(kTag, "released %zu cached size target set(s) under VRAM pressure; %zu left", dropped, s.by_size.size());
+}
 
 void temporal_note_game_jitter(float x_ndc, float y_ndc) {
     g_game_jit_x.store(x_ndc, std::memory_order_relaxed);

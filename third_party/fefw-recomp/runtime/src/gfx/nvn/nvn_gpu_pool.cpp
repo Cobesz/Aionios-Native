@@ -1528,6 +1528,11 @@ struct ChunkActivity {
 } g_activity;
 uint32_t g_chunk_clock = 0;                      // render thread: seconds, set at the start of a submission
 std::atomic<uint64_t> g_vram_short{0};           // MiB missing at the last look (vram_watch_budget), 0 once acted on
+// Set once the card's budget is exceeded or inside its reserve: the device-local pool copies then yield to the render
+// targets and FSR contexts for the rest of the session (maximum 512 MiB, the rest read from host memory). A switch of
+// the upscaler model must not cost the game a freeze because 1.5 GiB of copies leave no room for the new context.
+std::atomic<bool> g_pool_pressure{false};
+std::atomic<bool> g_pressure_trim_pending{false};
 
 std::atomic<bool> g_budget_full{false};
 
@@ -1581,10 +1586,39 @@ uint64_t trim_idle_copies(uint64_t need, const char* why, bool pressure = false)
     return freed;
 }
 
+// Gives back every device-local copy when the card's budget has run out. The copies are an optimisation; leaving them
+// in place while a live quality/model switch needs room for new render targets/contexts pushes the GPU into shared
+// memory, where presents stall and the whole desktop freezes. Chunks holding the only copy of GPU results stay.
+uint64_t trim_copies_for_pressure() {
+    uint64_t freed = 0;
+    size_t parts = 0;
+    for (auto& m : g_mirrors) {
+        for (size_t i = 0; i < m->chunks.size(); ++i) {
+            if (!m->chunks[i].buffer || m->chunk_only[i]) continue;
+            if (m->chunk_memory[i] != ChunkMemory::Device && m->chunk_memory[i] != ChunkMemory::UploadLocal) continue;
+            const uint64_t bytes = m->chunks[i].size;
+            retire_chunk(*m, i, true);
+            freed += bytes;
+            ++parts;
+        }
+    }
+    g_st_live_bytes.store(static_cast<int64_t>(g_mirror_bytes), std::memory_order_relaxed);
+    if (freed || parts)
+        NXLOG_W(kTag, "pool copies: %llu MiB given back in %zu parts for VRAM pressure; device-local copies capped at %llu MiB "
+                      "(the rest reads host memory)",
+                static_cast<unsigned long long>(freed >> 20), parts,
+                static_cast<unsigned long long>(kPressureCopyCap >> 20));
+    return freed;
+}
+
 // Start of a submission: nothing of it is recorded yet.
 void trim_tick() {
     static const auto t0 = std::chrono::steady_clock::now();
     g_chunk_clock = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - t0).count());
+    if (g_pressure_trim_pending.exchange(false, std::memory_order_acq_rel)) {
+        trim_copies_for_pressure();
+        extras::trim_idle_temporal_targets();
+    }
     // Free idle system copies separately. They do not relieve a VRAM shortage.
     static uint32_t last_check = 0;
     if (g_return_bytes && last_check != g_chunk_clock) {
@@ -1615,7 +1649,8 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
     gfx::Buffer& c = m.chunks[ci];
     m.chunk_used[ci] = g_chunk_clock;
     if (c.buffer) return c.buffer;
-    const uint64_t budget = mirror_cap_bytes();
+    const bool pressured = g_pool_pressure.load(std::memory_order_relaxed);
+    const uint64_t budget = effective_mirror_cap(mirror_cap_bytes(), pressured);
     uint64_t c_lo = 0, c_hi = 0;
     mirror_chunk_bounds(m, ci, &c_lo, &c_hi);
     const uint64_t bytes = c_hi - c_lo;
@@ -1637,17 +1672,26 @@ VkBuffer mirror_chunk(Mirror& m, uint64_t page) {
                                      VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
                                      (device().features().transform_feedback ? (VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT |
                                                                                   VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT) : 0u);
-    const gfx::MemoryUse mem_use = use_host ? gfx::MemoryUse::Upload : gfx::MemoryUse::GpuOnly;
     const auto retired = m.retired[ci];
     const bool was_nonlocal_return = m.chunk_memory[ci] == ChunkMemory::NonlocalReturn;
     const unsigned age = g_chunk_clock + 1 - retired.tick;
     const bool nonlocal = try_nonlocal_return(retired.pressure, age, bytes, g_return_bytes) &&
         prefer_nonlocal_return() &&
         device().create_buffer(bytes, usage, gfx::MemoryUse::Nonlocal, &c, "nvn returning mirror") == VK_SUCCESS;
-    if (!nonlocal && device().create_buffer(bytes, usage, mem_use, &c, "nvn pool mirror") != VK_SUCCESS) {
-        if (!use_host && mirror_capture_on() && device().create_buffer(bytes, usage, gfx::MemoryUse::Upload, &c, "nvn pool mirror (host)") == VK_SUCCESS) {
+    if (!nonlocal) {
+        // Under pressure a copy over the reduced budget goes to host memory that is not device-local: a mapped Upload
+        // buffer can still sit in resizable-BAR video memory and would not relieve the shortage.
+        const bool pressure_host = use_host && pressured;
+        gfx::MemoryUse mem_use = use_host ? (pressure_host ? gfx::MemoryUse::Nonlocal : gfx::MemoryUse::Upload) : gfx::MemoryUse::GpuOnly;
+        bool made = device().create_buffer(bytes, usage, mem_use, &c, pressure_host ? "nvn pool mirror (pressure host)" : "nvn pool mirror") == VK_SUCCESS;
+        if (!made && pressure_host)
+            made = device().create_buffer(bytes, usage, gfx::MemoryUse::Upload, &c, "nvn pool mirror (host)") == VK_SUCCESS;
+        if (!made && !use_host && mirror_capture_on() &&
+            device().create_buffer(bytes, usage, gfx::MemoryUse::Upload, &c, "nvn pool mirror (host)") == VK_SUCCESS) {
             use_host = true;
-        } else {
+            made = true;
+        }
+        if (!made) {
             c = gfx::Buffer{};
             static bool logged = false;
             if (!logged) { logged = true; NXLOG_W(kTag, "a device-local chunk of %llu MiB could not be made: those pages stay in the pool", static_cast<unsigned long long>(bytes >> 20)); }
@@ -3505,6 +3549,13 @@ void vram_watch_budget() {
         const auto mb = trim_mode() == TrimMode::Always ? vi.vram_total_mb :
             vram_short_mb(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb);
         g_vram_short.store(mb, std::memory_order_relaxed);
+        if (trim_mode() != TrimMode::Off && vram_pressure_needed(vi.vram_used_mb, vi.vram_budget_mb, vi.vram_total_mb) &&
+            !g_pool_pressure.exchange(true, std::memory_order_acq_rel)) {
+            g_pressure_trim_pending.store(true, std::memory_order_release);
+            NXLOG_W(kTag, "vram: pressure after %llu/%llu MiB used: device-local pool copies capped at %llu MiB and the rest moved to host memory",
+                    static_cast<unsigned long long>(vi.vram_used_mb), static_cast<unsigned long long>(vi.vram_budget_mb),
+                    static_cast<unsigned long long>(kPressureCopyCap >> 20));
+        }
     }
     log_budget_change(vi);
     next_ns.store(now_ns + (watch ? 500'000'000LL : 2'000'000'000LL), std::memory_order_release);
